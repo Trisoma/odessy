@@ -112,3 +112,25 @@ def connection_fingerprint(config: Any) -> str:
     }
     payload = json.dumps(material, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def credential_fingerprint(config: Any, environ: Any) -> str:
+    """A digest of the *values* of the environment variables this server uses.
+
+    Unlike ``connection_fingerprint`` this MUST NOT be logged or stored: it is derived
+    from live credentials. It exists so a persistent session can be invalidated the
+    moment the credential behind it changes — a connection authenticated with an old
+    key must not keep serving calls after a rotation.
+
+    Only the variable *names* declared by the config are read; an unlisted secret is
+    never touched. Both HTTP header indirection (``headers``) and stdio ``env`` are
+    covered.
+    """
+
+    import hashlib
+
+    source = environ if environ is not None else __import__("os").environ
+    names = sorted({*config.headers.values(), *config.env})
+    material = [(name, source.get(name)) for name in names]
+    payload = json.dumps(material, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
