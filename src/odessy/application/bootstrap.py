@@ -7,8 +7,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 import sys
 
-from mcp import Client
-
 from odessy.application.session import SessionController, parse_session_command
 from odessy.authority.audit import current_audit, audit_scope
 from odessy.collaboration.config import load_config
@@ -281,7 +279,9 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
             if callable(getattr(server, 'list_tools', None)) and not isinstance(server, str):
                 tools = await server.list_tools()
             else:
-                async with Client(server) as client:
+                from odessy.tools.mcp_client import build_client
+
+                async with build_client(server) as client:
                     tools = await client.list_tools()
             names.extend(tool.name for tool in getattr(tools, "tools", tools))
 

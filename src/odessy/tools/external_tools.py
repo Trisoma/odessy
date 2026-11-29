@@ -156,6 +156,13 @@ class NamespacedServer:
     def connection(self) -> Any:
         return self.config.connection(self.environ)
 
+    def _client_options(self) -> Any:
+        """Protocol-layer options for this server, handed to the shared Client factory."""
+
+        from odessy.tools.mcp_client import ClientOptions
+
+        return ClientOptions(mode=self.config.protocol_mode)
+
     @property
     def _pooled(self) -> bool:
         if self.sessions is None:
@@ -178,11 +185,12 @@ class NamespacedServer:
             yield await self.sessions.client(
                 self.config.name, self.connection, timeout=self.config.timeout,
                 fingerprint=connection_fingerprint(self.config),
+                options=self._client_options(),
             )
             return
-        from mcp.client import Client
+        from odessy.tools.mcp_client import build_client
 
-        async with Client(self.connection()) as client:
+        async with build_client(self.connection(), self._client_options()) as client:
             yield client
 
     async def list_tools(self) -> list[Any]:
@@ -263,17 +271,18 @@ class _Session:
     exits it.
     """
 
-    def __init__(self, connection: Any) -> None:
+    def __init__(self, connection: Any, options: Any = None) -> None:
         self._connection = connection
+        self._options = options
         self._ready: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self._closing = asyncio.Event()
         self._task = asyncio.create_task(self._own())
 
     async def _own(self) -> None:
-        from mcp.client import Client
+        from odessy.tools.mcp_client import build_client
 
         try:
-            async with Client(self._connection) as client:
+            async with build_client(self._connection, self._options) as client:
                 self._ready.set_result(client)
                 await self._closing.wait()
         except BaseException as error:
@@ -323,7 +332,7 @@ class ExternalSessions:
         return f"{name}:{fingerprint}" if fingerprint else name
 
     async def client(self, name: str, connect: Callable[[], Any], *, timeout: float,
-                     fingerprint: str | None = None) -> Any:
+                     fingerprint: str | None = None, options: Any = None) -> Any:
         if self._closed:
             raise RuntimeError("external server sessions are closed")
         key = self._key(name, fingerprint)
@@ -334,7 +343,7 @@ class ExternalSessions:
                 await session.close()
                 session = None
             if session is None:
-                session = self._sessions[key] = _Session(connect())
+                session = self._sessions[key] = _Session(connect(), options)
             try:
                 return await session.client(timeout)
             except BaseException:
@@ -602,9 +611,9 @@ async def discover_tools(
 
 
 async def _list_tools(server: ServerConfig) -> list[Any]:
-    from mcp.client import Client
+    from odessy.tools.mcp_client import ClientOptions, build_client
 
-    async with Client(server.connection()) as client:
+    async with build_client(server.connection(), ClientOptions(mode=server.protocol_mode)) as client:
         result = await client.list_tools()
     return list(getattr(result, "tools", result))
 
