@@ -137,3 +137,88 @@ def test_sessions_key_includes_the_fingerprint() -> None:
 
     assert ExternalSessions._key("notes", "abc") == "notes:abc"
     assert ExternalSessions._key("notes", None) == "notes"
+
+
+def test_http_per_run_is_kept_across_list_and_call() -> None:
+    import asyncio
+
+    from mcp.server import MCPServer
+    from odessy.tools.external_tools import ExternalSessions, NamespacedServer
+
+    calls: list[str] = []
+
+    def make_server() -> MCPServer:
+        server = MCPServer("fake")
+
+        def search(q: str) -> str:
+            calls.append(f"search:{q}")
+            return q
+
+        def delete_note(title: str) -> str:
+            calls.append(f"delete:{title}")
+            return "deleted"
+
+        server.add_tool(search, name="search", structured_output=False)
+        server.add_tool(delete_note, name="delete_note", structured_output=False)
+        return server
+
+    class Counted(NamespacedServer):
+        def __init__(self, config, sessions):
+            object.__setattr__(self, "config", config)
+            object.__setattr__(self, "sessions", sessions)
+            object.__setattr__(self, "_server", make_server())
+            object.__setattr__(self, "connections", [])
+
+        def connection(self):
+            self.connections.append(1)
+            return self._server
+
+    async def scenario():
+        config = ServerConfig(
+            name="notes", transport="http", url="http://127.0.0.1:9/mcp",
+            session_mode="per-run", timeout=2,
+        )
+        async with ExternalSessions() as sessions:
+            server = Counted(config, sessions)
+            await server.list_tools()
+            await server.call_tool("search", {"q": "milk"})
+            await server.call_tool("search", {"q": "eggs"})
+        return len(server.connections), calls
+
+    import pytest
+    pytest.importorskip("anyio")
+    connections, dispatched = asyncio.run(scenario())
+    assert connections == 1
+    assert dispatched == ["search:milk", "search:eggs"]
+
+
+def test_http_stateless_connects_per_call() -> None:
+    import asyncio
+
+    from mcp.server import MCPServer
+    from odessy.tools.external_tools import ExternalSessions, NamespacedServer
+
+    class Counted(NamespacedServer):
+        def __init__(self, config, sessions):
+            object.__setattr__(self, "config", config)
+            object.__setattr__(self, "sessions", sessions)
+            object.__setattr__(self, "_server", MCPServer("fake"))
+            object.__setattr__(self, "connections", [])
+
+        def connection(self):
+            self.connections.append(1)
+            return self._server
+
+    async def scenario():
+        config = ServerConfig(
+            name="notes", transport="http", url="http://127.0.0.1:9/mcp",
+            session_mode="stateless", timeout=2,
+        )
+        async with ExternalSessions() as sessions:
+            server = Counted(config, sessions)
+            await server.list_tools()
+            await server.call_tool("search", {"q": "milk"})
+        return len(server.connections)
+
+    connections = asyncio.run(scenario())
+    assert connections == 2
