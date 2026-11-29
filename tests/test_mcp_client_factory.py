@@ -60,3 +60,80 @@ def test_fingerprint_uses_header_names_not_values() -> None:
     a = ServerConfig(name="n", transport="http", url="http://x/mcp", headers={"Authorization": "TOKEN_A"})
     b = ServerConfig(name="n", transport="http", url="http://x/mcp", headers={"Authorization": "TOKEN_B"})
     assert connection_fingerprint(a) == connection_fingerprint(b)
+
+
+def _server_file(tmp_path, body: str):
+    path = tmp_path / "servers.toml"
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+def test_session_mode_is_parsed(tmp_path) -> None:
+    from odessy.tools.external_tools import load_server_configs
+
+    path = _server_file(tmp_path, '''
+[servers.notes]
+transport = "stdio"
+command = ["python", "server.py"]
+session_mode = "stateless"
+''')
+    config = load_server_configs(path)[0]
+    assert config.session_mode == "stateless"
+
+
+def test_protocol_mode_is_parsed(tmp_path) -> None:
+    from odessy.tools.external_tools import load_server_configs
+
+    path = _server_file(tmp_path, '''
+[servers.notes]
+transport = "stdio"
+command = ["python", "server.py"]
+protocol_mode = "legacy"
+''')
+    config = load_server_configs(path)[0]
+    assert config.protocol_mode == "legacy"
+
+
+def test_modes_default_to_none_and_auto(tmp_path) -> None:
+    from odessy.tools.external_tools import load_server_configs
+
+    path = _server_file(tmp_path, '''
+[servers.notes]
+transport = "stdio"
+command = ["python", "server.py"]
+''')
+    config = load_server_configs(path)[0]
+    assert config.session_mode is None
+    assert config.protocol_mode == "auto"
+
+
+def test_an_invalid_session_mode_is_rejected(tmp_path) -> None:
+    from odessy.tools.external_tools import ServerConfigError, load_server_configs
+
+    path = _server_file(tmp_path, '''
+[servers.notes]
+transport = "stdio"
+command = ["python", "server.py"]
+session_mode = "forever"
+''')
+    import pytest
+    with pytest.raises(ServerConfigError, match="session_mode"):
+        load_server_configs(path)
+
+
+def test_explicit_http_per_run_is_pooled_but_default_is_not(tmp_path) -> None:
+    from odessy.tools.external_tools import NamespacedServer
+
+    base = ServerConfig(name="notes", transport="http", url="http://127.0.0.1:9/mcp")
+    assert NamespacedServer(base, sessions=object())._pooled is False
+    pooled = ServerConfig(name="notes", transport="http", url="http://127.0.0.1:9/mcp", session_mode="per-run")
+    assert NamespacedServer(pooled, sessions=object())._pooled is True
+    stateless = ServerConfig(name="notes", transport="stdio", command=("python", "s.py"), session_mode="stateless")
+    assert NamespacedServer(stateless, sessions=object())._pooled is False
+
+
+def test_sessions_key_includes_the_fingerprint() -> None:
+    from odessy.tools.external_tools import ExternalSessions
+
+    assert ExternalSessions._key("notes", "abc") == "notes:abc"
+    assert ExternalSessions._key("notes", None) == "notes"
