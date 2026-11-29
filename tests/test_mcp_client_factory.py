@@ -222,3 +222,35 @@ def test_http_stateless_connects_per_call() -> None:
 
     connections = asyncio.run(scenario())
     assert connections == 2
+
+
+
+def test_list_tools_passes_the_configured_protocol_mode(monkeypatch) -> None:
+    """The protocol mode configured on a server reaches the factory at discovery time."""
+
+    import asyncio
+
+    from mcp.server import MCPServer
+
+    import odessy.tools.mcp_client as factory
+    from odessy.tools import external_tools
+
+    seen: dict[str, object] = {}
+
+    real_build = factory.build_client
+
+    def capture(srv, options):
+        seen["options"] = options
+        return real_build(srv, options)
+
+    monkeypatch.setattr(factory, "build_client", capture)
+    monkeypatch.setattr(ServerConfig, "connection", lambda self, environ=None: MCPServer("fake"))
+
+    server = ServerConfig(
+        name="notes", transport="stdio", command=("python", "s.py"),
+        protocol_mode="legacy", timeout=2,
+    )
+    asyncio.run(external_tools._list_tools(server))
+
+    options = seen.get("options")
+    assert options is not None and getattr(options, "mode", None) == "legacy"
