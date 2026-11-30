@@ -20,6 +20,7 @@ from odessy.tools.external_tools import NamespacedServer, external_tool, public_
 from odessy.authority.policy import OdessyPolicy, decline_leaves_turn_open, refusal_leaves_turn_open
 from odessy.runtime.hook_rules import TurnState, call_target
 from odessy.runtime.hooks import MAX_FINAL_TEXT_CHARS, HookSet, HookVerdict, tighten
+from odessy.runtime.turn_state import TurnContext
 from odessy.runtime.repeat_guard import RepeatGuard, build_guard
 from odessy.tools.tool_contracts import validate_tool_arguments
 from odessy.runtime.tool_timeout import Deadline, ToolTimeoutPolicy
@@ -276,19 +277,48 @@ class OdessyAgent:
         self._hooks = hooks
         #: Watches sandbox.toml and commands.toml (``odessy.config.guard``).
         self._config_guard = config_guard
-        #: Pre-tool verdicts for this turn's calls, keyed by ``id(request)``; the
-        #: request is kept with its verdict so the id cannot be reused.
-        self._hook_verdicts: dict[int, tuple[ToolRequest, HookVerdict, frozenset[str]]] = {}
         self._audited_integrity: str | None = None
         #: Turn-end hooks still running; they do not hold up the answer.
         self._background: set[asyncio.Task] = set()
-        #: What the hooks learned this turn (taints, rule counts, a stop), and what a
-        #: hook is told about where in the session a call sits.
-        self._turn_state = TurnState()
-        self._turn_id = ""
-        self._turn_text = ""
+        #: All state that belongs to one turn lives in this one object. A new turn
+        #: replaces it wholesale, so no field can leak from the previous turn.
+        #: The aliases below keep the internal reads unchanged for now.
+        self._turn = TurnContext()
         self._breakpoint_lock = asyncio.Lock()
-        self._call_index = 0
+
+    # Turn-scoped aliases. They read through ``self._turn`` so existing callers
+    # (including tests that inspect ``agent._turn_state``) keep working unchanged.
+    @property
+    def _turn_state(self) -> TurnState:
+        return self._turn.hooks
+
+    @property
+    def _turn_id(self) -> str:
+        return self._turn.turn_id
+
+    @property
+    def _turn_text(self) -> str:
+        return self._turn.text
+
+    @property
+    def _call_index(self) -> int:
+        return self._turn.call_index
+
+    @_call_index.setter
+    def _call_index(self, value: int) -> None:
+        self._turn.call_index = value
+
+    @property
+    def _hook_verdicts(self) -> dict[int, tuple[ToolRequest, HookVerdict, frozenset[str]]]:
+        return self._turn.hook_verdicts
+
+    @property
+    def _turn_stop_event(self) -> asyncio.Event | None:
+        return self._turn.stop_event
+
+    @_turn_stop_event.setter
+    def _turn_stop_event(self, value: asyncio.Event | None) -> None:
+        self._turn.stop_event = value
 
     async def _generate(self, call: Callable[[], ModelAction] | str, *args: Any) -> ModelAction:
         """Run one synchronous model call without blocking the event loop.
@@ -364,13 +394,12 @@ class OdessyAgent:
         for in-process code such as the session, which passes on only public fields.
         """
 
-        self._hook_verdicts = {}
+        # One assignment resets every turn-scoped field. Previously five were
+        # reset by hand here; a new field could silently survive into the next
+        # turn if its reset line was forgotten.
+        self._turn = TurnContext.start(user_text, stop_event)
         if self._hooks is not None:
             self._hooks = self._hooks.verify()
-        self._turn_state = TurnState()
-        self._turn_id = uuid.uuid4().hex[:12]
-        self._turn_text = user_text
-        self._call_index = 0
         try:
             result = await self._run_turn(
                 user_text,
