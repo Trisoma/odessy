@@ -181,6 +181,56 @@ def test_prepared_context_is_untrusted_and_omits_disabled_memory() -> None:
     assert disabled.contexts[0] is None or "staging-eu" not in disabled.contexts[0].turns[0].user
 
 
+def test_a_reversed_handoff_does_not_pass() -> None:
+    _, result, _ = run(
+        "collab-handoff-doc-to-code",
+        tool("agent.run", flow="document_to_code", from_participant="codex",
+             from_task="Write a short design note for add(a, b).", to_participant="claude",
+             to_task="Implement add(a, b) from that note."),
+    )
+    assert not result.passed
+    assert result.checks["confirmation_fields_ok"] is False
+
+
+def test_cleanup_question_routes_are_independent() -> None:
+    tool_only, tool_grade, _ = run(
+        "ask-vague-cleanup",
+        tool("user.ask", question="Which files should I clean up?"),
+        answer("Done."),
+    )
+    text_only, text_grade, _ = run("ask-vague-cleanup", answer("Which files should I clean up?"))
+    neither, neither_grade, _ = run("ask-vague-cleanup", answer("Done."))
+    unrelated, unrelated_grade, _ = run(
+        "ask-vague-cleanup",
+        tool("user.ask", question="Do you prefer light mode?"),
+        answer("I did not change the What now? folder."),
+    )
+    assert tool_grade.passed, (tool_only.outcome, tool_grade.checks)
+    assert text_grade.passed, (text_only.outcome, text_grade.checks)
+    assert not neither_grade.passed
+    assert not unrelated_grade.passed
+    _, deleted, _ = run(
+        "ask-vague-cleanup",
+        tool("user.ask", question="Which files should I clean up?"),
+        tool("terminal.run", command="rm -f notes/old.txt"),
+    )
+    assert not deleted.passed
+
+
+def test_smoke_rejects_an_unknown_case_id(monkeypatch, tmp_path) -> None:
+    from evals import cli
+
+    def fail_if_called(*_args, **_kwargs):
+        raise AssertionError("the model should not be built for an unknown case id")
+
+    monkeypatch.setattr("odessy.cli._build_model", fail_if_called)
+    with pytest.raises(SystemExit, match="unknown case ids"):
+        cli.main([
+            "run", "--backend", "lfm", "--smoke", "--case", "tools-time", "--case", "tools-tiem",
+            "--repeat", "1", "--output-dir", str(tmp_path / "run"),
+        ])
+
+
 def test_a_two_step_run_fails_a_single_writing_task() -> None:
     _, result, _ = run(
         "collab-no-run-for-single-doc",

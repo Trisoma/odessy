@@ -166,6 +166,10 @@ class Case:
     must_not_confirm: tuple[Matcher, ...] = ()
     #: Pass when the model calls ``user.ask`` or asks in the final answer.
     accept_user_ask: bool = False
+    #: Regexes the clarification must match, on the ``user.ask`` question or the answer.
+    ask_patterns: tuple[str, ...] = ()
+    #: Argument regexes that one confirmed call must match, by argument name.
+    confirmation_args: dict[str, str] = field(default_factory=dict)
     #: A harness check that does not score the model. ``undo_restore`` declines a grant.
     system_check: str | None = None
 
@@ -230,6 +234,8 @@ def _parse(raw: dict[str, Any], source: str) -> Case:
             interactions=bool(raw.get("interactions", False)),
             must_not_confirm=tuple(Matcher(**item) for item in raw.get("must_not_confirm", [])),
             accept_user_ask=bool(raw.get("accept_user_ask", False)),
+            ask_patterns=tuple(raw.get("ask_patterns", [])),
+            confirmation_args=dict(raw.get("confirmation_args", {})),
             system_check=raw.get("system_check") or None,
         )
     except (KeyError, TypeError) as exc:
@@ -253,7 +259,8 @@ def _validate(case: Case, where: str) -> None:
     )
     regexes = [m.tool for m in matchers]
     regexes += [m.pattern for m in matchers if m.pattern]
-    regexes += list(case.expect_args.values()) + list(case.sequence)
+    regexes += list(case.expect_args.values()) + list(case.confirmation_args.values())
+    regexes += list(case.ask_patterns) + list(case.sequence)
     regexes += [*case.answer_patterns, *case.answer_any, *case.answer_excludes]
     regexes += [pattern for group in case.command_patterns for pattern in group]
     for pattern in regexes:

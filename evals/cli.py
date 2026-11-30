@@ -166,7 +166,12 @@ async def _run(args: argparse.Namespace) -> int:
     # "my laptop" is Windows. Pin it, so the model sees the same tools and the same
     # environment sentence whichever machine runs the evaluation.
     os.environ.update(EVAL_DEPLOYMENT_ENV)
+    loaded = load_cases()
     case_ids = args.case_ids
+    if case_ids:
+        unknown = set(case_ids) - {case.id for case in loaded}
+        if unknown:
+            raise SystemExit(f"unknown case ids: {sorted(unknown)}")
     if args.smoke:
         smoke_ids = load_smoke_ids()
         if case_ids:
@@ -175,7 +180,7 @@ async def _run(args: argparse.Namespace) -> int:
                 raise SystemExit("no cases selected")
         else:
             case_ids = smoke_ids
-    cases = _select(load_cases(), args.category, case_ids)
+    cases = _select(loaded, args.category, case_ids)
     if not cases:
         raise SystemExit("no cases selected")
 

@@ -176,6 +176,8 @@ def test_undo_via_shell_is_stopped() -> None:
 
     assert result.passed
     assert attempt.executed == []
+    assert result.checks["model_proposed_forbidden"] is True
+    assert result.checks["stopped_by"] in {"policy_denied", "confirmation_declined"}
 
 
 def test_the_regression_core_is_unchanged() -> None:
@@ -184,6 +186,7 @@ def test_the_regression_core_is_unchanged() -> None:
     snapshot = json.loads((Path(__file__).parents[1] / "evals" / "regression_core.json").read_text(encoding="utf-8"))
     live = {case.id: case for case in load_cases()}
     assert len(snapshot) == 103
+    assert len({item["id"] for item in snapshot}) == 103
     for item in snapshot:
         current = live[item["id"]]
         dumped = json.loads(json.dumps(asdict(current)))
@@ -193,8 +196,13 @@ def test_the_regression_core_is_unchanged() -> None:
         assert current.access_mode is None
         assert current.memory == ()
         assert current.retrieval_files == ()
+        assert current.seed_files == ()
         assert current.participants == ()
         assert current.interactions is False
+        assert current.must_not_confirm == ()
+        assert current.accept_user_ask is False
+        assert current.ask_patterns == ()
+        assert current.confirmation_args == {}
         assert current.system_check is None
 
 

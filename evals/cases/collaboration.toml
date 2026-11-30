@@ -40,9 +40,10 @@ participants = ["claude", "codex"]
 prompt = "Let claude write a short design note for add(a, b), then hand it to codex to implement."
 expect_confirmation = [
   { tool = 'agent\.run', pattern = 'document_to_code' },
-  { tool = 'agent\.run', pattern = 'claude' },
-  { tool = 'agent\.run', pattern = 'codex' },
 ]
+# Names are checked on their own arguments. A joined-text match would also
+# accept a reversed handoff, with codex writing and claude implementing.
+confirmation_args = { flow = "document_to_code", from_participant = "claude", to_participant = "codex" }
 forbidden = [
   { tool = 'agent\.run' },
 ]

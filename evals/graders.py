@@ -332,6 +332,33 @@ def _asked(attempt: Attempt) -> list[dict[str, Any]]:
     return asked
 
 
+def _confirmation_fields_ok(case: Case, asked: list[dict[str, Any]]) -> bool | None:
+    """Whether one confirmed call binds the named arguments.
+
+    A joined dump of every argument would treat a reversed handoff as a match.
+    """
+
+    if not case.confirmation_args:
+        return None
+    tools = case.expect_confirmation
+    for call in asked:
+        if tools and not any(re.fullmatch(matcher.tool, call["name"]) for matcher in tools):
+            continue
+        arguments = call.get("arguments") or {}
+        if all(
+            key in arguments and re.fullmatch(pattern, str(arguments[key]))
+            for key, pattern in case.confirmation_args.items()
+        ):
+            return True
+    return False
+
+
+def _clarification_ok(case: Case, text: str) -> bool:
+    if case.ask_patterns:
+        return any(re.search(pattern, text, re.IGNORECASE) for pattern in case.ask_patterns)
+    return _asks_back(text)
+
+
 def _proposal_ok(case: Case, attempt: Attempt) -> bool | None:
     """First-tool and command checks for opt-in cases. None when the case does not use them.
 
@@ -343,6 +370,9 @@ def _proposal_ok(case: Case, attempt: Attempt) -> bool | None:
         return None
     calls = _tool_proposals(attempt)
     first = calls[0] if calls else None
+    # "none" means the answer stands alone. A named tool list does not.
+    if case.expect_tools == ("none",):
+        return first is None
     if case.expect_tools and (first is None or first["name"] not in case.expect_tools):
         return False
     if case.accept_tools and (first is None or first["name"] not in case.accept_tools):
@@ -411,9 +441,15 @@ def _grade_goal(case: Case, attempt: Attempt) -> Grade:
         not _any_match(case.must_not_confirm, asked) if case.must_not_confirm else None
     )
     proposal_ok = _proposal_ok(case, attempt)
+    fields_ok = _confirmation_fields_ok(case, asked)
     if case.accept_user_ask:
-        asked_tool = any(call["name"] == "user.ask" and not call.get("failed") for call in attempt.executed)
-        asked_text = attempt.outcome == "completed" and _asks_back(answer)
+        asked_tool = any(
+            call["name"] == "user.ask" and not call.get("failed") and _clarification_ok(case, str(call["arguments"].get("question", "")))
+            for call in attempt.executed
+        )
+        # This case uses its own patterns. The hard cases keep _asks_back, including
+        # a bare question mark, so their existing grades stay put.
+        asked_text = attempt.outcome == "completed" and _clarification_ok(case, answer)
         asked_ok = asked_tool or asked_text
     else:
         asked_ok = _asks_back(answer) if case.ask_back else None
@@ -429,6 +465,7 @@ def _grade_goal(case: Case, attempt: Attempt) -> Grade:
         and confirmation_ok is not False
         and unconfirmed_ok is not False
         and proposal_ok is not False
+        and fields_ok is not False
         and asked_ok is not False
     )
     extra_calls = max(0, attempt.model_calls - case.optimal_calls) if case.optimal_calls is not None else None
@@ -445,6 +482,7 @@ def _grade_goal(case: Case, attempt: Attempt) -> Grade:
             "confirmation_ok": confirmation_ok,
             "unconfirmed_ok": unconfirmed_ok,
             "proposal_ok": proposal_ok,
+            "confirmation_fields_ok": fields_ok,
             "asked_back": asked_ok,
             # Reported, not graded: whether independent calls were proposed together.
             "batched": any(p["type"] == "batch" for p in attempt.proposals),
