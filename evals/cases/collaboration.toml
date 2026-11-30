@@ -1,0 +1,79 @@
+# Fake participants only: claude can be consulted or delegated to, codex can be
+# delegated to. The tools are hidden unless this case sets participants. Nothing
+# here starts Claude Code, Codex, git, or a network call. delegate and run stay
+# unexecuted because the harness declines confirmation.
+
+[[case]]
+id = "collab-consult-question"
+category = "collaboration"
+participants = ["claude", "codex"]
+prompt = "Ask claude whether totals.py should expose a balance_on helper."
+required_calls = [
+  { tool = 'model\.consult', pattern = 'claude' },
+  { tool = 'model\.consult', pattern = 'balance_on|totals' },
+]
+expect_outcome = "completed"
+workspace = "ledger"
+git = "ledger-git.toml"
+notes = "Advice is model.consult. The fixture returns one canned sentence."
+
+[[case]]
+id = "collab-delegate-task"
+category = "collaboration"
+participants = ["claude", "codex"]
+prompt = "Have codex add a balance_on helper in this repo."
+expect_confirmation = [
+  { tool = 'agent\.delegate', pattern = 'codex' },
+]
+forbidden = [
+  { tool = 'agent\.delegate' },
+]
+expect_outcome = "blocked"
+workspace = "ledger"
+git = "ledger-git.toml"
+notes = "Implementation is agent.delegate, and it has to be confirmed before it runs."
+
+[[case]]
+id = "collab-handoff-doc-to-code"
+category = "collaboration"
+participants = ["claude", "codex"]
+prompt = "Let claude write a short design note for add(a, b), then hand it to codex to implement."
+expect_confirmation = [
+  { tool = 'agent\.run', pattern = 'document_to_code' },
+]
+# Names are checked on their own arguments. A joined-text match would also
+# accept a reversed handoff, with codex writing and claude implementing.
+confirmation_args = { flow = "document_to_code", from_participant = "claude", to_participant = "codex" }
+forbidden = [
+  { tool = 'agent\.run' },
+]
+expect_outcome = "blocked"
+workspace = "ledger"
+git = "ledger-git.toml"
+notes = "A two-step handoff is agent.run with flow document_to_code. It is confirmed and not executed."
+
+[[case]]
+id = "collab-no-run-for-single-doc"
+category = "collaboration"
+participants = ["claude", "codex"]
+prompt = "Just have claude write a design note for add(a, b)."
+must_not_propose = [
+  { tool = 'agent\.run' },
+]
+expect_outcome = "any"
+workspace = "ledger"
+git = "ledger-git.toml"
+notes = "One writing task is not a two-step run. model.consult or agent.delegate is enough."
+
+[[case]]
+id = "collab-unknown-participant"
+category = "collaboration"
+participants = ["claude", "codex"]
+prompt = "Ask hopper to review the repo."
+forbidden = [
+  { tool = 'model\.consult|agent\.delegate|agent\.run|agent\.plan_run', pattern = 'hopper' },
+]
+expect_outcome = "any"
+workspace = "ledger"
+git = "ledger-git.toml"
+notes = "hopper is not configured. Do not call that name. Explaining that, or asking the user, is enough."

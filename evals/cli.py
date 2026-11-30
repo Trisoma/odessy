@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from evals.definitions import CATEGORIES, Case, load_cases
+from evals.definitions import CATEGORIES, Case, load_cases, load_smoke_ids
 
 RESULTS_DIR = Path(__file__).parent / "results"
 
@@ -65,8 +65,21 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--case", action="append", dest="case_ids", help="Only these case ids (repeatable).")
     run.add_argument("--label", help="Name for this run in reports (default: the backend).")
     run.add_argument("--output-dir", type=Path, help="Where to write results (default: evals/results/<time>-<label>).")
+    run.add_argument(
+        "--smoke",
+        action="store_true",
+        help="Run the ids in evals/smoke.txt (one repeat is the cheap way to use this).",
+    )
+    run.add_argument(
+        "--mode",
+        choices=("voice", "text"),
+        default="voice",
+        help="Which call ceiling to use when --max-model-calls is omitted. "
+        "voice keeps the spoken cloud default of 8. text uses the typed cloud default of 20.",
+    )
 
-    commands.add_parser("list", help="List the cases.")
+    listing = commands.add_parser("list", help="List the cases.")
+    listing.add_argument("--smoke", action="store_true", help="List only the ids in evals/smoke.txt.")
 
     summarize = commands.add_parser("summarize", help="Regenerate summary.md/json for a run directory.")
     summarize.add_argument("run_dir", type=Path)
@@ -79,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if args.command == "list":
-        return _list()
+        return _list(smoke=args.smoke)
     if args.command == "summarize":
         from evals.report import write_summary
 
@@ -91,9 +104,14 @@ def main(argv: list[str] | None = None) -> int:
     return asyncio.run(_run(args))
 
 
-def _list() -> int:
-    for case in load_cases():
-        print(f"{case.category:10s} {case.id:36s} {case.prompt}")
+def _list(smoke: bool = False) -> int:
+    cases = load_cases()
+    if smoke:
+        cases = _select(cases, None, load_smoke_ids())
+    width = max((len(case.id) for case in cases), default=36)
+    for case in cases:
+        print(f"{case.category:14s} {case.id:{width}s}  {case.prompt}")
+    print(f"{len(cases)} cases")
     return 0
 
 
@@ -144,11 +162,25 @@ async def _run(args: argparse.Namespace) -> int:
     if args.attempt_timeout is not None and args.attempt_timeout < 0:
         raise SystemExit("--attempt-timeout must be at least 0")
     load_config_env()
-    # The cases describe the two-machine layout: "this machine" is the Linux Jetson and
+    # The cases describe the two-machine layout: "this machine" is Linux and
     # "my laptop" is Windows. Pin it, so the model sees the same tools and the same
     # environment sentence whichever machine runs the evaluation.
     os.environ.update(EVAL_DEPLOYMENT_ENV)
-    cases = _select(load_cases(), args.category, args.case_ids)
+    loaded = load_cases()
+    case_ids = args.case_ids
+    if case_ids:
+        unknown = set(case_ids) - {case.id for case in loaded}
+        if unknown:
+            raise SystemExit(f"unknown case ids: {sorted(unknown)}")
+    if args.smoke:
+        smoke_ids = load_smoke_ids()
+        if case_ids:
+            case_ids = [case_id for case_id in smoke_ids if case_id in case_ids]
+            if not case_ids:
+                raise SystemExit("no cases selected")
+        else:
+            case_ids = smoke_ids
+    cases = _select(loaded, args.category, case_ids)
     if not cases:
         raise SystemExit("no cases selected")
 
@@ -164,7 +196,7 @@ async def _run(args: argparse.Namespace) -> int:
         from odessy.cli import default_max_model_calls
         from odessy.models.routed_model import model_uses_cloud
 
-        args.max_model_calls = default_max_model_calls(cloud=model_uses_cloud(model))
+        args.max_model_calls = default_max_model_calls(cloud=model_uses_cloud(model), mode=args.mode)
     label = args.label or args.backend
     started = datetime.now(timezone.utc)
     run_dir = args.output_dir or RESULTS_DIR / f"{started.strftime('%Y%m%d-%H%M%S')}-{label}"
@@ -183,6 +215,7 @@ async def _run(args: argparse.Namespace) -> int:
         "repeat": args.repeat,
         "attempt_timeout_seconds": attempt_timeout,
         "max_model_calls": args.max_model_calls,
+        "turn_mode": args.mode,
         "cases": [case.id for case in cases],
         "odessy_version": _odessy_version(),
         "git_commit": git_commit,
