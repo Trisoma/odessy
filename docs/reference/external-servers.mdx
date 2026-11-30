@@ -115,9 +115,16 @@ server that answered in `ExecutionTarget`, and nothing found at runtime is added
 
 ## Sessions
 
-A stdio server is started once, on first use, and its session is kept for the run:
-the startup listing, every turn's listing, and every call share it. It is closed when
-Odessy exits. An http server gets a connection per listing and call.
+When a run has a session pool, Odessy keeps stdio sessions in that pool and
+opens HTTP connections per listing and call by default. Set `session_mode` on
+an individual server to change that behavior.
+
+| Setting | Behavior |
+|---|---|
+| `session_mode = "stateless"` | Open a new connection for each listing or call. |
+| `session_mode = "per-run"` | Keep either transport in the run's pool when a pool is available. |
+| `session_mode = "persistent"` | Uses the same lifetime as `per-run` in the built-in entry points. An embedding must own a `PersistentSessions` instance to keep a connection across runs. |
+| `protocol_mode` | `"auto"` negotiates by default. Choose `"legacy"` for the legacy handshake or set an exact protocol version. |
 
 - A server that has exited is started again on its next use.
 - A call that fails or times out is **not retried**: the server may already have acted,

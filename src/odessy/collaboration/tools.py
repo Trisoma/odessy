@@ -106,7 +106,7 @@ def build_collaboration_server(service, jobs=None, runs=None, *, grants=None, pl
 
 def authorized_remote_targets(targets):
     """Use only hosts already admitted as execution targets; never discover trust."""
-    from mcp import Client
+    from odessy.tools.mcp_client import build_client
     from odessy.runtime.agent_loop import ExecutionTarget
     from odessy.tools.external_tools import NamespacedServer
     from odessy.tools.lan_executor import OptionalExecutionServer
@@ -134,7 +134,7 @@ def authorized_remote_targets(targets):
             if isinstance(server, (NamespacedServer, OptionalExecutionServer)):
                 response = await server.call_tool(name, payload)
             else:
-                async with Client(server) as client:
+                async with build_client(server) as client:
                     response = await client.call_tool(name, payload)
             if getattr(response, "is_error", getattr(response, "isError", False)):
                 raise RuntimeError("Remote coding host rejected the request")

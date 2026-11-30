@@ -62,18 +62,27 @@ async def test_stop_during_transport_setup_prevents_dispatch(tmp_path, monkeypat
     async def now() -> dict[str, object]:
         executed.append(True)
         return {'time': 'now'}
-    original = runtime.Client
-    class Client:
-        def __init__(self, target): self.inner = original(target)
-        async def __aenter__(self):
-            value = await self.inner.__aenter__()
-            connections.append(True)
-            if len(connections) == 2:
-                stop.set()
-            return value
-        async def __aexit__(self, *args):
-            return await self.inner.__aexit__(*args)
-    monkeypatch.setattr(runtime, 'Client', Client)
+    # The loop now builds clients through the shared factory; patch that seam so this
+    # test still observes each transport entering.
+    original = runtime.build_client
+
+    def counting_client(target, options=None):
+        inner = original(target, options)
+
+        class CountingClient:
+            async def __aenter__(self):
+                value = await inner.__aenter__()
+                connections.append(True)
+                if len(connections) == 2:
+                    stop.set()
+                return value
+
+            async def __aexit__(self, *args):
+                return await inner.__aexit__(*args)
+
+        return CountingClient()
+
+    monkeypatch.setattr(runtime, 'build_client', counting_client)
     class Model:
         def propose(self, text): return ToolRequest('time.now')
     agent = OdessyAgent(model=Model(), policy=OdessyPolicy(tmp_path),

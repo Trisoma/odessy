@@ -38,6 +38,7 @@ from odessy.tools.external_tools import (
     external_tool_scope,
     tool_from_mcp,
 )
+from odessy.tools.mcp_client import connection_fingerprint
 
 
 @pytest.fixture
@@ -138,7 +139,8 @@ async def test_a_failed_call_is_not_retried_and_the_next_call_reconnects() -> No
     backend = _backend()
     async with ExternalSessions() as sessions:
         server = _Counted(STDIO, backend, sessions)
-        client = await sessions.client("notes", server.connection, timeout=1)
+        client = await sessions.client("notes", server.connection, timeout=1,
+                                      fingerprint=connection_fingerprint(server.config))
 
         async def broken(*args: Any, **kwargs: Any) -> Any:
             raise ConnectionError("pipe closed")
