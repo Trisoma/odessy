@@ -55,11 +55,37 @@ def test_fingerprint_changes_when_the_connection_changes() -> None:
     assert connection_fingerprint(base) != connection_fingerprint(other)
 
 
-def test_fingerprint_uses_header_names_not_values() -> None:
-    # The fingerprint must be safe to log: a credential's *name* is a fact, its value is not.
+def test_changing_a_header_variable_changes_the_connection_key(monkeypatch) -> None:
     a = ServerConfig(name="n", transport="http", url="http://x/mcp", headers={"Authorization": "TOKEN_A"})
     b = ServerConfig(name="n", transport="http", url="http://x/mcp", headers={"Authorization": "TOKEN_B"})
-    assert connection_fingerprint(a) == connection_fingerprint(b)
+    original = connection_fingerprint(a)
+    assert original != connection_fingerprint(b)
+    monkeypatch.setenv("TOKEN_A", "changed test value")
+    assert connection_fingerprint(a) == original
+
+
+def test_pool_opens_a_new_client_when_protocol_mode_changes() -> None:
+    import asyncio
+    from dataclasses import replace
+
+    from mcp.server import MCPServer
+    from odessy.tools.external_tools import ExternalSessions, NamespacedServer
+
+    class InMemoryServer(NamespacedServer):
+        def connection(self):
+            return MCPServer("fixture")
+
+    async def run():
+        config = ServerConfig(name="n", transport="stdio", command=("unused",))
+        async with ExternalSessions() as pool:
+            async with InMemoryServer(config, sessions=pool).session() as first:
+                assert first.mode == "auto"
+            legacy = replace(config, protocol_mode="legacy")
+            async with InMemoryServer(legacy, sessions=pool).session() as second:
+                assert second is not first
+                assert second.mode == "legacy"
+
+    asyncio.run(run())
 
 
 def _server_file(tmp_path, body: str):

@@ -31,7 +31,6 @@ from typing import Any, Literal
 from odessy.authority.environment import MCP_SERVER_ENV, inherit
 from odessy.tools.mcp_client import (
     DEFAULT_PROTOCOL_MODE,
-    DEFAULT_SESSION_MODE,
     ProtocolMode,
     SessionMode,
     connection_fingerprint,
@@ -105,7 +104,8 @@ class ServerConfig:
     #: How long a connection is kept. ``None`` keeps the historical behaviour: stdio
     #: sessions are pooled when the caller supplies ``ExternalSessions``, http ones are
     #: not. ``stateless`` forces a fresh connection per call; ``per-run`` pools http too;
-    #: ``persistent`` needs a session owner that outlives one run (see ``ExternalSessions``).
+    #: ``persistent`` uses the per-run pool here. Cross-run reuse requires an
+    #: embedding that owns a ``PersistentSessions`` instance.
     session_mode: SessionMode | None = None
     #: Protocol negotiation mode handed to ``mcp.Client``. ``auto`` is the SDK default.
     protocol_mode: ProtocolMode = DEFAULT_PROTOCOL_MODE

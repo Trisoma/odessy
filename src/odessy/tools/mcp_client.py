@@ -89,10 +89,9 @@ def build_client(server: Any, options: ClientOptions | None = None) -> Any:
 def connection_fingerprint(config: Any) -> str:
     """A stable, secret-free identity for a server's connection settings.
 
-    ``ExternalSessions`` used to key sessions by server name alone, so changing a
-    server's command/URL/headers left a stale connection under the same key. The
-    fingerprint is derived only from non-secret facts: header *names* and environment
-    *variable names* are included, never their values.
+    Include the configured protocol and the mapping from HTTP headers to
+    environment variable names. These settings can change which client must be
+    opened. The values read from those variables are excluded.
 
     ``config`` is duck-typed (a ``ServerConfig``) to keep this module importable from
     ``external_tools`` without a cycle. The digest is truncated for readability in logs;
@@ -107,7 +106,8 @@ def connection_fingerprint(config: Any) -> str:
         "url": config.url,
         "command": list(config.command),
         "env": list(config.env),
-        "headers": sorted(config.headers),
+        "headers": sorted(config.headers.items()),
+        "protocol_mode": config.protocol_mode,
         "timeout": config.timeout,
     }
     payload = json.dumps(material, sort_keys=True, separators=(",", ":"))
