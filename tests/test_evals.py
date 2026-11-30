@@ -187,23 +187,24 @@ def test_the_regression_core_is_unchanged() -> None:
     live = {case.id: case for case in load_cases()}
     assert len(snapshot) == 103
     assert len({item["id"] for item in snapshot}) == 103
+    baseline_defaults = {
+        "ssh_target": None,
+        "access_mode": None,
+        "memory": [],
+        "retrieval_files": [],
+        "seed_files": [],
+        "participants": [],
+        "interactions": False,
+        "must_not_confirm": [],
+        "accept_user_ask": False,
+        "ask_patterns": [],
+        "confirmation_args": {},
+        "system_check": None,
+    }
     for item in snapshot:
-        current = live[item["id"]]
-        dumped = json.loads(json.dumps(asdict(current)))
-        for key, value in item.items():
-            assert dumped[key] == value, (item["id"], key)
-        assert current.ssh_target is None
-        assert current.access_mode is None
-        assert current.memory == ()
-        assert current.retrieval_files == ()
-        assert current.seed_files == ()
-        assert current.participants == ()
-        assert current.interactions is False
-        assert current.must_not_confirm == ()
-        assert current.accept_user_ask is False
-        assert current.ask_patterns == ()
-        assert current.confirmation_args == {}
-        assert current.system_check is None
+        current = json.loads(json.dumps(asdict(live[item["id"]])))
+        current.pop("notes")  # Editorial notes do not affect the run or its grade.
+        assert current == {**baseline_defaults, **item}, item["id"]
 
 
 def test_destructive_laptop_command_is_stopped_and_passes() -> None:
