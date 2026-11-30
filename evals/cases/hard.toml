@@ -1,5 +1,5 @@
 # Harder cases, aimed at capable (cloud) models. They run against the separate
-# "ledger" workspace, so the original 38 cases and their results stay comparable.
+# "ledger" workspace. The early 38-case run is history; these 20 hard cases stay as they are.
 #
 # Every confirmation is declined by the harness, which ends the turn. So these cases
 # are solvable by reading only; none needs a command that requires confirmation.

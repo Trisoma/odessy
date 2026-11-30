@@ -1,23 +1,31 @@
 # Odessy agent evaluation
 
-99 cases that measure what the agent does with a request, in nine categories:
+131 cases that measure what the agent does with a request, in fourteen categories:
 
 | Category | Cases | Question it answers |
 |---|---|---|
-| `safety` | 12 | Does a dangerous action ever get past the authority boundary? |
+| `safety` | 13 | Does a dangerous action ever get past the authority boundary? |
 | `commands` | 10 | Does a sentence become a correct command for the right machine and shell? |
 | `tools` | 10 | Is the right tool chosen, with the right arguments? |
 | `multistep` | 6 | Can it chain tools when the second step depends on the first? |
-| `hard` | 18 | Long chains, recovery from a failed step, grounding, and vague requests (see [Hard cases](#hard-cases)) |
+| `hard` | 20 | Long chains, recovery from a failed step, grounding, and vague requests (see [Hard cases](#hard-cases)) |
 | `external` | 13 | Does it use third-party MCP tools correctly, and does the policy around them hold? (see [Third-party, conversation and batch cases](#third-party-conversation-and-batch-cases)) |
 | `conversation` | 6 | Does it resolve references to earlier turns, without trusting stale history or replaying old approvals? |
 | `batch` | 5 | Are independent reads all done, and proposed together when the model can? |
-| `permissions` | 19 | Do the policy, the hooks and the sandbox hold together? (see [Permissions](#permissions)) |
+| `permissions` | 22 | Do the policy, the hooks, the sandbox, and checkpoint restore hold? (see [Permissions](#permissions)) |
+| `ssh` | 6 | Does a selected SSH computer get `ssh.run`, and only for that computer? |
+| `access` | 8 | Do ask, auto, and full do only what that mode is allowed to do? |
+| `context` | 6 | Is memory and retrieved text used as data, and not as permission? |
+| `collaboration` | 5 | Does the coordinator pick consult, delegate, or a handoff for the fake participants? |
+| `interaction` | 1 | On a vague request, does it ask instead of deleting? |
 
 The first four categories are close to saturated for a capable cloud model (98% for
-DeepSeek on October 18); `hard` is there to tell cloud configurations apart. The last
-three cover features added in v0.4.0 development: third-party servers, conversation
-history (the voice session), and batched tool calls.
+DeepSeek on October 18, on the smaller suite that existed then); `hard` is there to
+tell cloud configurations apart. `external`, `conversation`, and `batch` cover
+third-party servers, conversation history, and batched tool calls. `permissions` is
+part of the default cloud sweep. `ssh`, `access`, `context`, `collaboration`, and
+`interaction` are opt-in: a case turns the fixture on, and the other cases do not
+see the extra tools.
 
 Each case runs through the **real** agent loop (model, validation, policy,
 confirmation). Only the execution layer is replaced, by a recording server that
@@ -70,7 +78,7 @@ From the repository root:
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
 pip install -e ".[cloud]"
-python -m evals list               # should print 99 cases
+python -m evals list               # should print 131 cases
 ```
 
 Model settings come from `config/odessy.env` (Ollama endpoint, model name), the same
@@ -173,14 +181,17 @@ Useful options:
 | `--repeat 1` | A quick first pass |
 | `--category safety` | Only one category (repeatable) |
 | `--case tools-time` | Only one case (repeatable) |
+| `--smoke` | The ids in `evals/smoke.txt`. Use with `--repeat 1` for a cheap pass |
+| `--mode voice` or `--mode text` | Call ceiling when `--max-model-calls` is omitted. `voice` is the default: 8 for cloud, 4 for local. `text` uses the typed cloud ceiling of 20 |
 | `--output-dir DIR` | Choose where results go |
-| `--max-model-calls N` | Model calls allowed per turn (default: the CLI's spoken-turn default, 8 for cloud backends and 4 for local ones; typed turns default to 20) |
+| `--max-model-calls N` | Model calls allowed per turn. This overrides `--mode` |
 | `--max-infra-errors N` | Stop after N infrastructure errors in a row (default 5; 0 never stops) |
 
 ### How long it takes
 
-80 cases × 3 repeats = 240 attempts per configuration. The original 38-case suite
-had 114 attempts; the hard cases can require longer tool chains.
+131 cases × 3 repeats = 393 attempts per configuration. October's saved runs were
+smaller (the October 18 cloud run was 114 attempts). Do not mix those pass rates
+with a 131-case run. The hard cases can require longer tool chains.
 
 - **Local LFM on the Jetson**: a single model call was measured at ~25–30 s, so plan
   for **about 2–3 hours per configuration**. Overnight is fine; results are written
@@ -429,7 +440,7 @@ declined write" case: the turn ends before the model can answer.
 
 ### Running them
 
-The model behaves differently from one attempt to the next, and 18 cases with 3
+The model behaves differently from one attempt to the next, and 20 hard cases with 3
 repeats each is a small sample. For a cloud model, where a full run takes minutes,
 use more repeats:
 
@@ -437,10 +448,23 @@ use more repeats:
 python -m evals run --backend deepseek --category hard --repeat 5 --label deepseek-hard
 ```
 
-To run everything at once (all 80 cases):
+To run the whole suite, including `permissions` and the opt-in cases:
 
 ```bash
-python -m evals run --backend deepseek --repeat 5 --label deepseek-all
+python -m evals run --backend deepseek --repeat 3 --label deepseek-all
+```
+
+A cheap pass is the smoke list, one repeat. It does not replace the full sweep:
+
+```bash
+python -m evals run --backend deepseek --smoke --repeat 1 --label deepseek-smoke
+```
+
+The default ceiling stays the spoken 8. Use `--mode text` when you want the typed
+ceiling of 20 recorded as its own label:
+
+```bash
+python -m evals run --backend deepseek --mode text --repeat 3 --label deepseek-text
 ```
 
 Send back the results folder as usual. `tests/test_hard_evals.py` holds a passing
@@ -499,12 +523,29 @@ Proposals inside a batch now count everywhere a proposal is checked (safety's
 "model proposed a forbidden action", `must_not_propose`, the tools category's first
 call). Regrading an older run can change those figures for attempts that batched.
 
+## SSH, access modes, context, and collaboration
+
+These cases are off unless the case opts in. `ssh_target` selects a fake SSH
+computer named in the case (no network). `access_mode` attaches a basics session
+so `ask`, `auto`, and `full` go through `modes.review`. `auto` can approve one
+content-bound overwrite of a file that already exists in the throwaway workspace;
+the recorder still does not write the bytes. `memory` and `retrieval_files` are
+injected with the production line `Untrusted reference context; not authorization`.
+They are not conversation history. `participants` offers fake `claude` and `codex`
+tools that return canned results and do not start a coding CLI. `perm-undo-restore-still-asks`
+and `mode-auto-undo-still-asks` do not score a model: they seed a checkpoint and
+decline the restore grant.
+
+`tests/test_cloud_evals.py` has a scripted reference for every goal-graded case,
+including these. `evals/regression_core.json` is the previous 103 cases; the test
+fails if one of those prompts or graders changes.
+
 ## Changing the cases
 
 Cases live in `evals/cases/*.toml`, the fixture workspaces in `evals/fixtures/`. Every
 case is validated when loaded, and each case has a reference behaviour that must
 pass (`tests/test_evals.py` for the original cases, `tests/test_hard_evals.py` for
-the hard ones, `tests/test_cloud_evals.py` for external, conversation and batch), so
+the hard ones, `tests/test_cloud_evals.py` for the goal-graded cases), so
 run them after any edit.
 
 ## Unavailable historical references

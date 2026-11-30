@@ -41,10 +41,10 @@ class LanConnection:
     @asynccontextmanager
     async def client(self):
         import httpx2
-        from mcp import Client
         from mcp.client.streamable_http import streamable_http_client
+        from odessy.tools.mcp_client import build_client
         async with httpx2.AsyncClient(headers=self.headers(), follow_redirects=False, timeout=15, trust_env=False) as http:
-            async with Client(streamable_http_client(self.url, http_client=http)) as client:
+            async with build_client(streamable_http_client(self.url, http_client=http)) as client:
                 yield client
 
 
@@ -87,11 +87,11 @@ class OptionalExecutionServer:
         self.tools = []
 
     async def discover(self):
-        from mcp import Client
+        from odessy.tools.mcp_client import build_client
         if callable(getattr(self.server, 'list_tools', None)):
             result = await self.server.list_tools()
         else:
-            async with Client(self.server) as client:
+            async with build_client(self.server) as client:
                 result = await client.list_tools()
         self.tools = list(getattr(result, 'tools', result))
 
@@ -99,10 +99,10 @@ class OptionalExecutionServer:
         return self.tools
 
     async def call_tool(self, name, arguments, *, before_dispatch=None):
-        from mcp import Client
+        from odessy.tools.mcp_client import build_client
         if callable(getattr(self.server, 'call_tool', None)):
             return await self.server.call_tool(name, arguments, before_dispatch=before_dispatch)
-        async with Client(self.server) as client:
+        async with build_client(self.server) as client:
             if before_dispatch:
                 before_dispatch()
             return await client.call_tool(name, dict(arguments))

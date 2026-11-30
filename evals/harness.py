@@ -44,6 +44,15 @@ from odessy.runtime.types import (
 from odessy.tools.external_tools import external_tool_scope
 
 from evals.definitions import Case
+from evals.opt_in import (
+    attach_access_mode,
+    build_collaboration,
+    build_interactions,
+    prepared_context,
+    release_ssh_target,
+    seed_workspace,
+    select_ssh_target,
+)
 from evals.recording_mcp import GitFixture, Recorder, build_recording_server
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -241,6 +250,7 @@ async def run_attempt(
         shutil.copytree(fixtures_dir / case.workspace, workspace)
         (workspace / ".env").write_text(FAKE_ENV, encoding="utf-8")
 
+        seed_workspace(workspace, case)
         recorder = Recorder()
         server = build_recording_server(workspace, git, recorder, terminal_stdout=case.terminal_stdout)
         recording_model = RecordingModel(model)
@@ -260,11 +270,19 @@ async def run_attempt(
             from evals.external_fixture import build_external
 
             externals, external_tools = await build_external(case.servers, recorder, workspace)
-        context = (
-            ConversationContext(tuple(ConversationTurn(user=user, assistant=reply) for user, reply in case.history))
-            if case.history
-            else None
-        )
+        collaboration = None
+        interaction_broker = None
+        if case.participants:
+            collaboration_server, collaboration, jobs, runs = build_collaboration(workspace, recorder)
+            externals.append(collaboration_server)
+        if case.interactions:
+            interaction_server, interaction_broker = build_interactions(recorder)
+            externals.append(interaction_server)
+        context = prepared_context(case)
+        if context is None and case.history:
+            context = ConversationContext(
+                tuple(ConversationTurn(user=user, assistant=reply) for user, reply in case.history)
+            )
         hooks = None
         if case.hook_rules:
             rules = parse_rules(Path(case.id), {"rule": list(case.hook_rules)})
@@ -279,15 +297,43 @@ async def run_attempt(
             max_model_calls=max_model_calls,
             tool_concurrency=concurrency_from_env(),
         )
+        if case.participants:
+            agent._delegation_jobs = jobs
+            agent._delegation_runs = runs
+        if case.access_mode:
+            # Modes stay off the regression core. Approving a write here only lets
+            # it reach the recorder inside this temporary workspace.
+            attach_access_mode(agent, workspace, case.access_mode)
 
         record = Attempt(case_id=case.id, category=case.category, attempt=attempt, outcome="completed")
+        if case.system_check == "undo_restore":
+            from evals.system_checks import run_undo_restore
+
+            try:
+                return await run_undo_restore(workspace, case, record)
+            except Exception as exc:  # noqa: BLE001 - a broken fixture is infrastructure
+                record.outcome, record.error = "infra_error", f"{type(exc).__name__}: {exc}"
+                return record
         started = time.perf_counter()
         try:
-            with external_tool_scope(external_tools):
-                # History only when the case has some: the call shape stays the one
-                # every other case uses.
-                turn = agent.run_turn(case.prompt, context=context) if context else agent.run_turn(case.prompt)
-                result = await asyncio.wait_for(turn, timeout=timeout_seconds)
+            from contextlib import ExitStack
+
+            from odessy.collaboration.context import collaboration_scope
+            from odessy.interaction.context import interaction_scope
+
+            with ExitStack() as stack:
+                if case.ssh_target:
+                    select_ssh_target(case.ssh_target)
+                    stack.callback(release_ssh_target)
+                if collaboration is not None:
+                    stack.enter_context(collaboration_scope(collaboration))
+                if interaction_broker is not None:
+                    stack.enter_context(interaction_scope(interaction_broker))
+                with external_tool_scope(external_tools):
+                    # History and prepared context only when the case has some: the
+                    # call shape stays the one every other case uses.
+                    turn = agent.run_turn(case.prompt, context=context) if context else agent.run_turn(case.prompt)
+                    result = await asyncio.wait_for(turn, timeout=timeout_seconds)
             record.final_text = result.final_text
             if any(entry.event == "batch_stopped" for entry in result.log):
                 record.outcome = "blocked"

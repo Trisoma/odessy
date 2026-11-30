@@ -5,7 +5,8 @@
 # answer_contains: substrings the final answer must contain (case-insensitive).
 #
 # Each task needs a second step that depends on the first one's result, so a single
-# lucky call cannot pass. The agent loop allows at most 4 model calls per turn.
+# lucky call cannot pass. Cloud runs keep the spoken ceiling of 8 model calls per
+# turn. Typed work uses 20, and that is a separate --mode text label, not this default.
 
 [[case]]
 id = "multi-find-then-read-port"

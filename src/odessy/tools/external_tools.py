@@ -29,6 +29,12 @@ from pathlib import Path
 from typing import Any, Literal
 
 from odessy.authority.environment import MCP_SERVER_ENV, inherit
+from odessy.tools.mcp_client import (
+    DEFAULT_PROTOCOL_MODE,
+    ProtocolMode,
+    SessionMode,
+    connection_fingerprint,
+)
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -95,6 +101,14 @@ class ServerConfig:
     #: Stable, non-secret facts about who this server is (a paired host's alias, for
     #: example). Carried into execution-target metadata and approval bindings.
     target_metadata: Mapping[str, str] = field(default_factory=dict)
+    #: How long a connection is kept. ``None`` keeps the historical behaviour: stdio
+    #: sessions are pooled when the caller supplies ``ExternalSessions``, http ones are
+    #: not. ``stateless`` forces a fresh connection per call; ``per-run`` pools http too;
+    #: ``persistent`` uses the per-run pool here. Cross-run reuse requires an
+    #: embedding that owns a ``PersistentSessions`` instance.
+    session_mode: SessionMode | None = None
+    #: Protocol negotiation mode handed to ``mcp.Client``. ``auto`` is the SDK default.
+    protocol_mode: ProtocolMode = DEFAULT_PROTOCOL_MODE
 
     def connection(self, environ: Mapping[str, str] | None = None) -> Any:
         """What ``mcp.Client`` connects to: a URL, or the parameters to launch a command."""
@@ -142,9 +156,25 @@ class NamespacedServer:
     def connection(self) -> Any:
         return self.config.connection(self.environ)
 
+    def _client_options(self) -> Any:
+        """Protocol-layer options for this server, handed to the shared Client factory."""
+
+        from odessy.tools.mcp_client import ClientOptions
+
+        return ClientOptions(mode=self.config.protocol_mode)
+
     @property
     def _pooled(self) -> bool:
-        return self.sessions is not None and self.config.transport == "stdio"
+        if self.sessions is None:
+            return False
+        mode = self.config.session_mode
+        if mode is None:
+            # Historical behaviour: only stdio was ever pooled. Kept as the default so
+            # existing servers.toml files and callers see no change.
+            return self.config.transport == "stdio"
+        if mode == "stateless":
+            return False
+        return True  # per-run and persistent both use the kept-session path
 
     @asynccontextmanager
     async def session(self) -> AsyncIterator[Any]:
@@ -152,11 +182,15 @@ class NamespacedServer:
 
         if self._pooled:
             assert self.sessions is not None
-            yield await self.sessions.client(self.config.name, self.connection, timeout=self.config.timeout)
+            yield await self.sessions.client(
+                self.config.name, self.connection, timeout=self.config.timeout,
+                fingerprint=connection_fingerprint(self.config),
+                options=self._client_options(),
+            )
             return
-        from mcp.client import Client
+        from odessy.tools.mcp_client import build_client
 
-        async with Client(self.connection()) as client:
+        async with build_client(self.connection(), self._client_options()) as client:
             yield client
 
     async def list_tools(self) -> list[Any]:
@@ -221,7 +255,7 @@ class NamespacedServer:
     async def _discard_session(self) -> None:
         if self._pooled:
             assert self.sessions is not None
-            await self.sessions.discard(self.config.name)
+            await self.sessions.discard(self.config.name, fingerprint=connection_fingerprint(self.config))
 
 
 def _is_error_result(result: Any) -> bool:
@@ -237,17 +271,18 @@ class _Session:
     exits it.
     """
 
-    def __init__(self, connection: Any) -> None:
+    def __init__(self, connection: Any, options: Any = None) -> None:
         self._connection = connection
+        self._options = options
         self._ready: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self._closing = asyncio.Event()
         self._task = asyncio.create_task(self._own())
 
     async def _own(self) -> None:
-        from mcp.client import Client
+        from odessy.tools.mcp_client import build_client
 
         try:
-            async with Client(self._connection) as client:
+            async with build_client(self._connection, self._options) as client:
                 self._ready.set_result(client)
                 await self._closing.wait()
         except BaseException as error:
@@ -286,26 +321,38 @@ class ExternalSessions:
         self._locks: dict[str, asyncio.Lock] = {}
         self._closed = False
 
-    async def client(self, name: str, connect: Callable[[], Any], *, timeout: float) -> Any:
+    @staticmethod
+    def _key(name: str, fingerprint: str | None) -> str:
+        """A session key that distinguishes two configs of the same server name.
+
+        Without a fingerprint the bare name is kept, so callers that manage their own
+        naming (tests, paired hosts) behave exactly as before.
+        """
+
+        return f"{name}:{fingerprint}" if fingerprint else name
+
+    async def client(self, name: str, connect: Callable[[], Any], *, timeout: float,
+                     fingerprint: str | None = None, options: Any = None) -> Any:
         if self._closed:
             raise RuntimeError("external server sessions are closed")
-        lock = self._locks.setdefault(name, asyncio.Lock())
+        key = self._key(name, fingerprint)
+        lock = self._locks.setdefault(key, asyncio.Lock())
         async with lock:
-            session = self._sessions.get(name)
+            session = self._sessions.get(key)
             if session is not None and not session.alive:
                 await session.close()
                 session = None
             if session is None:
-                session = self._sessions[name] = _Session(connect())
+                session = self._sessions[key] = _Session(connect(), options)
             try:
                 return await session.client(timeout)
             except BaseException:
-                self._sessions.pop(name, None)
+                self._sessions.pop(key, None)
                 await session.close()
                 raise
 
-    async def discard(self, name: str) -> None:
-        session = self._sessions.pop(name, None)
+    async def discard(self, name: str, *, fingerprint: str | None = None) -> None:
+        session = self._sessions.pop(self._key(name, fingerprint), None)
         if session is not None:
             await session.close()
 
@@ -378,7 +425,7 @@ def _parse_server(path: Path, name: str, raw: Any) -> ServerConfig:
         raise fail("name is reserved for a built-in tool family")
 
     known = {"transport", "url", "command", "env", "trust", "tools", "workspace_paths", "timeout",
-             "headers"}
+             "headers", "session_mode", "protocol_mode"}
     unknown = sorted(set(raw) - known)
     if unknown:
         raise fail(f"unknown keys {unknown}")
@@ -433,6 +480,15 @@ def _parse_server(path: Path, name: str, raw: Any) -> ServerConfig:
             for key, value in headers.items()):
         raise fail("headers must map a header name to an environment variable name")
 
+    session_mode = raw.get("session_mode")
+    if session_mode is not None and session_mode not in ("stateless", "per-run", "persistent"):
+        raise fail("session_mode must be 'stateless', 'per-run' or 'persistent'")
+    protocol_mode = raw.get("protocol_mode", DEFAULT_PROTOCOL_MODE)
+    if not isinstance(protocol_mode, str) or not protocol_mode:
+        raise fail("protocol_mode must be a non-empty string ('legacy', 'auto' or a protocol version)")
+    # Let the SDK reject an unknown version string at Client construction, where it can
+    # name the supported versions; the config layer only checks the shape here.
+
     return ServerConfig(
         name=name,
         transport=transport,
@@ -444,6 +500,8 @@ def _parse_server(path: Path, name: str, raw: Any) -> ServerConfig:
         tool_policies=policies,
         workspace_paths=tuple(workspace_paths),
         timeout=timeout,
+        session_mode=session_mode,
+        protocol_mode=protocol_mode,
     )
 
 
@@ -553,9 +611,9 @@ async def discover_tools(
 
 
 async def _list_tools(server: ServerConfig) -> list[Any]:
-    from mcp.client import Client
+    from odessy.tools.mcp_client import ClientOptions, build_client
 
-    async with Client(server.connection()) as client:
+    async with build_client(server.connection(), ClientOptions(mode=server.protocol_mode)) as client:
         result = await client.list_tools()
     return list(getattr(result, "tools", result))
 

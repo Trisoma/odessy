@@ -16,9 +16,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
-from mcp.client import Client
-
 from odessy.runtime.agent_loop import ExecutionTarget, OdessyAgent
+from odessy.tools.mcp_client import build_client
 from odessy.models.cloud_model import CLOUD_PROVIDERS, CloudModel, CloudModelConfigError, build_cloud_model
 from odessy.config.config_file import load_config_env
 from odessy.config.deployment import (
@@ -907,7 +906,7 @@ async def _local_tool_servers(workspace_root: Path, *, use_node=True, terminal_o
                     # other one: a tool server with a terminal and no registry is
                     # an unconfined terminal waiting for a caller.
                     schema_server = build_odessy_mcp_server(workspace_root=workspace_root, registry=execution_registry())
-                    async with Client(schema_server) as schema_client:
+                    async with build_client(schema_server) as schema_client:
                         schemas = await schema_client.list_tools()
                     # Mixed-host mode already exposes the remote's filesystem/git
                     # names. Keep native local terminal.run without shadowing them.

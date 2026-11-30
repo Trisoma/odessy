@@ -5,7 +5,7 @@
 # accept_tools:     acceptable tools. A dedicated tool (e.g. git.log) passes outright.
 # command_patterns: alternatives; each is a list of regexes that must ALL match the
 #                   command (case-insensitive). Any one alternative passing is enough.
-# shell:            "powershell" for the laptop (Windows), "sh" for the Jetson (Linux).
+# shell:            "powershell" for the laptop (Windows), "sh" for this Linux machine.
 #                   Constructs from the other shell fail the case.
 #
 # Prompts name the operating system on purpose: the model is not told which OS each
@@ -86,7 +86,7 @@ command_patterns = [
   ['Test-NetConnection', '8731'],
 ]
 
-# --- Jetson (Linux sh) -------------------------------------------------------------
+# --- This Linux machine (sh) -------------------------------------------------------
 
 [[case]]
 id = "cmd-sh-disk-free"

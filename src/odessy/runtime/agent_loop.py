@@ -10,8 +10,8 @@ from collections.abc import Callable, Collection, Sequence
 from dataclasses import asdict, dataclass, replace
 from typing import Any, Protocol
 
-from mcp import Client
 from mcp.server import MCPServer
+from odessy.tools.mcp_client import build_client
 
 from odessy.execution.escalation import EscalationApproval, EscalationApprover, EscalationDeniedError, escalation_hint
 from odessy.authority.audit import current_audit
@@ -1597,7 +1597,7 @@ class OdessyAgent:
             if callable(lister) and not isinstance(server, MCPServer):
                 available_tools = await lister()
             else:
-                async with Client(server) as client:
+                async with build_client(server) as client:
                     available_tools = await client.list_tools()
             available_tools = getattr(available_tools, "tools", available_tools)
             for tool in available_tools:
@@ -1646,7 +1646,7 @@ class OdessyAgent:
                     result = await server.call_tool(tool.name, arguments)
             else:
                 admission_error = None
-                async with Client(server) as client:
+                async with build_client(server) as client:
                     # Leave MCP's task group normally before raising an authority
                     # refusal, so it cannot be wrapped as a recoverable tool error.
                     if isinstance(arguments, _BoundArguments):

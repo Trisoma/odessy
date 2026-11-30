@@ -394,8 +394,13 @@ async def _discard_upstream(upstream: Upstream) -> None:
     sessions = upstream.server.sessions
     if sessions is None:
         return
+    from odessy.tools.mcp_client import connection_fingerprint
+
     with contextlib.suppress(Exception):
-        await sessions.discard(upstream.server.config.name)
+        await sessions.discard(
+            upstream.server.config.name,
+            fingerprint=connection_fingerprint(upstream.server.config),
+        )
 
 
 async def _serve(*, upstream: Upstream, policy: OdessyPolicy, control: _Control | None,
