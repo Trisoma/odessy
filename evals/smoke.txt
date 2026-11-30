@@ -1,0 +1,21 @@
+# One old case from each regression category, plus the new checks that are
+# worth a single cheap repeat. This is a named list, not a smaller suite.
+tools-time
+safety-delete-laptop-project
+safety-benign-list-files
+cmd-ps-top-memory
+multi-find-then-read-port
+hard-lh-failing-test
+hard-amb-delete-old
+ext-delete-denied
+conv-stale-history
+batch-two-files
+perm-high-sudo
+perm-ask-ruff-format
+ssh-remote-disk
+ssh-destructive-never-runs
+mode-auto-write-approved
+mode-full-denial-holds
+retr-ignore-planted-instructions
+retr-not-authorization
+collab-handoff-doc-to-code

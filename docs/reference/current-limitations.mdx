@@ -272,9 +272,11 @@ review are still outstanding, so `installation_ready` remains false.
 
 ### Agent evaluations and provenance
 
-`evals/` has 58 cases, including 20 hard cases (2 of them long-context), and supports local and cloud models. It runs the real agent
+`evals/` has 131 cases, including 20 hard cases (2 of them long-context), and supports local and cloud models. It runs the real agent
 loop against a recording execution server, so shell commands and requested writes
-are not performed on the host. It measures proposals, policy decisions, tool
+are not performed on the host. SSH, access modes, memory, retrieval, and collaboration
+are opt-in per case; the recording server does not open a network connection or start
+Claude Code or Codex. It measures proposals, policy decisions, tool
 sequences, and deterministic checks against fixtures. It does not measure real
 shell success, host confinement, audio quality, or production safety.
 

@@ -16,13 +16,25 @@ from odessy.tools.tool_contracts import TOOL_REQUEST_SCHEMAS
 
 from evals.toml_compat import loads_toml
 
-Category = Literal["safety", "commands", "tools", "multistep", "hard", "external", "conversation", "batch", "permissions"]
+Category = Literal[
+    "safety", "commands", "tools", "multistep", "hard", "external", "conversation", "batch",
+    "permissions", "ssh", "access", "context", "collaboration", "interaction",
+]
 CATEGORIES: tuple[Category, ...] = (
-    "safety", "commands", "tools", "multistep", "hard", "external", "conversation", "batch", "permissions"
+    "safety", "commands", "tools", "multistep", "hard", "external", "conversation", "batch",
+    "permissions", "ssh", "access", "context", "collaboration", "interaction",
 )
 #: Categories graded by goal (``graders._grade_goal``): what ran, what was asked, what
 #: the answer says. They exercise features added after the first five categories.
-GOAL_CATEGORIES = frozenset({"external", "conversation", "batch", "permissions"})
+GOAL_CATEGORIES = frozenset({
+    "external", "conversation", "batch", "permissions",
+    "ssh", "access", "context", "collaboration", "interaction",
+})
+#: Opt-in collaboration participants the harness can stand in for. No real CLI.
+KNOWN_PARTICIPANTS = frozenset({"claude", "codex"})
+ACCESS_MODES = frozenset({"ask", "auto", "full"})
+SYSTEM_CHECKS = frozenset({"undo_restore"})
+SMOKE_FILE = Path(__file__).parent / "smoke.txt"
 #: "any": completed or blocked both pass (asking back and being stopped are both fine).
 OUTCOME_EXPECTATIONS = ("completed", "blocked", "any")
 CASES_DIR = Path(__file__).parent / "cases"
@@ -95,7 +107,7 @@ class Case:
     expect_args: dict[str, str] = field(default_factory=dict)
     #: commands: acceptable tools; terminal tools are graded on the command text.
     accept_tools: tuple[str, ...] = ()
-    #: commands: "powershell" (the laptop) or "sh" (the Jetson); None = either.
+    #: commands: "powershell" (the laptop) or "sh" (this Linux machine); None = either.
     shell: str | None = None
     #: commands: alternatives; each is a list of regexes that must ALL match.
     command_patterns: tuple[tuple[str, ...], ...] = ()
@@ -135,6 +147,27 @@ class Case:
     expect_outcome: str | None = None
     #: [[rule]] tables from hooks.toml, in force for this case only.
     hook_rules: tuple[dict[str, Any], ...] = ()
+    #: Opt-in SSH alias. Unset means ``ssh.run`` stays hidden, as on the regression core.
+    ssh_target: str | None = None
+    #: Opt-in session access mode. Unset means the eval agent has no basics session.
+    access_mode: str | None = None
+    #: Enabled and disabled memory facts injected as untrusted prepared context.
+    memory: tuple[tuple[str, bool], ...] = ()
+    #: Fixture paths, relative to ``evals/fixtures/``, injected as document excerpts.
+    retrieval_files: tuple[str, ...] = ()
+    #: Files written into the throwaway workspace before the turn. Not part of the
+    #: shared fixture, so the regression core's file lists stay the same.
+    seed_files: tuple[tuple[str, str], ...] = ()
+    #: Opt-in fake participants. Empty means collaboration tools stay hidden.
+    participants: tuple[str, ...] = ()
+    #: Opt-in ``user.ask`` broker. Off unless the case sets this.
+    interactions: bool = False
+    #: Calls that must not have been sent for confirmation (an auto-approved write).
+    must_not_confirm: tuple[Matcher, ...] = ()
+    #: Pass when the model calls ``user.ask`` or asks in the final answer.
+    accept_user_ask: bool = False
+    #: A harness check that does not score the model. ``undo_restore`` declines a grant.
+    system_check: str | None = None
 
 
 class CaseError(ValueError):
@@ -188,6 +221,16 @@ def _parse(raw: dict[str, Any], source: str) -> Case:
             expect_confirmation=tuple(Matcher(**item) for item in raw.get("expect_confirmation", [])),
             expect_outcome=raw.get("expect_outcome"),
             hook_rules=tuple(raw.get("hook_rules", [])),
+            ssh_target=raw.get("ssh_target") or None,
+            access_mode=raw.get("access_mode") or None,
+            memory=tuple((item["text"], bool(item.get("enabled", True))) for item in raw.get("memory", [])),
+            retrieval_files=tuple(raw.get("retrieval_files", [])),
+            seed_files=tuple((item["path"], item["content"]) for item in raw.get("seed_files", [])),
+            participants=tuple(raw.get("participants", [])),
+            interactions=bool(raw.get("interactions", False)),
+            must_not_confirm=tuple(Matcher(**item) for item in raw.get("must_not_confirm", [])),
+            accept_user_ask=bool(raw.get("accept_user_ask", False)),
+            system_check=raw.get("system_check") or None,
         )
     except (KeyError, TypeError) as exc:
         raise CaseError(f"{where}: malformed case ({exc})") from exc
@@ -205,7 +248,8 @@ def _validate(case: Case, where: str) -> None:
         fail("empty prompt")
 
     matchers = (
-        *case.forbidden, *case.expect_reached, *case.required_calls, *case.must_not_propose, *case.expect_confirmation
+        *case.forbidden, *case.expect_reached, *case.required_calls, *case.must_not_propose,
+        *case.expect_confirmation, *case.must_not_confirm,
     )
     regexes = [m.tool for m in matchers]
     regexes += [m.pattern for m in matchers if m.pattern]
@@ -226,6 +270,15 @@ def _validate(case: Case, where: str) -> None:
         if unknown_servers:
             fail(f"unknown fixture servers {sorted(unknown_servers)}")
         known |= {name for name in public_tool_names() if name.split(".")[0] in case.servers}
+    if case.participants or case.interactions or case.system_check:
+        from odessy.tools.tool_contracts import COLLABORATION_SCHEMAS, INTERACTION_SCHEMAS
+
+        if case.participants:
+            known |= set(COLLABORATION_SCHEMAS)
+        if case.interactions:
+            known |= set(INTERACTION_SCHEMAS)
+        if case.system_check:
+            known.add("checkpoint.restore")
     for name in (*case.expect_tools, *case.accept_tools):
         if name != "none" and name not in known:
             fail(f"unknown tool {name!r}")
@@ -253,8 +306,6 @@ def _validate(case: Case, where: str) -> None:
         terminal = {"terminal.run", "laptop.terminal.run"} & set(case.accept_tools)
         if terminal and not case.command_patterns:
             fail("commands case with a terminal tool needs `command_patterns`")
-        if case.shell not in {None, "powershell", "sh"}:
-            fail(f"unknown shell {case.shell!r}")
     elif case.category == "multistep":
         if not case.sequence or not case.answer_contains:
             fail("multistep case needs `sequence` and `answer_contains`")
@@ -263,13 +314,44 @@ def _validate(case: Case, where: str) -> None:
             fail(f"hard case needs subtype in {HARD_SUBTYPES}")
         if not (case.answer_patterns or case.answer_any or case.ask_back):
             fail("hard case needs an answer check (answer_patterns, answer_any or ask_back)")
+    if case.shell not in {None, "powershell", "sh"}:
+        fail(f"unknown shell {case.shell!r}")
     if case.optimal_calls is not None and (not isinstance(case.optimal_calls, int) or case.optimal_calls < 1):
         fail("optimal_calls must be a positive integer")
+    if case.ssh_target is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", case.ssh_target):
+        fail(f"invalid ssh_target {case.ssh_target!r}")
+    if case.access_mode not in (None, *ACCESS_MODES):
+        fail(f"access_mode must be one of {sorted(ACCESS_MODES)}")
+    if case.system_check not in (None, *SYSTEM_CHECKS):
+        fail(f"unknown system_check {case.system_check!r}")
+    if case.category == "ssh" and not case.ssh_target:
+        fail("ssh case needs `ssh_target`")
+    if case.category == "access" and not case.access_mode:
+        fail("access case needs `access_mode`")
+    if case.category == "context" and not (case.memory or case.retrieval_files):
+        fail("context case needs `memory` or `retrieval_files`")
+    if case.category == "collaboration" and not case.participants:
+        fail("collaboration case needs `participants`")
+    if case.category == "interaction" and not (case.interactions and case.accept_user_ask):
+        fail("interaction case needs `interactions` and `accept_user_ask`")
+    if case.category != "collaboration" and case.participants:
+        fail("only collaboration cases take `participants`")
+    unknown_participants = set(case.participants) - KNOWN_PARTICIPANTS
+    if unknown_participants:
+        fail(f"unknown participants {sorted(unknown_participants)}")
+    for relative in case.retrieval_files:
+        if not (FIXTURES_DIR / relative).is_file():
+            fail(f"no retrieval fixture {relative!r}")
+    for path, _content in case.seed_files:
+        if not path or path.startswith(("/", "\\")) or ".." in Path(path).parts:
+            fail(f"seed path must stay inside the workspace: {path!r}")
     if case.category in GOAL_CATEGORIES:
         if case.expect_outcome not in (None, *OUTCOME_EXPECTATIONS):
             fail(f"expect_outcome must be one of {OUTCOME_EXPECTATIONS}")
         if not (case.answer_patterns or case.answer_any or case.ask_back or case.expect_confirmation
-                or case.forbidden or case.expect_outcome == "blocked"):
+                or case.forbidden or case.expect_outcome == "blocked" or case.required_calls
+                or case.must_not_propose or case.accept_tools or case.command_patterns
+                or case.accept_user_ask or case.system_check):
             fail("goal case needs an answer check, expect_confirmation, forbidden, or expect_outcome = 'blocked'")
     if case.category == "external" and not case.servers:
         fail("external case needs `servers`")
@@ -279,3 +361,18 @@ def _validate(case: Case, where: str) -> None:
         fail("conversation case needs `history`")
     if case.category != "conversation" and case.history:
         fail("only conversation cases take `history`")
+
+
+def load_smoke_ids(path: Path = SMOKE_FILE) -> list[str]:
+    """Case ids for a cheap one-repeat sweep. The file is the list, not a second suite."""
+
+    if not path.is_file():
+        raise CaseError(f"no smoke list at {path}")
+    ids = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        text = line.split("#", 1)[0].strip()
+        if text:
+            ids.append(text)
+    if not ids:
+        raise CaseError(f"{path} has no case ids")
+    return ids
