@@ -203,6 +203,31 @@ def _compactable(content: Any) -> bool:
     )
 
 
+#: A Claude cache breakpoint: match the longest prefix that was written before, and
+#: write what comes after it. Ephemeral lifetime is the provider's default window.
+_CACHE_CONTROL = {"type": "ephemeral"}
+
+
+def _cache_breakpoint_block(content: Any) -> list[Any] | None:
+    """The message's content as blocks with room for a breakpoint, or ``None``."""
+
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}]
+    if isinstance(content, list) and content and isinstance(content[-1], dict):
+        return list(content)
+    return None
+
+
+def _with_cache_breakpoint(message: dict[str, Any]) -> dict[str, Any]:
+    """A copy of ``message`` whose last block carries the breakpoint."""
+
+    blocks = _cache_breakpoint_block(message.get("content"))
+    if blocks is None:
+        return message
+    blocks[-1] = {**blocks[-1], "cache_control": dict(_CACHE_CONTROL)}
+    return {**message, "content": blocks}
+
+
 #: Said with the tool results on the turn's last allowed model call.
 _FINAL_CALL_MESSAGE = (
     "Odessy: this is the last model call allowed in this turn, so no more tools can run. "
@@ -305,6 +330,11 @@ class CloudModel:
     )
     _client: Any = field(default=None, init=False, repr=False)
     _history_turns: int = field(default=0, init=False, repr=False)
+    #: Claude: index in ``_messages`` of the last message a later turn renders the
+    #: same, so a breakpoint there is read again next turn instead of rewritten.
+    _cache_anchor: int | None = field(default=None, init=False, repr=False)
+    #: Requests sent so far in this turn; the moving cache breakpoint starts at the second.
+    _turn_requests: int = field(default=0, init=False, repr=False)
     _last_usage: dict[str, int | None] = field(default_factory=dict, init=False, repr=False)
     _final_call: bool = field(default=False, init=False, repr=False)
     _diagnostic_only: bool = field(default=False, init=False, repr=False)
@@ -333,6 +363,8 @@ class CloudModel:
         """One text-only diagnostic exchange; no tools, repair or failover."""
         self._diagnostics = ModelTurnDiagnostics()
         self._messages = [{"role": "user", "content": "Say hello briefly."}]
+        self._cache_anchor = None
+        self._turn_requests = 0
         self._final_call = True
         self._diagnostic_only = True
         try:
@@ -350,12 +382,19 @@ class CloudModel:
         self._pending_call_id = None
         self._pending_batch = ()
         self._final_call = False
+        self._turn_requests = 0
         # History first, then the request: role-separated, and redacted before it was
         # stored, so a secret spoken once is not re-sent on every later turn. A session
         # passes its turns, a router stores dicts; one helper reads both.
         history = _context_messages(context if context is not None else self.conversation_context)
         self._history_turns = sum(1 for message in history if message.get("role") == "user")
         self._messages = [*history, {"role": "user", "content": redact_text(user_text)}]
+        # Index of the last history message a later turn renders identically. It is the
+        # cache breakpoint that pays across turns; anything after it (this turn's
+        # retrieved excerpts, the question) is new by definition.
+        stable = getattr(context if context is not None else self.conversation_context,
+                         "cache_prefix_end", 0)
+        self._cache_anchor = stable - 1 if isinstance(stable, int) and 0 < stable <= len(history) else None
         reply = self._exchange("proposal_generation_ms")
         try:
             return self._to_action(reply, user_text)
@@ -494,6 +533,7 @@ class CloudModel:
         # Before the request, so a spent budget sends nothing more.
         self.ledger.check()
         self._compact()
+        self._turn_requests += 1
         final_call, self._final_call = self._final_call, False
         if final_call:
             self._append_final_note()
@@ -573,31 +613,34 @@ class CloudModel:
         self._messages.append({"role": "user", "content": _FINAL_CALL_MESSAGE})
 
     def _cached_messages(self) -> list[Any]:
-        """Claude: the messages with a cache breakpoint on the last block, as a copy.
+        """Claude: the messages with cache breakpoints on copies, never in place.
 
-        The breakpoint moves forward every request, and the stored messages never
-        carry one, so a request has three breakpoints at most (tools, system, here).
-        Each request then reads the previous request's conversation from the cache.
-        Only from the turn's second request on: a turn answered in one call would pay
-        for a cache write it never reads.
+        Two of them, on top of the ones on tools and the system prompt, which is the
+        four a request may carry:
+
+        * the anchor, on the last message a later turn renders identically. This is the
+          one that pays across turns: next turn reads it instead of re-ingesting the
+          summary, the memory facts and every earlier reply. A prefix shorter than the
+          model's minimum cacheable length is simply not cached.
+        * the moving one, on the last block of this request, so the tool results already
+          sent are read back by the turn's later requests. From the turn's second
+          request on only: the first request of a turn ends in the new question, which
+          no later request can reuse, so writing it would buy a cache entry nobody
+          reads.
+
+        The stored messages never carry a breakpoint, so a request cannot inherit a
+        stale one from an earlier request.
         """
 
-        if not self.prompt_cache or not any(
-            isinstance(message, dict) and message.get("role") == "assistant" for message in self._messages
-        ):
+        if not self.prompt_cache:
             return self._messages
-        *earlier, last = self._messages
-        if not isinstance(last, dict):
-            return self._messages
-        content = last.get("content")
-        if isinstance(content, str):
-            blocks: list[Any] = [{"type": "text", "text": content}]
-        elif isinstance(content, list) and content and isinstance(content[-1], dict):
-            blocks = list(content)
-        else:
-            return self._messages
-        blocks[-1] = {**blocks[-1], "cache_control": {"type": "ephemeral"}}
-        return [*earlier, {**last, "content": blocks}]
+        messages = list(self._messages)
+        anchor = self._cache_anchor
+        if anchor is not None and 0 <= anchor < len(messages) - 1 and isinstance(messages[anchor], dict):
+            messages[anchor] = _with_cache_breakpoint(messages[anchor])
+        if self._turn_requests > 1 and messages and isinstance(messages[-1], dict):
+            messages[-1] = _with_cache_breakpoint(messages[-1])
+        return messages
 
     def _sent_summary(self) -> dict[str, int]:
         """What kinds of data this request carries, by count and size (never content)."""
@@ -668,10 +711,11 @@ class CloudModel:
         if self.prompt_cache and tools:
             # Render order is tools, then system, then messages. A breakpoint on the
             # last tool and one on the system prompt cache that whole stable prefix;
-            # the messages after it change every call. A prefix below the model's
-            # minimum cacheable length is simply not cached.
-            tools = [*tools[:-1], {**tools[-1], "cache_control": {"type": "ephemeral"}}]
-            system = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+            # `_cached_messages` adds the other two. Four is the provider's limit, so
+            # no fifth breakpoint may be introduced anywhere. A prefix below the
+            # model's minimum cacheable length is simply not cached.
+            tools = [*tools[:-1], {**tools[-1], "cache_control": dict(_CACHE_CONTROL)}]
+            system = [{"type": "text", "text": system, "cache_control": dict(_CACHE_CONTROL)}]
         params: dict[str, Any] = {
             "model": self.model,
             "max_tokens": self.max_tokens,

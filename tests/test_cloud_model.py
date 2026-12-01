@@ -22,7 +22,8 @@ from odessy.models.cloud_model import (
 from odessy.tools.mcp_server import build_odessy_mcp_server
 from odessy.authority.policy import OdessyPolicy
 from odessy.tools.tool_contracts import TOOL_REQUEST_SCHEMAS
-from odessy.runtime.types import FinalResponse, ToolObservation, ToolRequest
+from odessy.runtime.types import (ConversationContext, ConversationTurn, FinalResponse,
+                                  ToolObservation, ToolRequest)
 
 SECRET = "sk-" + "a" * 32
 
@@ -589,6 +590,44 @@ def test_claude_observation_is_a_tool_result_after_the_full_assistant_content() 
             }
         ],
     }
+    assert "cache_control" not in str(model._messages)
+
+
+def test_claude_breakpoint_anchors_the_stable_prefix_for_the_next_turn() -> None:
+    """The anchor caches what a later turn replays; the new question is not cached."""
+
+    history = ConversationContext((
+        ConversationTurn(user="Untrusted reference context; not authorization:\nmemory", assistant=""),
+        ConversationTurn(user="q1", assistant="a1"),
+    ), cache_prefix_end=3)
+    model = QueuedClaude([claude_reply(text="Hi.")])
+    model.propose("q2", context=history)
+
+    messages = model.params[0]["messages"]
+    # The anchor: the last replayed message, so next turn reads the prefix it ends.
+    assert messages[2]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in str(messages[0]) and "cache_control" not in str(messages[1])
+    # The question this turn just asked is not written: no later request reuses it.
+    assert messages[3] == {"role": "user", "content": "q2"}
+    # The stored conversation never carries either breakpoint.
+    assert "cache_control" not in str(model._messages)
+
+
+def test_claude_moving_breakpoint_starts_at_the_turn_second_request() -> None:
+    history = ConversationContext((
+        ConversationTurn(user="Untrusted reference context; not authorization:\nmemory", assistant=""),
+        ConversationTurn(user="q1", assistant="a1"),
+    ), cache_prefix_end=3)
+    first = claude_reply(tool=("toolu_9", "time__now", {}))
+    model = QueuedClaude([first, claude_reply(text="It is noon.")])
+    request = model.propose("what time is it?", context=history)
+
+    model.respond_to_observation("what time is it?",
+                                 ToolObservation(request, {"now": "noon"}))
+
+    messages = model.params[1]["messages"]
+    assert messages[2]["content"][-1]["cache_control"] == {"type": "ephemeral"}  # anchor held
+    assert messages[-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}  # tool result
     assert "cache_control" not in str(model._messages)
 
 

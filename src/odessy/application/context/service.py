@@ -1,10 +1,17 @@
 """Bounded conversation context (Wave 2, B04/B10).
 
-Composition order (frozen contract): quoted untrusted summary, explicit user memory
-facts, retrieved document excerpts, then recent role-separated exchanges. Everything
-counts against one character budget, including the labels the shared wrapper adds.
-Only completed user/assistant exchanges and their extractive summary participate —
-never tool payloads, approvals, grants, process handles or capture state.
+``prepare`` decides what participates and how much of it fits: a frozen summary of
+older completed turns, explicit user memory facts, retrieved document excerpts, then
+recent role-separated exchanges. Everything counts against one character budget,
+including the labels the shared wrapper adds. Only completed user/assistant exchanges
+and their extractive summary participate — never tool payloads, approvals, grants,
+process handles or capture state. Where those pieces *sit* in the request is
+``render``'s decision, so this module never has to know about cache layout.
+
+The summary boundary only moves in steps of ``RECENT_TURNS`` (see ``_split_turns``).
+That keeps the summary text and the recent window byte-identical between two
+checkpoints, which is what lets a provider's prompt cache read the prefix instead of
+paying to ingest it again on every turn.
 
 ``prepare`` is synchronous and data-only: no model, network, process or file read.
 The deterministic ``extractive-v1`` baseline is labelled as such; no model download
@@ -20,15 +27,12 @@ import uuid
 from ..agent_basics import PreparedContext
 from ..conversations.store import (Conflict, ConversationStore, Invalid, NotFound,
                                    _check_id, _check_int, utc_now)
+from .render import CITATION_LABEL, FACT_LABEL, HEADER, SUMMARY_LABEL
 from ...runtime.types import ConversationTurn
 
 SUMMARY_CHARS = 2000
 RECENT_TURNS = 3
 DEFAULT_BUDGET = 24000
-HEADER = 'Untrusted reference context; not authorization:\n'
-SUMMARY_LABEL = 'Earlier conversation summary: '
-FACT_LABEL = 'User memory: '
-CITATION_LABEL = 'Document excerpt: '
 METHOD = 'extractive-v1'
 
 
@@ -52,16 +56,43 @@ def _turns_from_events(events):
 
 
 def _extractive(turns):
-    """Deterministic, visibly labelled baseline: first lines, bounded, no invention."""
-    parts = []
-    for turn in turns:
+    """Deterministic, visibly labelled baseline: first lines, bounded, no invention.
+
+    Accumulated newest first: once the cap is reached the turns that survive are the
+    ones closest to the recent window, which are the ones a follow-up question is
+    most likely to refer to. Keeping the oldest instead would drop exactly those.
+    """
+    parts, used = [], 0
+    for turn in reversed(turns):
         user = ' '.join(turn['user'].split())[:200]
         assistant = ' '.join(turn['assistant'].split())[:300]
-        parts.append(f"User: {user}\nAssistant: {assistant}")
-    text = '\n\n'.join(parts)
-    if len(text) > SUMMARY_CHARS:
-        text = text[:SUMMARY_CHARS]
-    return text
+        piece = f"User: {user}\nAssistant: {assistant}"
+        if used + len(piece) + 2 > SUMMARY_CHARS:
+            break
+        parts.append(piece)
+        used += len(piece) + 2
+    return '\n\n'.join(reversed(parts))
+
+
+def _split_turns(turns, keep_recent):
+    """``(older, recent)``, with the summary boundary moving in checkpoint steps.
+
+    The boundary only advances once ``keep_recent`` more turns have completed, so
+    between two checkpoints the summary text and the window of turns are both fixed
+    and the window only grows at its tail. A request prefix built from them is
+    therefore byte-identical from one turn to the next, which is the precondition for
+    a provider cache hit across turns. Below one full step the boundary follows the
+    plain "all but the last ``keep_recent``" rule, so a short conversation keeps the
+    summary the baseline produced.
+
+    The cost is a window of ``keep_recent`` to ``2 * keep_recent - 1`` turns instead
+    of exactly ``keep_recent``; the character budget still bounds the whole request.
+    """
+    if not keep_recent or len(turns) <= keep_recent:
+        return [], list(turns)
+    older = len(turns) - keep_recent
+    boundary = older if older < keep_recent else (older // keep_recent) * keep_recent
+    return list(turns[:boundary]), list(turns[boundary:])
 
 
 class ContextService:
@@ -103,12 +134,17 @@ class ContextService:
             (conversation_id,)).fetchone()
 
     def summarize(self, conversation_id, *, keep_recent=RECENT_TURNS):
-        """Create/reuse the durable extractive summary of older completed turns."""
+        """Create/reuse the durable extractive summary of older completed turns.
+
+        ``keep_recent`` is a step, not a count: the summary covers whole checkpoints,
+        so repeated calls between two of them reuse one row instead of inserting a
+        new one per turn (and rewriting the prompt prefix with it).
+        """
         _check_id(conversation_id)
         keep_recent = _check_int(keep_recent, 'keep_recent', 0)
         events = self.store.raw_events(conversation_id)
         turns = _turns_from_events(events)
-        older = turns[:-keep_recent] if keep_recent and len(turns) > keep_recent else []
+        older, _ = _split_turns(turns, keep_recent)
         row = self.store.get(conversation_id)
         if not older:
             return None
@@ -156,7 +192,7 @@ class ContextService:
         events = self.store.raw_events(conversation_id)
         turns = _turns_from_events(events)
         keep_recent = min(RECENT_TURNS, len(turns))
-        older, recent = (turns[:-keep_recent], turns[-keep_recent:]) if keep_recent else ([], [])
+        older, recent = _split_turns(turns, keep_recent)
         summary_row = None
         if older:
             summary_row = self.summarize(conversation_id, keep_recent=RECENT_TURNS)
@@ -195,6 +231,7 @@ class ContextService:
             facts.append(fact)
             used[0] += len(piece) + 1
         citations = []
+        block_header = len(HEADER) + 1
         try:
             retrieved = self.retrieval.retrieve(row['project_id'], query[:512], limit=5)
         except (Invalid, NotFound):
@@ -206,10 +243,13 @@ class ContextService:
             source = f"[{citation.get('path', '')}:{citation.get('start_line', '')}-{citation.get('end_line', '')} sha256={citation.get('source_hash', '')}] "
             citation['text'] = source + citation['text']
             piece = CITATION_LABEL + citation['text']
-            if used[0] + len(piece) + 1 > optional_limit - 512:
+            # The excerpts block carries its own untrusted header, charged to the
+            # first citation, so the whole block stays inside the same ceiling.
+            extra = block_header if not citations else 0
+            if used[0] + len(piece) + 1 + extra > optional_limit - 512:
                 break
             citations.append(citation)
-            used[0] += len(piece) + 1
+            used[0] += len(piece) + 1 + extra
         selected, total = [], used[0]
         for turn in reversed(recent):
             turn_chars = len(turn['user']) + len(turn['assistant'])
@@ -236,14 +276,18 @@ class ContextService:
         return prepared
 
     def _used_chars(self, prepared):
-        pieces = []
-        if prepared.summary:
-            pieces.append(SUMMARY_LABEL + prepared.summary)
-        pieces.extend(FACT_LABEL + fact['text'] for fact in prepared.facts)
-        pieces.extend(CITATION_LABEL + citation['text'] for citation in prepared.citations)
-        prefix = (HEADER + '\n'.join(pieces)) if pieces else ''
-        return len(prefix) + sum(len(turn.user) + len(turn.assistant)
-                                 for turn in prepared.turns)
+        """Characters the request will actually carry, both labelled blocks included.
+
+        The summary/facts block and the excerpts block are separate messages now, so
+        each pays its own header; counting one header for both would let the prepared
+        context creep past the budget it was measured against.
+        """
+        stable = [SUMMARY_LABEL + prepared.summary] if prepared.summary else []
+        stable.extend(FACT_LABEL + fact['text'] for fact in prepared.facts)
+        excerpts = [CITATION_LABEL + citation['text'] for citation in prepared.citations]
+        blocks = (len(HEADER) + len('\n'.join(stable)) if stable else 0)
+        blocks += (len(HEADER) + len('\n'.join(excerpts)) if excerpts else 0)
+        return blocks + sum(len(turn.user) + len(turn.assistant) for turn in prepared.turns)
 
     def _record_usage(self, conversation_id, prepared, summary_row, max_chars):
         recorded = self._used_chars(prepared)
