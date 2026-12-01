@@ -18,6 +18,7 @@ from odessy.authority.audit import current_audit
 from odessy.authority.redaction import redact_value
 from odessy.tools.external_tools import NamespacedServer, external_tool, public_name
 from odessy.authority.policy import OdessyPolicy, decline_leaves_turn_open, refusal_leaves_turn_open
+from odessy.runtime.execution_target import ExecutionTargetResolver
 from odessy.runtime.hook_rules import TurnState, call_target
 from odessy.runtime.hooks import MAX_FINAL_TEXT_CHARS, HookSet, HookVerdict, tighten
 from odessy.runtime.turn_state import TurnContext
@@ -319,6 +320,21 @@ class OdessyAgent:
     @_turn_stop_event.setter
     def _turn_stop_event(self, value: asyncio.Event | None) -> None:
         self._turn.stop_event = value
+
+    @property
+    def _target_resolver(self) -> ExecutionTargetResolver:
+        """Build the target resolver from current construction state.
+
+        Delegation providers are attached to the agent after construction by the
+        composition layer, so this is resolved on read rather than cached in
+        ``__init__``. The resolver itself is stateless apart from those inputs.
+        """
+        return ExecutionTargetResolver(
+            self._authorized_targets,
+            delegation_jobs=getattr(self, '_delegation_jobs', None),
+            delegation_runs=getattr(self, '_delegation_runs', None),
+            delegation_plan_runs=getattr(self, '_delegation_plan_runs', None),
+        )
 
     async def _generate(self, call: Callable[[], ModelAction] | str, *args: Any) -> ModelAction:
         """Run one synchronous model call without blocking the event loop.
@@ -1361,36 +1377,7 @@ class OdessyAgent:
             raise error(f"Policy requires confirmation before execution: {decision.reason}")
 
     def _target_identity(self, action, registry):
-        name = action.name
-        _, server = registry[name]
-        host = 'laptop' if name.startswith('laptop.') else 'local'
-        config = getattr(server, 'config', None)
-        if config is not None:
-            host = config.name
-        target = {'host': host, 'server_identity': str(id(server)),
-                  'transport': server if isinstance(server, str) else type(server).__qualname__}
-        if config is not None:
-            # A paired host carries its enrolled alias here, so the approval binds the
-            # peer identity the operator enrolled rather than just a namespace string.
-            target.update(dict(getattr(config, 'target_metadata', {}) or {}))
-        if name == 'agent.delegate':
-            jobs = getattr(self, '_delegation_jobs', None)
-            if jobs is None:
-                raise PermissionError('Delegation target preflight is unavailable')
-            target.update(jobs.preflight_submission(**action.arguments))
-        if name in {'agent.run', 'agent.run_continue'}:
-            runs = getattr(self, '_delegation_runs', None)
-            if runs is None:
-                raise PermissionError('Handoff target preflight is unavailable')
-            check = runs.preflight_start if name == 'agent.run' else runs.preflight_continue
-            target.update(check(**action.arguments))
-        if name in {'agent.plan_run', 'agent.plan_continue'}:
-            plan_runs = getattr(self, '_delegation_plan_runs', None)
-            if plan_runs is None:
-                raise PermissionError('Plan target preflight is unavailable')
-            check = plan_runs.preflight_plan if name == 'agent.plan_run' else plan_runs.preflight_continue
-            target.update(check(**action.arguments))
-        return target
+        return self._target_resolver.identity(action, registry)
 
     def _may_continue(
         self,
@@ -1575,23 +1562,7 @@ class OdessyAgent:
     def _assert_execution_target(
         self, name: str, registry: dict[str, tuple[Any, Any]]
     ) -> None:
-        """Refuse to act on a server that is not a declared execution target.
-
-        The action is refused in full, not merely sent unconfined: an undeclared target
-        is not an execution target at all, and running there without a boundary would be
-        the same as treating reachability as trust.
-        """
-
-        entry = registry.get(name)
-        if entry is None:
-            # An unknown tool is `_call_tool`'s error to report, not this one's.
-            return
-        _, server = entry
-        if not any(server is target for target in self._authorized_targets):
-            raise PermissionError(
-                f"{name} would act on a server that is not a declared execution target; "
-                "wrap the server in ExecutionTarget at the composition root to authorize it"
-            )
+        self._target_resolver.assert_authorized(name, registry)
 
     async def _collect_tool_registry(self) -> dict[str, tuple[Any, Any]]:
         if not self._mcp_servers:
