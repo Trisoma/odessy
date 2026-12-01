@@ -22,6 +22,7 @@ import uuid
 from typing import Any, Callable, Mapping
 
 from odessy.authority.redaction import looks_like_secret_name, redact_text
+from odessy.runtime_backends.contracts import DEFAULT_ENGINE, ENGINES
 from odessy.tools.catalog import PATH_ARGUMENTS
 
 from ..checkpoints.service import CheckpointError
@@ -161,7 +162,7 @@ class BreakpointService:
                 'continuation': self._safe_choice((resume or {}).get('continuation'),
                                                   ('continuable', 'history_only'), 'history_only'),
                 'engine': self._safe_choice((resume or {}).get('engine'),
-                                            ('legacy', 'harness'), 'legacy'),
+                                            ENGINES, DEFAULT_ENGINE),
                 'undo_boundaries': [str(x)[:80] for x in (undo_boundaries or [])][:64],
             },
         }
