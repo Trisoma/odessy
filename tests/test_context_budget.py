@@ -11,6 +11,7 @@ from odessy.context_budget import (
     BudgetRegistry,
     ContextBudgetExceeded,
     ContextBudgetLedger,
+    count_tokens,
     estimate_messages,
     estimate_tokens,
     current_context_budget,
@@ -40,7 +41,41 @@ def test_estimate_messages_adds_overhead_and_reads_text_blocks():
     assert estimate_messages([], chars_per_token=3) == 0
 
 
+def test_cjk_counting_is_denser_than_the_flat_ratio():
+    chinese = '中' * 30
+    # The old ratio is unchanged, so nothing that stored its numbers moves.
+    assert estimate_tokens(chinese) == 10
+    # Chinese tokenizes at about 1.5 characters per token, not 3.
+    assert count_tokens(chinese) == 20
+    # ASCII is identical in both modes: 'auto' can only raise an estimate.
+    for text in ('x' * 30, 'print("hello")' * 4, ''):
+        assert count_tokens(text) == estimate_tokens(text)
+
+
+def test_counting_mixes_both_rates_in_one_string():
+    # Two CJK characters at 1.5 each, three ASCII at 3 each: 1.33 + 1 -> 3.
+    assert count_tokens('中文abc') == 3
+    assert estimate_tokens('中文abc') == 2
+    # Hangul and fullwidth punctuation are counted at CJK density too.
+    assert count_tokens('한국어') == 2
+    assert count_tokens('，。！') == 2
+
+
+def test_ratio_mode_reproduces_the_old_numbers_exactly():
+    assert count_tokens('中' * 30, counting='ratio') == estimate_tokens('中' * 30)
+    messages = [{'role': 'user', 'content': '中' * 30}]
+    # The estimate_messages default stays the old ratio, so an existing caller's
+    # numbers do not move; the ledger is what opts into 'auto'.
+    assert estimate_messages(messages, counting='ratio') == estimate_messages(messages)
+    assert estimate_messages(messages, counting='auto') > estimate_messages(messages)
+
+
 # -- registry -----------------------------------------------------------------
+
+def test_registry_counts_cjk_by_default():
+    assert BudgetRegistry().counting == 'auto'
+    assert BudgetRegistry.from_env({}).counting == 'auto'
+
 
 def test_registry_defaults_are_off_and_mirror_producers():
     r = BudgetRegistry.from_env({})
@@ -141,6 +176,26 @@ def test_bad_record_values_are_ignored():
     ledger.record('x', 'not-an-int')
     ledger.record_chars('y', 'not-an-int')
     assert ledger.total() == 0
+
+
+def test_ledger_counts_text_in_the_registry_mode():
+    ledger = ContextBudgetLedger(registry=BudgetRegistry(enabled=True, window_tokens=1000))
+    ledger.record_text('memory', '中' * 30)
+    ledger.record_text('ascii', 'x' * 30)
+    assert ledger.snapshot() == {'memory': 20, 'ascii': 10}
+
+
+def test_guard_refuses_a_cjk_request_the_flat_ratio_would_pass():
+    """The ratio undercounted Chinese by half, so this request used to slip through."""
+
+    messages = [{'role': 'user', 'content': '中' * 30}]
+    auto = ContextBudgetLedger(registry=BudgetRegistry(enabled=True, window_tokens=30))
+    with pytest.raises(ContextBudgetExceeded, match='30-token window'):
+        auto.check_messages(messages)
+    # The old counting reports fewer tokens for the same payload and accepts it.
+    ratio = ContextBudgetLedger(
+        registry=BudgetRegistry(enabled=True, window_tokens=30, counting='ratio'))
+    ratio.check_messages(messages)
 
 
 def test_parallel_session_turns_keep_their_own_counts(monkeypatch):

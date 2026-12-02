@@ -91,9 +91,11 @@ The estimate includes the system prompt, messages, tool calls, and tool
 schemas sent to Claude and OpenAI-compatible providers, including DeepSeek.
 Choose a limit below your model’s context window to leave room for its reply.
 
-The guard is off by default. A limit of `0` disables rejection. Lower
-`ODESSY_CONTEXT_CHARS_PER_TOKEN` from its default of `3` to reject requests
-earlier. The guard leaves the request intact and does not use a provider tokenizer.
+The guard is off by default. A limit of `0` disables rejection. Chinese, Japanese
+and Korean characters count at 1.5 characters per token and everything else at 3,
+so a conversation in those languages reaches the limit at about half the text.
+Lower `ODESSY_CONTEXT_CHARS_PER_TOKEN` to reject other languages earlier. The guard
+leaves the request intact and does not use a provider tokenizer.
 
 ### DeepSeek with low reasoning effort
 
