@@ -806,7 +806,7 @@ class OdessyAgent:
                         batch_observations = [ToolObservation(c.request, {"status": "skipped", "reason": "64-call turn limit reached"}, c.call_id) for c in action.calls]
                         stopped = "64-call turn limit reached"
                     else:
-                        answers = await self._ask_batch(action.calls, tool_registry, log)
+                        answers = await self._ask_batch(action.calls, tool_registry, log, ctx=ctx)
                         def safe(call):
                             request = call.request
                             decision = self._evaluate(request, ctx=ctx)
@@ -1457,7 +1457,7 @@ class OdessyAgent:
         _status(status_callback, message)
         return await self._generate("respond_to_observation", user_text, observation)
 
-    async def _ask_batch(self, calls: Sequence[ToolCall], registry, log: list[LogEntry]) -> dict[int, tuple[bool, Any]]:
+    async def _ask_batch(self, calls: Sequence[ToolCall], registry, log: list[LogEntry], *, ctx: TurnContext | None = None) -> dict[int, tuple[bool, Any]]:
         """One question for the calls in a batch that need confirmation: (reply, snapshot)
         keyed by ``id(call)``.
 
@@ -1474,7 +1474,7 @@ class OdessyAgent:
             return {}
         pending = []
         for call in calls:
-            decision = self._evaluate(call.request)
+            decision = self._evaluate(call.request, ctx=ctx)
             if decision.requires_confirmation and not decision.preapproved:
                 pending.append((call, decision))
         if len(pending) < 2:
