@@ -241,6 +241,13 @@ void main() {
       expect(panel.left, greaterThanOrEqualTo(chat.right));
       expect(chat.width, greaterThanOrEqualTo(320));
       await capture(tester, 'right-inspector-${width.toInt()}');
+      // A focused text field draws its caret handle over the field's own
+      // middle, so a centre hit test measures that handle rather than the
+      // field and shifts with font metrics. Clear focus the way clicking
+      // outside would; the composer must still take input afterwards, which
+      // the draft assertion below confirms.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('composer')).hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.tap(find.byTooltip('Close workspace panel'));

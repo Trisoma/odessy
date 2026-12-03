@@ -47,6 +47,7 @@ import 'session_controller.dart';
 import 'theme.dart';
 import 'connections/connection_dialog.dart';
 import '../widgets/glass_surface.dart';
+import '../widgets/status_badge.dart';
 import '../features/setup/controllers/setup_controller.dart';
 import '../features/setup/presentation/setup_wizard.dart';
 import 'setup/local_setup_backend.dart';
@@ -929,6 +930,10 @@ class _OdessyAppState extends State<OdessyApp> {
                                     horizontal: 16, vertical: 10),
                                 child: Row(children: [
                                   IconButton(
+                                      // A hamburger means "menu" on touch;
+                                      // on desktop the control shows and hides
+                                      // a sidebar, so it uses the sidebar
+                                      // glyph. The drawer keeps the menu icon.
                                       tooltip: narrow
                                           ? 'Open navigation menu'
                                           : sidebarCollapsed
@@ -938,9 +943,11 @@ class _OdessyAppState extends State<OdessyApp> {
                                           ? () => scaffoldKey.currentState
                                               ?.openDrawer()
                                           : _toggleSidebar,
-                                      icon: Icon(sidebarCollapsed
+                                      icon: Icon(narrow
                                           ? Icons.menu
-                                          : Icons.menu_open)),
+                                          : sidebarCollapsed
+                                              ? Icons.view_sidebar_outlined
+                                              : Icons.view_sidebar)),
                                   if (DesktopNavigation.parent(page) != page)
                                     IconButton(
                                         tooltip:
@@ -960,24 +967,23 @@ class _OdessyAppState extends State<OdessyApp> {
                                                   .textTheme
                                                   .titleMedium))),
                                   if (constraints.maxWidth >= 600)
-                                    _badge(
-                                        context,
-                                        controller.api is DisconnectedApi
-                                            ? (setup.saved ||
-                                                    setup.activeSelection !=
-                                                        null
-                                                ? 'OFFLINE'
-                                                : 'NOT CONFIGURED')
-                                            : controller.api.isDemo
-                                                ? 'DEMO'
-                                                : controller.connected
-                                                    ? 'CONNECTED'
-                                                    : 'DISCONNECTED',
-                                        controller.api.isDemo
-                                            ? Colors.amber
-                                            : controller.connected
-                                                ? Colors.green
-                                                : Colors.grey),
+                                    OdessyStatusBadge(
+                                      label: controller.api is DisconnectedApi
+                                          ? (setup.saved ||
+                                                  setup.activeSelection != null
+                                              ? 'OFFLINE'
+                                              : 'NOT CONFIGURED')
+                                          : controller.api.isDemo
+                                              ? 'DEMO'
+                                              : controller.connected
+                                                  ? 'CONNECTED'
+                                                  : 'DISCONNECTED',
+                                      tone: controller.api.isDemo
+                                          ? StatusTone.caution
+                                          : controller.connected
+                                              ? StatusTone.positive
+                                              : StatusTone.neutral,
+                                    ),
                                   const SizedBox(width: 10),
                                   if (constraints.maxWidth >= 600 &&
                                       (widget.localDesktop ||
@@ -1721,23 +1727,6 @@ class _OdessyAppState extends State<OdessyApp> {
           ],
         ),
       );
-  Widget _badge(BuildContext context, String text, Color color) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(6),
-          color: color.withValues(alpha: .1),
-        ),
-        child: Text(
-          text,
-          style: TextStyle(
-            color: color,
-            fontSize: 9,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 1,
-          ),
-        ),
-      );
-
   Future<void> _newSession(BuildContext context) async {
     if (basics.busy) return;
     if (!await _mayNavigate(deferDiscard: true) || !context.mounted) return;

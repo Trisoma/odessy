@@ -11,6 +11,7 @@ import 'package:odessy_desktop/features/devices/presentation/devices.dart';
 import 'package:odessy_desktop/features/devices/presentation/monitoring_details.dart';
 import 'package:odessy_desktop/features/settings/presentation/settings.dart';
 import 'package:odessy_desktop/features/shell/presentation/device_sidebar.dart';
+import 'package:odessy_desktop/widgets/status_badge.dart';
 import 'conversation_presentation_test.dart';
 import 'monitoring_presentation_test.dart';
 import 'settings_presentation_test.dart';
@@ -107,8 +108,44 @@ void main() {
           find.byWidgetPredicate((widget) =>
               widget is EditableText && widget.controller.text == 'Allowed'),
           '${brightness.name}: selectable state');
+      for (final tone in StatusTone.values) {
+        await mountAccessible(
+            tester,
+            Align(
+                alignment: Alignment.topLeft,
+                child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: OdessyStatusBadge(label: 'CONNECTED', tone: tone))),
+            brightness);
+        verifyPaintColors(tester, find.text('CONNECTED'),
+            '${brightness.name}: status badge ${tone.name}');
+        expect(tester.widget<Text>(find.text('CONNECTED')).style?.fontSize,
+            greaterThanOrEqualTo(10),
+            reason: 'Chrome text stays at the 10 pt desktop minimum');
+      }
     });
   }
+
+  test('text fields draw a 2 px focus ring and keep an edge-free fill', () {
+    for (final brightness in Brightness.values) {
+      final theme = odessyTheme(brightness);
+      final focused =
+          theme.inputDecorationTheme.focusedBorder! as OutlineInputBorder;
+      expect(focused.borderSide.width, 2, reason: brightness.name);
+      expect(focused.borderSide.color, theme.colorScheme.primary,
+          reason: brightness.name);
+      // The resting state relies on a tinted fill, not an outline, so in-line
+      // selectors in the composer do not turn into boxes.
+      expect(theme.inputDecorationTheme.enabledBorder, InputBorder.none,
+          reason: brightness.name);
+      expect(
+          theme.inputDecorationTheme.fillColor,
+          brightness == Brightness.dark
+              ? theme.colorScheme.surfaceContainer
+              : theme.colorScheme.surfaceContainerLow,
+          reason: brightness.name);
+    }
+  });
 
   testWidgets('screen and request titles are screen-reader headings',
       (tester) async {

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../app/session_controller.dart';
 import '../../../app/readiness_controller.dart';
+import '../../../app/theme.dart';
 import '../../../widgets/pixel_boat.dart';
 import '../controllers/voice_controller.dart';
 import 'interaction_card.dart';
@@ -132,7 +133,8 @@ class _ConversationPageState extends State<ConversationPage> {
         await WidgetsBinding.instance.endOfFrame;
       } else {
         await scroll.animateTo(scroll.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 180), curve: Curves.easeOut);
+            duration: OdessyTokens.motionStandard,
+            curve: OdessyTokens.curveStandard);
       }
       if (!mounted ||
           !scroll.hasClients ||

@@ -33,41 +33,67 @@ ThemeData odessyTheme(Brightness brightness) {
     fontFamily: 'OdessySans',
     // Every style carries the bundled family; an undefined style would fall back
     // to a font this application does not ship.
+    //
+    // One ramp for the whole desktop app. Weight and size carry hierarchy, so
+    // no screen needs to set fontSize itself. Titles track tighter as they grow
+    // and small labels track wider, which is what makes a UI font read calm at
+    // both ends of the scale.
     textTheme: base
         .copyWith(
+            bodyLarge: base.bodyLarge?.copyWith(fontSize: 15, height: 1.5),
             bodyMedium: base.bodyMedium?.copyWith(fontSize: 14, height: 1.5),
             bodySmall: base.bodySmall?.copyWith(fontSize: 12, height: 1.45),
             titleLarge: base.titleLarge?.copyWith(
                 fontSize: 28, fontWeight: FontWeight.w600, letterSpacing: -.6),
-            titleMedium: base.titleMedium
-                ?.copyWith(fontSize: 15, fontWeight: FontWeight.w700),
+            headlineSmall: base.headlineSmall?.copyWith(
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -.2,
+                height: 1.3),
+            titleMedium: base.titleMedium?.copyWith(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -.1,
+                height: 1.35),
+            titleSmall: base.titleSmall
+                ?.copyWith(fontSize: 14, fontWeight: FontWeight.w600),
             labelLarge: base.labelLarge?.copyWith(fontSize: 13),
-            labelMedium: base.labelMedium?.copyWith(fontSize: 12))
+            labelMedium: base.labelMedium?.copyWith(fontSize: 12),
+            labelSmall: base.labelSmall?.copyWith(
+                fontSize: 11, fontWeight: FontWeight.w500, letterSpacing: .2))
         .apply(
             fontFamily: 'OdessySans', fontFamilyFallback: const ['OdessySans']),
-    dividerColor: dark ? const Color(0xff36515e) : const Color(0xffc2d3da),
+    dividerColor: scheme.outlineVariant,
+    // A filled field with no edge disappears on a white card in light mode, and
+    // several of these fields are keyboard targets. Light mode therefore uses a
+    // tinted fill instead of an outline, and focus adds a 2 px primary edge so
+    // the state never depends on color alone.
     inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: dark ? const Color(0xff1c303a) : Colors.white,
-        border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide.none),
+        fillColor: dark ? scheme.surfaceContainer : scheme.surfaceContainerLow,
         contentPadding:
-            const EdgeInsets.symmetric(horizontal: 14, vertical: 14)),
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: _inputBorder(scheme.primary, 2),
+        errorBorder: _inputBorder(scheme.error, 1),
+        focusedErrorBorder: _inputBorder(scheme.error, 2)),
     filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
             shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10)))),
+                borderRadius:
+                    BorderRadius.circular(OdessyTokens.radiusSmall)))),
     textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
             foregroundColor: scheme.onSurfaceVariant,
             shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(7)))),
+                borderRadius:
+                    BorderRadius.circular(OdessyTokens.radiusXSmall)))),
     iconButtonTheme: IconButtonThemeData(
         style: IconButton.styleFrom(
             foregroundColor: scheme.onSurfaceVariant,
-            minimumSize: const Size(40, 40))),
+            minimumSize: const Size.square(OdessyTokens.tapTarget))),
     listTileTheme: ListTileThemeData(
         iconColor: scheme.onSurfaceVariant,
         selectedColor: scheme.primary,
@@ -77,24 +103,47 @@ ThemeData odessyTheme(Brightness brightness) {
     cardTheme: CardThemeData(
         elevation: 0,
         margin: EdgeInsets.zero,
-        color: dark ? const Color(0xff1c303a) : Colors.white,
+        color: dark ? scheme.surfaceContainer : Colors.white,
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(
-                color:
-                    dark ? const Color(0xff36515e) : const Color(0xffc2d3da)))),
+            borderRadius: BorderRadius.circular(OdessyTokens.radiusMedium),
+            side: BorderSide(color: scheme.outlineVariant))),
   );
 }
 
+OutlineInputBorder _inputBorder(Color color, double width) =>
+    OutlineInputBorder(
+        borderRadius: BorderRadius.circular(OdessyTokens.radiusSmall),
+        borderSide: BorderSide(color: color, width: width));
+
 /// Shared desktop geometry; nested radii subtract their inset.
+///
+/// One scale, used by the theme and by screens: chips and badges sit on
+/// [radiusXSmall], controls on [radiusSmall], cards on [radiusMedium] and
+/// floating surfaces on [radiusLarge].
 abstract final class OdessyTokens {
   static const spaceSmall = 4.0;
   static const spaceCompact = 8.0;
   static const spaceMedium = 12.0;
   static const spaceRegular = 16.0;
   static const spaceLarge = 24.0;
+  static const spaceSection = 32.0;
+  static const radiusXSmall = 6.0;
   static const radiusSmall = 10.0;
   static const radiusMedium = 14.0;
   static const radiusLarge = 20.0;
+
+  /// Comfortable pointer region. Apple's macOS minimum is 20x20 pt and its
+  /// default is 28x28 pt; 40 leaves room for dense toolbars without shrinking
+  /// the hit area below what a mouse or trackpad expects.
+  static const tapTarget = 40.0;
+  static const tapTargetMinimum = 28.0;
+
+  /// Brief and cancellable. Motion is never the only carrier of meaning, and
+  /// every animated path must also answer [MediaQuery.disableAnimationsOf].
+  static const motionFast = Duration(milliseconds: 120);
+  static const motionStandard = Duration(milliseconds: 180);
+  static const motionSlow = Duration(milliseconds: 260);
+  static const curveStandard = Curves.easeOut;
+
   static const accent = Color(0xff537d67);
 }

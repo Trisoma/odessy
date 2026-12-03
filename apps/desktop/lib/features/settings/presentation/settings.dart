@@ -401,8 +401,8 @@ class _SettingsPageState extends State<SettingsPage> {
     Scrollable.ensureVisible(element,
         duration: MediaQuery.disableAnimationsOf(context)
             ? Duration.zero
-            : const Duration(milliseconds: 250),
-        curve: Curves.easeOut);
+            : OdessyTokens.motionSlow,
+        curve: OdessyTokens.curveStandard);
   }
 
   Widget _content(BuildContext context) =>
@@ -625,9 +625,10 @@ class _SettingsPageState extends State<SettingsPage> {
                 'They remain in the environment configuration and are never lost by this page.',
                 style: TextStyle(fontSize: 12)),
             const SizedBox(height: OdessyTokens.spaceCompact),
-            const Text(
+            Text(
                 'Read-only here: provider keys, MCP servers, usage limits, sandbox modes, service definitions.',
-                style: TextStyle(fontSize: 11, color: Colors.grey)),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
           ]),
         if (section == SettingsSections.installation)
           _card(context, 'Installation', [
@@ -695,9 +696,10 @@ class _SettingsPageState extends State<SettingsPage> {
         if (changedConnection)
           const Text('Connection changed. Reload settings before editing.'),
         const SizedBox(height: 8),
-        const Text(
+        Text(
             'Choose how often Odessy may consult another configured model. This limit does not enable collaboration by itself.',
-            style: TextStyle(fontSize: 11, color: Colors.grey)),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant)),
         const SizedBox(height: 20),
         SizedBox(
             width: 240,
@@ -731,8 +733,9 @@ class _SettingsPageState extends State<SettingsPage> {
               padding: const EdgeInsets.only(top: 16),
               child: Text(status, style: const TextStyle(fontSize: 12))),
         const SizedBox(height: 16),
-        const Text(
+        Text(
             'Applies to new conversations. Current tasks keep their existing settings.',
-            style: TextStyle(fontSize: 11, color: Colors.grey)),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant)),
       ]);
 }
