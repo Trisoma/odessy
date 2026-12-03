@@ -43,6 +43,15 @@ from odessy.models import (
 MIN_NODE_MAJOR = 20
 RECOMMENDED_NODE_MAJOR = 22
 
+#: Speech providers Odessy ships, by direction, so a diagnostic can treat them as
+#: first-class rather than "custom trusted code". A name that is built in for one
+#: direction is not automatically valid for the other. The union is kept equal to
+#: ``odessy.voice.providers.BUILTIN_PROVIDER_NAMES`` without importing it: the
+#: doctor runs before any speech dependency is installed, and
+#: ``tests/test_speech_providers.py`` asserts the two sets stay identical.
+BUILTIN_PROVIDERS_BY_KIND = {"stt": frozenset({"whisper.cpp"}), "tts": frozenset({"kokoro", "piper"})}
+BUILTIN_SPEECH_PROVIDERS = frozenset().union(*BUILTIN_PROVIDERS_BY_KIND.values())
+
 
 @dataclass(frozen=True)
 class Check:
@@ -679,7 +688,13 @@ def _server_checks(backend: str, env: Mapping[str, str], probes: Probes) -> list
 
 
 def _voice_checks(env: Mapping[str, str], probes: Probes) -> list[Check]:
-    """Voice is optional, so a missing piece is a warning, never a failure."""
+    """Voice is optional, so a missing piece is a warning, never a failure.
+
+    A built-in selection is checked by name; only a registered or
+    ``module:factory`` selector is reported as custom trusted code. Presence is
+    all these checks establish: no engine is started, no model is loaded, no
+    asset is downloaded and nothing is printed from a credential.
+    """
 
     checks: list[Check] = []
     whisper_bin = env.get("ODESSY_WHISPER_BIN") or "whisper-cli"
@@ -697,6 +712,8 @@ def _voice_checks(env: Mapping[str, str], probes: Probes) -> list[Check]:
         path = env.get(env_name) or default
         if not probes.path_exists(path):
             checks.append(Check("Voice (optional)", "warn", f"{label} not found: {path}", f"Download it and set {env_name}."))
+    if env.get("ODESSY_TTS_PROVIDER", "kokoro") == "piper":
+        checks.extend(_piper_checks(env, probes))
     for env_name, default in (("ODESSY_AUDIO_RECORDER", "arecord"), ("ODESSY_AUDIO_PLAYER", "windows-native" if sys.platform == 'win32' else "aplay")):
         command = env.get(env_name) or default
         if env_name == 'ODESSY_AUDIO_PLAYER' and command == 'windows-native':
@@ -707,11 +724,68 @@ def _voice_checks(env: Mapping[str, str], probes: Probes) -> list[Check]:
             continue
         if probes.which(command) is None:
             checks.append(Check("Voice (optional)", "warn", f"audio program not found: {command}", f"Set {env_name} (arecord/aplay are Linux-only)."))
-    for key, default in (('ODESSY_STT_PROVIDER', 'whisper.cpp'), ('ODESSY_TTS_PROVIDER', 'kokoro')):
-        if env.get(key, default) != default:
+    for key, kind, default in (('ODESSY_STT_PROVIDER', 'stt', 'whisper.cpp'), ('ODESSY_TTS_PROVIDER', 'tts', 'kokoro')):
+        selector = env.get(key, default)
+        if selector != default and selector not in BUILTIN_PROVIDERS_BY_KIND[kind]:
             checks.append(Check('Voice (optional)', 'warn', f'{key}: custom trusted-code provider configured; not initialized or verified', 'Verify with a controlled voice test.'))
     if not checks:
         checks.append(Check("Voice (optional)", "ok", "speech-to-text, text-to-speech and audio programs found"))
+    return checks
+
+
+def _piper_checks(env: Mapping[str, str], probes: Probes) -> list[Check]:
+    """Built-in Piper: engine, voice model and the model's companion configuration.
+
+    Piper is one of the providers Odessy ships, so it gets named checks instead of
+    the generic "custom provider" warning. Each piece is only looked for. A file
+    that exists says nothing about synthesis or audible playback, so the passing
+    line says that outright rather than implying readiness.
+    """
+
+    section = "Voice (optional)"
+    checks: list[Check] = []
+    engine = (env.get("ODESSY_TTS_EXECUTABLE") or "").strip()
+    model = (env.get("ODESSY_TTS_MODEL") or "").strip()
+    if not engine:
+        checks.append(
+            Check(
+                section,
+                "warn",
+                "Piper is selected but no engine command is configured",
+                "Set ODESSY_TTS_EXECUTABLE to the Piper runner (the installed piper command or its runtime Python), or select another provider.",
+            )
+        )
+    elif probes.which(engine) is None and not probes.path_exists(engine):
+        checks.append(Check(section, "warn", f"Piper engine not found: {engine}", "Install Piper and set ODESSY_TTS_EXECUTABLE, or select another provider."))
+    if not model:
+        checks.append(
+            Check(
+                section,
+                "warn",
+                "Piper is selected but no voice model is configured",
+                "Set ODESSY_TTS_MODEL to the voice's .onnx model, or select another provider.",
+            )
+        )
+    elif not probes.path_exists(model):
+        checks.append(Check(section, "warn", f"Piper voice model not found: {model}", "Install the voice model and set ODESSY_TTS_MODEL."))
+    elif not probes.path_exists(model + ".json"):
+        checks.append(
+            Check(
+                section,
+                "warn",
+                f"Piper voice configuration not found: {model}.json",
+                "Install the voice model's companion .onnx.json configuration next to the model.",
+            )
+        )
+    if not checks:
+        checks.append(
+            Check(
+                section,
+                "ok",
+                "Piper engine, voice model and voice configuration found; synthesis and audible playback stay unverified until the speech-output test passes",
+                "Run the speech-output test to verify synthesis and audio output.",
+            )
+        )
     return checks
 
 
