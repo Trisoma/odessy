@@ -2,16 +2,27 @@ import 'package:flutter/material.dart';
 
 /// Original Odessy pixel boat, matching installer/ui/brand.py; no icon font needed.
 ///
-/// The mark takes its ink from the scheme by default, so it reads as part of the
-/// product accent in both appearances instead of carrying a second, unrelated
-/// blue. Callers painting it on a tinted or inverted surface can pass a colour.
+/// The mark keeps its own two blues rather than borrowing the accent: it is the
+/// one element meant to read as the product itself, next to controls that use
+/// the scheme. Callers painting it on a tinted or inverted surface can override
+/// either tone.
 class PixelBoat extends StatelessWidget {
-  const PixelBoat({super.key, this.size = 22, this.color});
+  const PixelBoat({
+    super.key,
+    this.size = 22,
+    this.hull = hullBlue,
+    this.sail = sailBlue,
+  });
+
+  /// The hull's blue, as drawn by the installer brand asset.
+  static const hullBlue = Color(0xff8fb8dc);
+
+  /// The sail's blue, one step deeper so the two shapes stay readable at 16 px.
+  static const sailBlue = Color(0xff5b8def);
 
   final double size;
-
-  /// Defaults to [ColorScheme.primary]. The sail is the same ink at 72%.
-  final Color? color;
+  final Color hull;
+  final Color sail;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -19,15 +30,14 @@ class PixelBoat extends StatelessWidget {
       image: true,
       child: SizedBox.square(
           dimension: size,
-          child: CustomPaint(
-              painter: _BoatPainter(
-                  color ?? Theme.of(context).colorScheme.primary))));
+          child: CustomPaint(painter: _BoatPainter(hull: hull, sail: sail))));
 }
 
 class _BoatPainter extends CustomPainter {
-  _BoatPainter(this.ink);
+  _BoatPainter({required this.hull, required this.sail});
 
-  final Color ink;
+  final Color hull;
+  final Color sail;
 
   static const rows = [
     '................',
@@ -51,12 +61,11 @@ class _BoatPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final unit = size.shortestSide / 16;
     final paint = Paint()..isAntiAlias = false;
-    final sail = ink.withValues(alpha: .72);
     for (var y = 0; y < rows.length; y++) {
       for (var x = 0; x < 16; x++) {
         final p = rows[y][x];
         if (p == '.') continue;
-        paint.color = p == 'S' ? sail : ink;
+        paint.color = p == 'S' ? sail : hull;
         canvas.drawRect(Rect.fromLTWH(x * unit, y * unit, unit, unit), paint);
       }
     }
@@ -64,5 +73,5 @@ class _BoatPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _BoatPainter oldDelegate) =>
-      oldDelegate.ink != ink;
+      oldDelegate.hull != hull || oldDelegate.sail != sail;
 }

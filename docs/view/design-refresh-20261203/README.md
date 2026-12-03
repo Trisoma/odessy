@@ -48,9 +48,9 @@ acceptance is claimed. The window chrome in these captures is the DEMO fixture.
   one radius scale (6 / 10 / 14 / 20) instead of two parallel ones.
 - **Secondary text.** Hint and helper lines that used `Colors.grey` (2.8:1 on
   white) use `onSurfaceVariant` (6.6:1).
-- **The brand in one place.** The pixel boat is the one memorable element this
-  product has, and it was hard-coded blue (`#5b8def`) while the accent is teal.
-  It now takes `ColorScheme.primary`, and the same mark — riding a slow swell —
+- **The brand in one place.** The pixel boat keeps its own two blues
+  (`#8fb8dc` hull, `#5b8def` sail), so the mark reads as the product beside
+  controls that use the teal accent. The same mark — riding a slow swell —
   replaces the generic spinner in "Working on your request…". The swell stops
   under reduced motion; the boat stays.
 - **One log grid.** Every entry shares a 22 px mark gutter and a 12 px channel,
