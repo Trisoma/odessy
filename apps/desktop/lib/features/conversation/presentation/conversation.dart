@@ -20,6 +20,7 @@ class ConversationPage extends StatefulWidget {
       this.voice,
       this.draftController,
       this.onOpenModels,
+      this.commandTarget,
       this.onOpenInspector,
       this.accessMode,
       this.accessModeDescription,
@@ -35,6 +36,7 @@ class ConversationPage extends StatefulWidget {
   final VoiceController? voice;
   final TextEditingController? draftController;
   final VoidCallback? onOpenModels;
+  final Widget? commandTarget;
   final void Function([InspectorPanel panel])? onOpenInspector;
   @override
   State<ConversationPage> createState() => _ConversationPageState();
@@ -151,6 +153,7 @@ class _ConversationPageState extends State<ConversationPage> {
         c.session != null &&
         !c.busy &&
         !c.stopping &&
+        !c.promptBlocked &&
         !submitting &&
         c.session?.running != true &&
         input.text.trim().isNotEmpty;
@@ -225,7 +228,7 @@ class _ConversationPageState extends State<ConversationPage> {
             (box.maxWidth < 600 &&
                 MediaQuery.textScalerOf(context).scale(14) > 20);
         final header = Padding(
-            padding: EdgeInsets.fromLTRB(inset, 4, inset, 4),
+            padding: EdgeInsets.fromLTRB(inset, 10, inset, 10),
             child: _content(Row(children: [
               Expanded(
                   child: Column(
@@ -233,14 +236,20 @@ class _ConversationPageState extends State<ConversationPage> {
                       children: [
                     Semantics(
                         header: true,
-                        child: Text(
-                            widget.controller.busy &&
-                                    widget.controller.session == null
-                                ? 'Connecting'
-                                : widget.controller.connected
-                                    ? 'Connected'
-                                    : 'Offline',
-                            style: Theme.of(context).textTheme.bodySmall)),
+                        child: Text('Chat',
+                            style: Theme.of(context).textTheme.titleMedium)),
+                    const SizedBox(height: 2),
+                    Text(
+                        widget.controller.busy &&
+                                widget.controller.session == null
+                            ? 'Connecting to Odessy'
+                            : widget.controller.connected
+                                ? 'Odessy is online'
+                                : 'Odessy is offline',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant)),
                     if (widget.controller.session?.running == true &&
                         widget.controller.session?.activeProfile != null)
                       Text(
@@ -285,7 +294,7 @@ class _ConversationPageState extends State<ConversationPage> {
                         key: const Key('conversation-transcript'),
                         controller: scroll,
                         padding: EdgeInsets.fromLTRB(inset, 12, inset, 12),
-                        children: _entries(context)))),
+                        children: _entries(context, box.maxHeight)))),
             ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: box.maxHeight * 0.68),
                 child: SingleChildScrollView(child: composer)),
@@ -301,7 +310,7 @@ class _ConversationPageState extends State<ConversationPage> {
                     key: const Key('conversation-transcript'),
                     controller: scroll,
                     padding: EdgeInsets.fromLTRB(inset, 20, inset, 24),
-                    children: _entries(context))),
+                    children: _entries(context, box.maxHeight))),
             if (showLatest)
               Positioned(
                   bottom: 12,
@@ -315,7 +324,17 @@ class _ConversationPageState extends State<ConversationPage> {
         ]);
       }));
 
-  List<Widget> _entries(BuildContext context) {
+  bool get _showWelcome {
+    final c = widget.controller, s = c.session;
+    return c.connected &&
+        c.error.isEmpty &&
+        (s?.messages.isEmpty ?? true) &&
+        (s?.pending.isEmpty ?? true) &&
+        s?.running != true &&
+        !(c.busy && s == null);
+  }
+
+  List<Widget> _entries(BuildContext context, double height) {
     final c = widget.controller, s = c.session;
     return [
       if (c.busy && s == null)
@@ -326,12 +345,7 @@ class _ConversationPageState extends State<ConversationPage> {
                     semanticsLabel: 'Connecting to session service')))
       else if (!c.connected || c.error.isNotEmpty)
         _connectionNotice(context),
-      if (c.connected &&
-          (s?.messages.isEmpty ?? true) &&
-          (s?.pending.isEmpty ?? true) &&
-          s?.running != true &&
-          !(c.busy && s == null))
-        _welcome(context),
+      if (_showWelcome) _welcome(context, height),
       for (final message in s?.messages ?? [])
         _content(_message(context, message.role, message.text)),
       for (final entry in s?.pending ?? [])
@@ -506,9 +520,9 @@ class _ConversationPageState extends State<ConversationPage> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Container(
           decoration: BoxDecoration(
-              color: scheme.surfaceContainer,
-              border: Border.all(color: Theme.of(context).dividerColor),
-              borderRadius: BorderRadius.circular(12)),
+              color: scheme.surfaceContainerHighest,
+              border: Border.all(color: scheme.outlineVariant),
+              borderRadius: BorderRadius.circular(20)),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Padding(
@@ -525,9 +539,7 @@ class _ConversationPageState extends State<ConversationPage> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.bodySmall)),
-                  if (!narrow)
-                    const Text('· Coordinator computer',
-                        style: TextStyle(fontSize: 11)),
+                  if (widget.commandTarget != null) widget.commandTarget!,
                 ])),
             const Divider(height: 1),
             if (widget.inspector != null)
@@ -561,10 +573,10 @@ class _ConversationPageState extends State<ConversationPage> {
                         !running &&
                         !c.busy &&
                         !c.stopping &&
+                        !c.promptBlocked &&
                         !submitting,
                     decoration: const InputDecoration(
-                        hintText:
-                            'Ask a question, explore a file, or describe a change…',
+                        hintText: 'What would you like Odessy to do?',
                         labelText: 'Message',
                         filled: false,
                         border: InputBorder.none,
@@ -783,28 +795,13 @@ class _ConversationPageState extends State<ConversationPage> {
         AccessMode.full => 'Full control',
       };
 
-  Widget _welcome(BuildContext context) => _content(Padding(
-      padding: const EdgeInsets.symmetric(vertical: 24),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('What would you like to work on?',
-            style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 8),
-        const Text(
-            'Ask a question, inspect your workspace, or plan your next step.'),
-        const SizedBox(height: 16),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final prompt in widget.controller.api.isDemo
-              ? ['Plan my next task', '/approval', '/question']
-              : ['Hello', 'What time is it?'])
-            ActionChip(
-                label: Text(prompt),
-                onPressed: widget.controller.connected
-                    ? () {
-                        input.text = prompt;
-                      }
-                    : null),
-        ]),
-      ])));
+  Widget _welcome(BuildContext context, double height) => _content(Padding(
+        padding: EdgeInsets.only(
+            top: (height * .25 - 40).clamp(12.0, 160.0).toDouble(), bottom: 24),
+        child: Text('What would you like to work on?',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.headlineMedium),
+      ));
 
   Widget _connectionNotice(BuildContext context) {
     final c = widget.controller;

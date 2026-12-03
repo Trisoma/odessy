@@ -12,7 +12,7 @@ class SshConnectionController extends ChangeNotifier {
   Json? execution;
   bool executionNeedsReconciliation = false;
 
-  Future<void> setExecution(bool enabled) async {
+  Future<void> setExecution(bool enabled, {bool reloadSession = true}) async {
     final client = api;
     if (client is! SshExecutionApi ||
         busy ||
@@ -37,7 +37,7 @@ class SshConnectionController extends ChangeNotifier {
       message = enabled
           ? 'SSH command target selected. Each command requires approval. Open Chat and ask for hostname, whoami and pwd.'
           : 'SSH command execution disconnected.';
-      await onExecutionChanged?.call();
+      if (reloadSession) await onExecutionChanged?.call();
     } catch (failure) {
       if (!_disposed && epoch == _epoch) _fail(failure);
     } finally {
@@ -47,7 +47,7 @@ class SshConnectionController extends ChangeNotifier {
         await load();
         if (!_disposed && identical(api, client)) {
           executionNeedsReconciliation = false;
-          await onExecutionChanged?.call();
+          if (reloadSession) await onExecutionChanged?.call();
           _notify();
         }
       }
@@ -193,7 +193,7 @@ class SshConnectionController extends ChangeNotifier {
   }
 
   Future<void> connect(String address,
-      {int? port, String password = ''}) async {
+      {int? port, String password = '', bool reloadSession = true}) async {
     final client = api;
     if (client == null || busy || _disposed) return;
     if (address.trim().isEmpty) {
@@ -256,7 +256,10 @@ class SshConnectionController extends ChangeNotifier {
         } catch (_) {
           if (!_disposed && epoch == _epoch) execution = null;
         }
-        if (!_disposed && epoch == _epoch && !mapEquals(previous, execution)) {
+        if (reloadSession &&
+            !_disposed &&
+            epoch == _epoch &&
+            !mapEquals(previous, execution)) {
           try {
             await onExecutionChanged?.call();
           } catch (failure) {

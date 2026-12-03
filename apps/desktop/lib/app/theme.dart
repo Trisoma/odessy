@@ -3,26 +3,28 @@ import 'package:flutter/material.dart';
 ThemeData odessyTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
   final scheme = ColorScheme.fromSeed(
-          seedColor: const Color(0xff9ce4c3), brightness: brightness)
+          seedColor: const Color(0xffe3b67b), brightness: brightness)
       .copyWith(
-    primary: dark ? const Color(0xff9ce4c3) : const Color(0xff23684d),
-    onPrimary: dark ? const Color(0xff111d25) : Colors.white,
-    tertiary: dark ? const Color(0xffffd18a) : const Color(0xff785018),
-    tertiaryContainer: dark ? const Color(0xff544322) : const Color(0xffffe5b5),
-    secondary: dark ? const Color(0xff9bcff5) : const Color(0xff245e87),
-    surface: dark ? const Color(0xff111d25) : const Color(0xfff5f8f9),
-    onSurface: dark ? const Color(0xffedf5f4) : const Color(0xff172b35),
-    onSurfaceVariant: dark ? const Color(0xffb0c5cc) : const Color(0xff48616c),
+    primary: dark ? const Color(0xffe3b67b) : const Color(0xff794510),
+    onPrimary: dark ? const Color(0xff141c20) : Colors.white,
+    tertiary: dark ? const Color(0xffffc5a3) : const Color(0xff823e28),
+    tertiaryContainer: dark ? const Color(0xff4b2d24) : const Color(0xffffe3d4),
+    secondary: dark ? const Color(0xff9dcac0) : const Color(0xff286456),
+    surface: dark ? const Color(0xff141c20) : const Color(0xfff8f5ec),
+    onSurface: dark ? const Color(0xfff3efe4) : const Color(0xff222c2c),
+    onSurfaceVariant: dark ? const Color(0xffc5ccca) : const Color(0xff624f3e),
     surfaceContainerLow:
-        dark ? const Color(0xff15252e) : const Color(0xffedf3f5),
-    surfaceContainer: dark ? const Color(0xff1c303a) : Colors.white,
+        dark ? const Color(0xff192327) : const Color(0xfff4ede1),
+    surfaceContainer: dark ? const Color(0xff202d31) : Colors.white,
     surfaceContainerHighest:
-        dark ? const Color(0xff243e49) : const Color(0xffdce9ee),
+        dark ? const Color(0xff304145) : const Color(0xffeee1cf),
+    surfaceContainerHigh:
+        dark ? const Color(0xff28383b) : const Color(0xfff1e7d8),
     secondaryContainer:
-        dark ? const Color(0xff243e49) : const Color(0xffdce9ee),
+        dark ? const Color(0xff304145) : const Color(0xffeee1cf),
     onSecondaryContainer:
-        dark ? const Color(0xffedf5f4) : const Color(0xff172b35),
-    outlineVariant: dark ? const Color(0xff36515e) : const Color(0xffc2d3da),
+        dark ? const Color(0xfff3efe4) : const Color(0xff222c2c),
+    outlineVariant: dark ? const Color(0xff526366) : const Color(0xffd2c1ad),
   );
   final base = ThemeData(brightness: brightness).textTheme;
   return ThemeData(
@@ -45,10 +47,10 @@ ThemeData odessyTheme(Brightness brightness) {
             labelMedium: base.labelMedium?.copyWith(fontSize: 12))
         .apply(
             fontFamily: 'OdessySans', fontFamilyFallback: const ['OdessySans']),
-    dividerColor: dark ? const Color(0xff36515e) : const Color(0xffc2d3da),
+    dividerColor: dark ? const Color(0xff526366) : const Color(0xffd2c1ad),
     inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: dark ? const Color(0xff1c303a) : Colors.white,
+        fillColor: dark ? const Color(0xff202d31) : Colors.white,
         border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
             borderSide: BorderSide.none),
@@ -77,12 +79,12 @@ ThemeData odessyTheme(Brightness brightness) {
     cardTheme: CardThemeData(
         elevation: 0,
         margin: EdgeInsets.zero,
-        color: dark ? const Color(0xff1c303a) : Colors.white,
+        color: dark ? const Color(0xff202d31) : Colors.white,
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
             side: BorderSide(
                 color:
-                    dark ? const Color(0xff36515e) : const Color(0xffc2d3da)))),
+                    dark ? const Color(0xff526366) : const Color(0xffd2c1ad)))),
   );
 }
 
@@ -96,5 +98,5 @@ abstract final class OdessyTokens {
   static const radiusSmall = 10.0;
   static const radiusMedium = 14.0;
   static const radiusLarge = 20.0;
-  static const accent = Color(0xff537d67);
+  static const accent = Color(0xff516c64);
 }

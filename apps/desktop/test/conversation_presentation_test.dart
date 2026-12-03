@@ -101,6 +101,33 @@ Future<void> mountConversation(WidgetTester tester, DesktopSession c,
 }
 
 void main() {
+  for (final width in [480.0, 1100.0]) {
+    testWidgets('first prompt keeps one usable composer at width $width',
+        (tester) async {
+      final api = ConversationFixtureApi();
+      final session = DesktopSession(api);
+      addTearDown(session.dispose);
+      await session.start();
+      await mountConversation(tester, session, size: Size(width, 900));
+      final composer = find.byKey(const Key('composer'));
+      final transcript = find.byKey(const Key('conversation-transcript'));
+      final composerInTranscript =
+          find.descendant(of: transcript, matching: composer);
+      expect(composer, findsOneWidget);
+      expect(composerInTranscript, findsNothing);
+      await tester.enterText(composer, 'First prompt');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(api.sends, 1);
+      expect(composer, findsOneWidget);
+      expect(composerInTranscript, findsNothing);
+      expect(tester.widget<TextField>(composer).controller!.text, isEmpty);
+      await tester.enterText(composer, 'Follow-up');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(api.messages.map((m) => m.text), ['First prompt', 'Follow-up']);
+    });
+  }
   testWidgets('current running model stays distinct from next-turn selection',
       (tester) async {
     final api = ConversationFixtureApi()..running = true;
@@ -108,7 +135,7 @@ void main() {
     addTearDown(c.dispose);
     await c.start();
     await mountConversation(tester, c);
-    expect(find.text('Connected'), findsOneWidget);
+    expect(find.text('Odessy is online'), findsOneWidget);
     expect(find.text('Active model: local'), findsOneWidget);
     expect(find.text('Next-turn model'), findsOneWidget);
     expect(find.byTooltip('Stop current turn'), findsOneWidget);
@@ -414,7 +441,7 @@ void main() {
     });
   }
 
-  testWidgets('examples fill the draft and blank drafts cannot submit',
+  testWidgets('new chat has one heading and no starter commands',
       (tester) async {
     final api = ConversationFixtureApi();
     final c = DesktopSession(api);
@@ -426,15 +453,9 @@ void main() {
             .widget<IconButton>(find.byKey(const Key('send-or-stop')))
             .onPressed,
         isNull);
-    await tester.tap(find.text('Plan my next task'));
-    await tester.pump();
+    expect(find.text('What would you like to work on?'), findsOneWidget);
+    expect(find.byType(ActionChip), findsNothing);
     expect(api.sends, 0);
-    expect(
-        tester
-            .widget<TextField>(find.byKey(const Key('composer')))
-            .controller!
-            .text,
-        'Plan my next task');
   });
 
   testWidgets(
@@ -669,8 +690,7 @@ void main() {
           isNull);
       expect(
           tester
-              .widget<OutlinedButton>(
-                  find.widgetWithText(OutlinedButton, 'Deny'))
+              .widget<TextButton>(find.widgetWithText(TextButton, 'Deny'))
               .onPressed,
           isNull);
       expect(api.approvals, 0);

@@ -61,6 +61,8 @@ String _date(Json v, String k) {
 class BasicsCapabilities {
   BasicsCapabilities.fromJson(Json value) : data = freezeJson(value) {
     _shape(data, {
+      for (final flag in ['breakpoints', 'undo'])
+        if (data.containsKey(flag)) flag,
       'version',
       'service_instance_id',
       'conversations',

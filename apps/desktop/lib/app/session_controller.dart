@@ -23,6 +23,27 @@ class DesktopSession extends ChangeNotifier {
   String status = 'Connecting', error = '', route = '';
   bool connected = false, busy = false, stopping = false, _disposed = false;
 
+  bool switchingSshTarget = false;
+  bool _sshTargetChanged = false;
+  final _compatibleSessions = <String>{};
+
+  bool get promptBlocked =>
+      switchingSshTarget ||
+      session?.sshCommandTarget?['execution'] == false ||
+      (_sshTargetChanged && !_compatibleSessions.contains(session?.id));
+
+  void beginSshTargetChange() {
+    switchingSshTarget = true;
+    _sshTargetChanged = true;
+    _compatibleSessions.clear();
+    _notify();
+  }
+
+  void endSshTargetChange() {
+    switchingSshTarget = false;
+    _notify();
+  }
+
   final _ownedSessions = <String>{};
 
   /// Which engine a *new* session should run. `null` keeps the service's default.
@@ -111,6 +132,7 @@ class DesktopSession extends ChangeNotifier {
       profiles = values;
       profileDetails = {for (final detail in details) detail.name: detail};
       _ownedSessions.add(fresh.id);
+      _compatibleSessions.add(fresh.id);
       session = fresh;
       connected = true;
       status = 'Ready';
@@ -235,7 +257,7 @@ class DesktopSession extends ChangeNotifier {
         stopping ||
         !connected ||
         session == null ||
-        (requireIdle && session!.running)) {
+        (requireIdle && (session!.running || promptBlocked))) {
       return false;
     }
     busy = true;
@@ -426,6 +448,7 @@ class DesktopSession extends ChangeNotifier {
   /// Explicitly end this idle session and load a new configuration snapshot.
   Future<void> newSession({bool retainCurrent = false}) async {
     if (_disposed ||
+        switchingSshTarget ||
         busy ||
         stopping ||
         !connected ||

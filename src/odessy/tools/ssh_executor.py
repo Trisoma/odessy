@@ -5,6 +5,7 @@ import base64
 import hashlib
 import shlex
 import tempfile
+from uuid import uuid4
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -51,9 +52,12 @@ class SshExecutionConnection:
     revoked: bool = False
     processes: set = field(default_factory=set, repr=False)
 
+    connection_id: str = field(default_factory=lambda: uuid4().hex, init=False)
+
     def public(self):
         return {'target': self.host.alias, 'name': self.name, 'port': self.host.port,
                 'fingerprint': self.fingerprint, 'execution': not self.revoked,
+                'connection_id': self.connection_id,
                 'platform': 'POSIX shell', 'sandbox': 'none', 'temporary': True}
 
     def server(self):
@@ -80,7 +84,7 @@ class SshServer:
         self.config = SimpleNamespace(name=connection.host.alias, target_metadata={
             'method': 'ssh', 'address': connection.host.hostname,
             'user': connection.host.user, 'port': str(connection.host.port),
-            'fingerprint': connection.fingerprint, 'connection_id': str(id(connection)),
+            'fingerprint': connection.fingerprint, 'connection_id': connection.connection_id,
             'workspace': 'remote login directory; no sandbox'})
 
     def preflight(self):

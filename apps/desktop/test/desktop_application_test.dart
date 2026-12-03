@@ -205,7 +205,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Approve once'), findsOneWidget);
     expect(find.text('Deny'), findsOneWidget);
-    final deny = find.widgetWithText(OutlinedButton, 'Deny');
+    final deny = find.widgetWithText(TextButton, 'Deny');
     await tester.ensureVisible(deny);
     await tester.pumpAndSettle();
     await tester.tap(deny);

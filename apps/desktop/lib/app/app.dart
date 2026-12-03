@@ -1,3 +1,4 @@
+import 'window_theme.dart';
 import '../features/shell/presentation/app_icon_rail.dart';
 import '../features/history/controllers/basics_controller.dart';
 import '../features/history/presentation/basics_page.dart';
@@ -420,6 +421,184 @@ class _OdessyAppState extends State<OdessyApp> {
       });
     }
     return sshConnections!;
+  }
+
+  bool _chatTargetFailed = false;
+
+  bool get _canSwitchCommandTarget =>
+      controller.connected &&
+      !controller.busy &&
+      !controller.stopping &&
+      !controller.switchingSshTarget &&
+      controller.session?.running == false &&
+      controller.session?.pending.isEmpty == true &&
+      !voice.busy &&
+      !voice.hasCapture &&
+      !voice.preparing &&
+      !voice.transcribing &&
+      !voice.wakeMode;
+
+  Widget? _chatCommandTarget(BuildContext context) {
+    final api = controller.api;
+    if (api is! TemporarySshConnectionApi ||
+        api is! SshExecutionApi ||
+        api is! SessionDirectoryApi ||
+        controller.session?.reportsSshCommandTarget != true) {
+      return null;
+    }
+    final ssh = _sshConnectionController();
+    return ListenableBuilder(
+      listenable: ssh,
+      builder: (context, _) {
+        final attached = controller.session?.sshCommandTarget;
+        final target = attached?['name'] ?? attached?['target'];
+        final label = controller.switchingSshTarget
+            ? 'Switching target…'
+            : controller.promptBlocked
+                ? 'Chat target changed'
+                : target?.toString() ?? 'This laptop';
+        return TextButton.icon(
+          onPressed: _canSwitchCommandTarget && !ssh.busy
+              ? () => _chooseChatTarget(context, ssh)
+              : null,
+          icon: const Icon(Icons.computer_outlined, size: 16),
+          label: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 140),
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _chooseChatTarget(
+      BuildContext context, SshConnectionController ssh) async {
+    final api = controller.api;
+    await ssh.refreshAliases();
+    if (!context.mounted ||
+        !identical(api, controller.api) ||
+        !_canSwitchCommandTarget) {
+      return;
+    }
+    final grant = ssh.execution;
+    final choice = await showDialog<({String? alias, bool start})>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Chat command target'),
+        children: [
+          if (controller.promptBlocked &&
+              !_chatTargetFailed &&
+              ssh.error.isEmpty)
+            SimpleDialogOption(
+              onPressed: () =>
+                  Navigator.pop(context, (alias: null, start: true)),
+              child: Text(grant == null
+                  ? 'Start a new chat on this laptop'
+                  : 'Start a new chat on ${grant['name'] ?? grant['target']}'),
+            ),
+          SimpleDialogOption(
+            onPressed: () =>
+                Navigator.pop(context, (alias: null, start: false)),
+            child: const Text('This laptop · disconnect SSH commands'),
+          ),
+          for (final alias in ssh.aliases)
+            SimpleDialogOption(
+              onPressed: () =>
+                  Navigator.pop(context, (alias: alias, start: false)),
+              child: Text('Connect to $alias'),
+            ),
+          if (ssh.aliases.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: Text(
+                  'No OpenSSH aliases found. Use Devices to connect by address.'),
+            ),
+        ],
+      ),
+    );
+    if (choice == null ||
+        !context.mounted ||
+        !identical(api, controller.api) ||
+        !_canSwitchCommandTarget ||
+        ssh.busy) {
+      return;
+    }
+    if (!choice.start) {
+      _chatTargetFailed = true;
+      controller.beginSshTargetChange();
+      try {
+        if (choice.alias != null) {
+          await ssh.connect(choice.alias!, reloadSession: false);
+          if (ssh.error.isEmpty && identical(api, controller.api)) {
+            await ssh.setExecution(true, reloadSession: false);
+          }
+        } else {
+          await ssh.setExecution(false, reloadSession: false);
+        }
+      } finally {
+        controller.endSshTargetChange();
+      }
+      if (!context.mounted || !identical(api, controller.api)) return;
+      if (ssh.error.isNotEmpty ||
+          (choice.alias != null &&
+              (ssh.execution?['execution'] != true ||
+                  ssh.execution?['target'] != choice.alias)) ||
+          (choice.alias == null && ssh.execution != null)) {
+        final message = ssh.execution == null
+            ? 'SSH command access could not be confirmed. Reconnect before continuing.'
+            : 'The requested target could not be selected.';
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Target switch failed'),
+            content: Text('$message\n\n${ssh.error}'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Close'))
+            ],
+          ),
+        );
+        return;
+      }
+    }
+    _chatTargetFailed = false;
+    if (!context.mounted) return;
+    final target = ssh.execution?['name'] ?? ssh.execution?['target'];
+    final start = choice.start ||
+        await showDialog<bool>(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: Text(target == null
+                    ? 'Start a new chat on this laptop?'
+                    : 'Start a new chat on $target?'),
+                content: const Text('The current chat stays in history.'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('Later')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(context, true),
+                      child: const Text('Start new chat')),
+                ],
+              ),
+            ) ==
+            true;
+    if (start &&
+        context.mounted &&
+        identical(api, controller.api) &&
+        _canSwitchCommandTarget) {
+      final expected = ssh.execution?['connection_id'];
+      await _startNewChat(retainCurrent: true);
+      final attached = controller.session?.sshCommandTarget;
+      if (attached?['connection_id'] != expected ||
+          (target != null &&
+              (expected == null || attached?['execution'] != true))) {
+        controller.beginSshTargetChange();
+        controller.endSshTargetChange();
+        _chatTargetFailed = true;
+      }
+    }
   }
 
   void _observeConnection() {
@@ -878,7 +1057,7 @@ class _OdessyAppState extends State<OdessyApp> {
               data: media.copyWith(
                 textScaler: _PreferenceTextScaler(media.textScaler, scale),
               ),
-              child: child!,
+              child: WindowTheme(child: child!),
             );
           },
           home: ListenableBuilder(
@@ -913,7 +1092,7 @@ class _OdessyAppState extends State<OdessyApp> {
                           if (!narrow && !sidebarCollapsed)
                             SizedBox(
                                 key: const Key('project-chat-sidebar'),
-                                width: 280,
+                                width: constraints.maxWidth >= 1280 ? 296 : 256,
                                 child: GlassSurface(
                                     radius: 0,
                                     reduceTransparency:
@@ -1279,6 +1458,8 @@ class _OdessyAppState extends State<OdessyApp> {
                                               unawaited(basics.setMode(value))
                                           : null,
                                       draftController: conversationDraft,
+                                      commandTarget:
+                                          _chatCommandTarget(context),
                                       voice: voice,
                                       inspector: inspector,
                                       controller: controller,
@@ -1759,16 +1940,18 @@ class _OdessyAppState extends State<OdessyApp> {
         mounted &&
         !basics.busy &&
         await _discardApprovedSettings()) {
-      await voice.release();
-      inspector?.invalidate();
-      final old = controller.session?.id;
-      if (old != null) sessionDrafts[old] = conversationDraft.text;
-      await controller.newSession(
-        retainCurrent: controller.api is SessionDirectoryApi,
-      );
-      if (controller.session?.id != old) conversationDraft.clear();
-      await projects?.refresh();
+      await _startNewChat(retainCurrent: controller.api is SessionDirectoryApi);
     }
+  }
+
+  Future<void> _startNewChat({required bool retainCurrent}) async {
+    await voice.release();
+    inspector?.invalidate();
+    final old = controller.session?.id;
+    if (old != null) sessionDrafts[old] = conversationDraft.text;
+    await controller.newSession(retainCurrent: retainCurrent);
+    if (controller.session?.id != old) conversationDraft.clear();
+    await projects?.refresh();
   }
 
   Future<void> _connectConfigured(Json spec) async {

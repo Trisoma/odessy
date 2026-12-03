@@ -8,6 +8,8 @@ class ChatMessage {
 class Session {
   Session(this.id,
       {this.conversationId,
+      this.sshCommandTarget,
+      this.reportsSshCommandTarget = false,
       this.selectedProfile = 'auto',
       this.activeProfile,
       this.running = false,
@@ -24,6 +26,8 @@ class Session {
         events = List.unmodifiable(events);
   final String id, selectedProfile;
   final String? conversationId;
+  final Json? sshCommandTarget;
+  final bool reportsSshCommandTarget;
   final String? activeProfile;
   final bool running;
 
@@ -62,6 +66,11 @@ class Session {
     }
     return Session(json['id'] as String,
         conversationId: json['conversation_id'] as String?,
+        reportsSshCommandTarget: json.containsKey('ssh_command_target'),
+        sshCommandTarget: json['ssh_command_target'] is Map
+            ? freezeJson(
+                Map<String, dynamic>.from(json['ssh_command_target'] as Map))
+            : null,
         selectedProfile: json['selected_profile'] as String,
         activeProfile: json['active_profile'] as String?,
         running: json['running'] == true,
@@ -164,6 +173,8 @@ Session reduceSessionSnapshot(Session? current, Session incoming) {
     ..sort((a, b) => a.id.compareTo(b.id));
   return Session(incoming.id,
       conversationId: incoming.conversationId,
+      reportsSshCommandTarget: incoming.reportsSshCommandTarget,
+      sshCommandTarget: incoming.sshCommandTarget,
       selectedProfile: incoming.selectedProfile,
       activeProfile: incoming.activeProfile,
       running: incoming.running,

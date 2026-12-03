@@ -122,7 +122,7 @@ void main() {
           DevicePage(device: 'Accessible workstation', controller: c),
           'Accessible workstation'
         ),
-        (ConversationPage(controller: c), 'Connected'),
+        (ConversationPage(controller: c), 'Chat'),
         (SettingsPage(controller: c), 'Preferences'),
         (
           SingleChildScrollView(

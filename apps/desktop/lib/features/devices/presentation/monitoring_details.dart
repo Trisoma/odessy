@@ -169,14 +169,12 @@ class MonitoringDetails extends StatelessWidget {
                                       context,
                                       'SSH sign-in succeeded · metrics unavailable',
                                       [
-                                        Text(
-                                            'The SSH login to this device was accepted, so the saved alias still authenticates. '
-                                            'The metrics request did not complete: $error'),
+                                        _row(context, 'SSH sign-in', 'Succeeded'),
+                                        _row(context, 'Monitoring', 'Unavailable'),
                                         const SizedBox(height: 8),
+                                        Text(error!),
                                         const Text(
-                                            'Readings stay unavailable until the collection service answers. '
-                                            'Signing in again is not required; use Refresh monitoring to retry the read-only request. '
-                                            'This view never grants execution or workspace access.'),
+                                            'Signing in again is not required. Use Refresh monitoring to retry.'),
                                       ])
                                 else if (error != null)
                                   _notice(context, 'Monitoring needs attention',

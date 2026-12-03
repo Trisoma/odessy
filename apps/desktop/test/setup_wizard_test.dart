@@ -140,6 +140,36 @@ void main() {
     controller.dispose();
   });
 
+  for (final width in [480.0, 1200.0]) {
+    testWidgets('Continue waits for voice discovery at $width px',
+        (tester) async {
+      tester.view.physicalSize = Size(width, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final backend = DelayedVoiceDiscoveryBackend();
+      final controller = SetupController(backend);
+      controller.update({'role': 'combined', 'voice': {'enabled': true}},
+          '/tmp/configuration.json');
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: SetupWizardPage(controller: controller, initialStep: 3))));
+      await tester.pump();
+      final next = find.widgetWithText(FilledButton, 'Continue');
+      await tester.ensureVisible(next);
+      expect(tester.widget<FilledButton>(next).onPressed, isNull);
+      backend.discovery.complete();
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(next).onPressed, isNotNull);
+      await tester.tap(next);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('5 of 6'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+    });
+  }
+
   testWidgets('advanced execution node skips model and voice setup',
       (tester) async {
     final controller = SetupController(Backend());
@@ -168,6 +198,16 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     controller.dispose();
   });
+}
+
+class DelayedVoiceDiscoveryBackend extends CustomDiscoveryBackend {
+  final discovery = Completer<void>();
+
+  @override
+  Future<SetupReply> execute(SetupRequest request) async {
+    if (request.operation == 'voice-discover') await discovery.future;
+    return super.execute(request);
+  }
 }
 
 class DelayedActivationBackend extends Backend {

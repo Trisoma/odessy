@@ -311,6 +311,11 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
             collaboration=service, jobs=jobs, config=config, audit=audit,
             durable=store, session_id=restored_id, resume=restore_request,
             runtime_selection=runtime_selection)
+        from odessy.tools.ssh_executor import SshServer
+        controller._ssh_command_connection = next((
+            target.server.connection for target in servers
+            if isinstance(target, ExecutionTarget) and isinstance(target.server, SshServer)
+        ), None)
         # Only an explicitly configured local root may be exposed to inspection.
         if configured_workspace:
             from odessy.runtime.hooks import load_hooks

@@ -145,11 +145,31 @@ class _DevicesHubState extends State<DevicesHub> {
                 key: const Key('devices-overview-scroll'),
                 padding: const EdgeInsets.all(24),
                 children: [
-                  Text('Computers and monitoring',
-                      style: Theme.of(context).textTheme.headlineSmall),
-                  const SizedBox(height: 6),
-                  const Text(
-                      'Identity, connection, telemetry and execution permissions are separate states. Inspecting a computer never changes the conversation coordinator.'),
+                  Container(
+                    padding: const EdgeInsets.all(22),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Your computers',
+                            style: Theme.of(context).textTheme.headlineMedium),
+                        const SizedBox(height: 8),
+                        const Text(
+                            'Select a computer to see its connection and monitoring status.'),
+                        const SizedBox(height: 16),
+                        Wrap(spacing: 8, runSpacing: 8, children: [
+                          _tag(context, '${hosts.length} in inventory'),
+                          if (c.inventoryError != null)
+                            _tag(context, 'Refresh failed', error: true)
+                          else if (c.loadingInventory)
+                            _tag(context, 'Refreshing inventory'),
+                        ]),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 16),
                   if (c.loadingInventory && hosts.isEmpty)
                     const LinearProgressIndicator(
@@ -173,8 +193,7 @@ class _DevicesHubState extends State<DevicesHub> {
                             subtitle: Text(
                                 'Connect a computer through pairing, or check monitoring access and grants. No device state is assumed.'))),
                   LayoutBuilder(builder: (context, box) {
-                    final columns =
-                        box.maxWidth >= 900 ? 3 : (box.maxWidth >= 620 ? 2 : 1);
+                    final columns = box.maxWidth >= 740 ? 2 : 1;
                     final width = (box.maxWidth - (columns - 1) * 12) / columns;
                     return Wrap(spacing: 12, runSpacing: 12, children: [
                       for (final host in hosts)
@@ -225,6 +244,8 @@ class _DevicesHubState extends State<DevicesHub> {
                     Wrap(spacing: 6, runSpacing: 6, children: [
                       _tag(context, 'Connection: ${h.connectivity}'),
                       _tag(context, 'Telemetry: ${h.access}'),
+                      if (h.connectionMethod == 'ssh')
+                        _tag(context, 'Command access: check SSH settings'),
                       if (h.trust == 'revoked')
                         _tag(context, 'Pairing revoked', error: true),
                     ]),
