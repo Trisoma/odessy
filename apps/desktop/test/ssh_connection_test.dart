@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odessy_client/odessy_client.dart';
+import 'package:odessy_desktop/app/app.dart';
 import 'package:odessy_desktop/app/execution_hosts_controller.dart';
 import 'package:odessy_desktop/app/ssh_connection_controller.dart';
 import 'package:odessy_desktop/features/devices/presentation/execution_hosts_page.dart';
@@ -152,7 +153,77 @@ class FakeSsh implements SshConnectionApi, TemporarySshConnectionApi {
   }
 }
 
+class _SshRuntimeApi extends DemoApi
+    implements SshConnectionApi, SshExecutionApi {
+  _SshRuntimeApi(this.engineDefault) : super(delay: Duration.zero);
+
+  final String engineDefault;
+  int enables = 0;
+  final _ssh = FakeSsh()
+    ..currentTarget = {'alias': 'jetson', 'host_id': sshHostId};
+
+  @override
+  Future<Json> runtimeEngines() async => {
+        'default': engineDefault,
+        'engines': [engineDefault],
+      };
+  @override
+  Future<Json> sshAliases() => _ssh.sshAliases();
+  @override
+  Future<Json> sshTarget() => _ssh.sshTarget();
+  @override
+  Future<Json> inspectSshAlias(String alias) => _ssh.inspectSshAlias(alias);
+  @override
+  Future<Json> testSshAlias(String alias) => _ssh.testSshAlias(alias);
+  @override
+  Future<Json> saveSshTarget(String alias, {String displayName = ''}) =>
+      _ssh.saveSshTarget(alias, displayName: displayName);
+  @override
+  Future<Json> removeSshTarget() => _ssh.removeSshTarget();
+  @override
+  Future<Json> sshComputer() => _ssh.sshComputer();
+  @override
+  Future<Json> sshExecutionStatus() async => {};
+  @override
+  Future<Json> enableSshExecution() async {
+    enables++;
+    return {
+      'execution': {'target': 'jetson'}
+    };
+  }
+
+  @override
+  Future<Json> disableSshExecution() async => {};
+}
+
 void main() {
+  for (final engine in ['custom', 'legacy', 'harness']) {
+    testWidgets('SSH command selection with service default $engine',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1500);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final api = _SshRuntimeApi(engine);
+      await tester.pumpWidget(OdessyApp(api: api));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('nav-Devices')).hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Connect a device'));
+      await tester.pumpAndSettle();
+      final button = find.byKey(const Key('ssh-execution'));
+      await tester.tap(button.hitTestable());
+      await tester.pump();
+      expect(api.enables, engine == 'harness' ? 0 : 1);
+      if (engine == 'harness') {
+        expect(
+            find.textContaining('Select Custom for new chats'), findsOneWidget);
+      } else {
+        expect(find.text('SSH command target: jetson'), findsOneWidget);
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
   test('structured Git-only explanation remains visible', () async {
     final c = SshConnectionController(_GitOnlySsh());
     await c.load();
