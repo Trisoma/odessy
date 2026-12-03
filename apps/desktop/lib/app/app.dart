@@ -409,9 +409,8 @@ class _OdessyAppState extends State<OdessyApp> {
           throw StateError(
               'Stop the active turn before changing SSH execution.');
         }
-        if (enabled &&
-            (controller.newSessionRuntime ?? controller.engineDefault) !=
-                'legacy') {
+        final engine = controller.newSessionRuntime ?? controller.engineDefault;
+        if (enabled && engine != 'custom' && engine != 'legacy') {
           throw StateError(
               'Select Custom for new chats before enabling SSH commands.');
         }

@@ -27,6 +27,7 @@ from .contracts import (
     RuntimeSelectionError,
     RuntimeSession,
     RuntimeUnavailable,
+    normalize_public_engine_name,
 )
 
 BackendBuilder = Callable[[Any], RuntimeSession]
@@ -81,6 +82,9 @@ def normalize_engine(value: Any) -> str:
     name = value.strip().lower()
     if not name:
         return DEFAULT_ENGINE
+    # The public name "custom" is accepted as the built-in engine and stored as
+    # "legacy": one internal name keeps sessions and approval bindings stable.
+    name = normalize_public_engine_name(name)
     if name not in ENGINES:
         raise RuntimeSelectionError(
             f"Unknown runtime engine {value!r}; expected one of {', '.join(ENGINES)}"

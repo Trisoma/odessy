@@ -249,7 +249,7 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
 
     @app.get('/v1/capabilities')
     async def capabilities():
-        from odessy.runtime_backends.contracts import DEFAULT_ENGINE, ENGINES
+        from odessy.runtime_backends.contracts import DEFAULT_ENGINE, ENGINES, public_engine_name
         from odessy.runtime_backends.selection import available_engines, resolve_selection
 
         # The default a session actually gets — the environment override is part of it.
@@ -263,8 +263,11 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
             # reachable by any local client. The configured value is reported by the
             # administrator-facing record, not echoed here.
             configuration_error = 'runtime selection is invalid'
-        runtime = {'default': effective, 'engines': list(available_engines()),
-                   'known': list(ENGINES)}
+        # Show the public engine names: the built-in runtime is "custom" to
+        # clients even though its stored/internal name remains "legacy".
+        runtime = {'default': public_engine_name(effective),
+                   'engines': [public_engine_name(e) for e in available_engines()],
+                   'known': [public_engine_name(e) for e in ENGINES]}
         if configuration_error:
             runtime['error'] = configuration_error
         return {'schema_version':1,'service_instance_id':app.state.service_instance_id,

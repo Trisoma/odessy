@@ -21,6 +21,8 @@ import os
 import uuid
 from typing import Any, Callable, Mapping
 
+from odessy.runtime_backends.contracts import normalize_public_engine_name
+
 from .store import (Conflict, ConversationStore, ENGINES, Invalid, MAX_TITLE, StorageError,
                     _check_int)
 
@@ -75,6 +77,9 @@ class ConversationService:
         if not isinstance(configured, Mapping):
             raise Invalid('Configured engine metadata is unavailable')
         engine = configured.get('engine', 'legacy')
+        if not isinstance(engine, str):
+            raise Invalid('Configured engine is not supported')
+        engine = normalize_public_engine_name(engine)
         if engine not in ENGINES:
             raise Invalid('Configured engine is not supported')
         profile = configured.get('profile', 'default')
