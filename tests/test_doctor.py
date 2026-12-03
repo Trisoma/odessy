@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import urllib.error
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -9,6 +10,7 @@ from odessy.cli import main
 from odessy.config.doctor import Check, Probes, render, run_checks
 
 ALL_PATHS = lambda path: True  # noqa: E731
+PIPER_MODEL = "/opt/piper/en_US-amy.onnx"
 
 
 def _probes(
@@ -36,6 +38,26 @@ def _probes(
         node_tools_state=lambda: node_state,
         path_exists=lambda path: paths_exist,
     )
+
+
+def _piper_probes(*, existing: set[str] | None = None, on_path: set[str] | None = None) -> Probes:
+    """A Piper host: an engine on PATH and only the files named in ``existing``."""
+
+    base = _probes(on_path={"node", "npm", "whisper-cli", "arecord", "aplay", "piper"} if on_path is None else on_path)
+    files = set() if existing is None else existing
+    return replace(base, path_exists=lambda path: path in files)
+
+
+def _piper_env(**over: str) -> dict[str, str]:
+    env = {
+        "ODESSY_DEPLOYMENT": "single",
+        "ODESSY_TTS_PROVIDER": "piper",
+        "ODESSY_TTS_EXECUTABLE": "piper",
+        "ODESSY_TTS_MODEL": PIPER_MODEL,
+        "ODESSY_WHISPER_MODEL": "models/ggml-tiny.en.bin",
+    }
+    env.update(over)
+    return env
 
 
 def _by_section(checks: list[Check], section: str) -> list[Check]:
@@ -150,6 +172,91 @@ def test_voice_problems_are_only_warnings() -> None:
     voice = _by_section(checks, "Voice (optional)")
     assert voice and all(check.status == "warn" for check in voice)
     assert not [check for check in checks if check.status == "fail"]
+
+
+def test_piper_is_a_named_check_not_a_custom_provider() -> None:
+    complete = {PIPER_MODEL, PIPER_MODEL + ".json", "models/ggml-tiny.en.bin"}
+    checks = run_checks("lfm", _piper_env(), _piper_probes(existing=complete))
+    voice = _by_section(checks, "Voice (optional)")
+    assert not [check for check in checks if check.status == "fail"]
+    assert not any("custom trusted-code provider" in check.summary for check in voice)
+    (piper,) = [check for check in voice if check.summary.startswith("Piper")]
+    assert piper.status == "ok"
+    assert "stay unverified" in piper.summary
+    assert "speech-output test" in piper.summary
+    assert piper.fix == "Run the speech-output test to verify synthesis and audio output."
+
+
+def test_selecting_piper_removes_unrelated_kokoro_warnings() -> None:
+    kokoro = _by_section(
+        run_checks("lfm", {"ODESSY_DEPLOYMENT": "single", "ODESSY_WHISPER_MODEL": "models/ggml-tiny.en.bin"}, _piper_probes(existing={"models/ggml-tiny.en.bin"})),
+        "Voice (optional)",
+    )
+    assert any("Kokoro model not found" in check.summary for check in kokoro)
+    assert any("Kokoro voices not found" in check.summary for check in kokoro)
+
+    piper = _by_section(
+        run_checks("lfm", _piper_env(), _piper_probes(existing={PIPER_MODEL, PIPER_MODEL + ".json", "models/ggml-tiny.en.bin"})),
+        "Voice (optional)",
+    )
+    assert not any("Kokoro" in check.summary or "Kokoro" in (check.fix or "") for check in piper)
+
+
+def test_missing_piper_pieces_are_warnings_that_name_the_variable() -> None:
+    complete = {PIPER_MODEL, PIPER_MODEL + ".json", "models/ggml-tiny.en.bin"}
+    empty_engine = _by_section(
+        run_checks("lfm", _piper_env(ODESSY_TTS_EXECUTABLE=""), _piper_probes(existing=complete)),
+        "Voice (optional)",
+    )
+    (no_engine,) = [check for check in empty_engine if check.summary.startswith("Piper is selected but no engine")]
+    assert no_engine.status == "warn"
+    assert "ODESSY_TTS_EXECUTABLE" in (no_engine.fix or "")
+
+    absent_engine = _by_section(
+        run_checks("lfm", _piper_env(ODESSY_TTS_EXECUTABLE="/opt/piper/bin/piper"), _piper_probes(existing=complete)),
+        "Voice (optional)",
+    )
+    (engine,) = [check for check in absent_engine if check.summary.startswith("Piper engine not found")]
+    assert engine.status == "warn" and "/opt/piper/bin/piper" in engine.summary
+
+    no_model = _by_section(
+        run_checks("lfm", _piper_env(ODESSY_TTS_MODEL=""), _piper_probes(existing=complete)),
+        "Voice (optional)",
+    )
+    (model_unset,) = [check for check in no_model if check.summary.startswith("Piper is selected but no voice model")]
+    assert model_unset.status == "warn" and "ODESSY_TTS_MODEL" in (model_unset.fix or "")
+
+    absent_model = _by_section(run_checks("lfm", _piper_env(), _piper_probes(existing={"models/ggml-tiny.en.bin"})), "Voice (optional)")
+    (model,) = [check for check in absent_model if check.summary.startswith("Piper voice model not found")]
+    assert model.status == "warn"
+
+    no_companion = _by_section(
+        run_checks("lfm", _piper_env(), _piper_probes(existing={PIPER_MODEL, "models/ggml-tiny.en.bin"})),
+        "Voice (optional)",
+    )
+    (companion,) = [check for check in no_companion if check.summary.startswith("Piper voice configuration not found")]
+    assert companion.status == "warn"
+    assert companion.summary.endswith(PIPER_MODEL + ".json")
+
+    missing = run_checks("lfm", _piper_env(ODESSY_TTS_EXECUTABLE=""), _piper_probes(existing=set()))
+    assert not [check for check in missing if check.status == "fail"]
+
+
+def test_a_custom_provider_still_reports_trusted_code() -> None:
+    voice = _by_section(
+        run_checks("lfm", _piper_env(ODESSY_TTS_PROVIDER="acme.speech:make"), _piper_probes(existing={"models/ggml-tiny.en.bin"})),
+        "Voice (optional)",
+    )
+    assert any("custom trusted-code provider" in check.summary for check in voice)
+
+
+def test_a_builtin_tts_name_is_not_a_builtin_stt_provider() -> None:
+    voice = _by_section(
+        run_checks("lfm", _piper_env(ODESSY_STT_PROVIDER="piper"), _piper_probes(existing={PIPER_MODEL, PIPER_MODEL + ".json"})),
+        "Voice (optional)",
+    )
+    assert any(check.summary.startswith("ODESSY_STT_PROVIDER:") and "custom trusted-code" in check.summary for check in voice)
+    assert not any(check.summary.startswith("speech-to-text program not found") for check in voice)
 
 
 def test_doctor_subcommand_exits_nonzero_on_failure(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
