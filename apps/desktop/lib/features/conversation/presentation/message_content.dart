@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../app/theme.dart';
+
 /// Displays assistant text and fenced code without executing or interpreting it.
 class MessageContent extends StatelessWidget {
   const MessageContent({super.key, required this.text});
@@ -9,17 +11,20 @@ class MessageContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final prose = Theme.of(context)
+        .textTheme
+        .bodyMedium
+        ?.copyWith(height: OdessyTokens.readingHeight);
     final parts = _splitFencedCode(text);
     if (parts.length == 1 && parts.single is _TextPart) {
-      return Text(_formatProse(text), style: const TextStyle(height: 1.6));
+      return Text(_formatProse(text), style: prose);
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final part in parts)
           switch (part) {
-            _TextPart(:final text) =>
-              Text(_formatProse(text), style: const TextStyle(height: 1.6)),
+            _TextPart(:final text) => Text(_formatProse(text), style: prose),
             _CodePart(:final code, :final language) =>
               _CodeBlock(code: code, language: language),
           },

@@ -2,7 +2,7 @@
     "schema_version":  1,
     "captured_date":  "2026-12-03",
     "branch":  "design/apple-hig-pass",
-    "base_commit":  "2b0a6ccaddb9e4b0f750dae106147d6157de598c",
+    "base_commit":  "a9967f37377aee019e919293de6162fd159fb4a2",
     "dirty_working_tree":  true,
     "scope":  "Production Flutter shell and conversation widgets rendered through the documented deterministic capture tests. No connected service, live device or installed-app qualification is claimed.",
     "window_sizes":  [
@@ -14,83 +14,87 @@
     "theme":  "odessyTheme(Brightness.dark) from apps/desktop/lib/app/theme.dart",
     "capture_command":  "$env:ODESSY_FIX_CAPTURE_DIR = (Resolve-Path ../../docs/view/design-refresh-20261203).Path; flutter test --no-pub test/saved_chat_navigation_test.dart test/ssh_connection_test.dart test/agent_basics_layout_test.dart",
     "source_sha256":  {
-                          "apps/desktop/lib/app/theme.dart":  "823c32c769db3248d7d5c0aedbb6dc0c9f2940a2da634ce5ad4aa958dbd935c9",
+                          "apps/desktop/lib/app/theme.dart":  "b3c87dee7aceaca0878e5e269eab4c1f0a7d8538b5b557e76619745986f4a717",
                           "apps/desktop/lib/app/app.dart":  "68a4741b9d799f2747fac0862ce882d99b4e14c802f385881ebc5a6743362185",
                           "apps/desktop/lib/widgets/status_badge.dart":  "c1c090a84e578f77fb02eebffacf100210ec150c0e1ae6eb7994b37dc84d5849",
                           "apps/desktop/lib/widgets/glass_surface.dart":  "3d5efee851ff500ed2f36442af3bee66bb1948f1d4e60211a0e902db19c0394c",
-                          "apps/desktop/lib/features/conversation/presentation/conversation.dart":  "4cf4c537061744e1a74d61b26042f76ff29a9c8b7bc538fb113d1ab1a0db775a",
+                          "apps/desktop/lib/widgets/pixel_boat.dart":  "715c250c4e15eab618d80c70553ef9000cf6bee7e177ceef6467ad12091555c5",
+                          "apps/desktop/lib/widgets/sailing_boat.dart":  "637f92adbbb756b68f958d9c0f384b785c1439b5a27ccfd96a70d520edc6e805",
+                          "apps/desktop/lib/features/conversation/presentation/conversation.dart":  "0c5dd6f200f96674e323da657ff61b2bfaad4a71009d0e143ae32bd60b3ed04e",
+                          "apps/desktop/lib/features/conversation/presentation/message_content.dart":  "f5843e18d62f247525c4cdf7a19177787bbc2a42ac0d29bab9d9538365640319",
                           "apps/desktop/lib/features/settings/presentation/settings.dart":  "0f31e652da2fd3e353da106b88587226214c5fc355d0c79838f1ab0eb52fb634",
                           "apps/desktop/lib/features/devices/presentation/execution_hosts_page.dart":  "784c4fd81186a78c23d7f2a5ee6e51af8c27692116bce3c0dbfa2efdd5bb91d3",
                           "apps/desktop/lib/features/setup/presentation/setup_shell.dart":  "f6f41aba174d1f3aa4051a41088f16bdd3077bfe29a7c7a7dd261007da57cddc",
                           "apps/desktop/lib/features/setup/presentation/stage_list.dart":  "19db5da2af8a890aed6afd5310e9ba02eb3cb003f464d32d0c60d4a795826486",
                           "apps/desktop/lib/features/setup/presentation/get_started_page.dart":  "74a89d91b4336bda8b61a4964fabb020223bbf032ea230ae9b14259e32a1b642",
-                          "apps/desktop/test/presentation_accessibility_test.dart":  "e3ef7d9cb4d98b8853528330e9dae22758f0ca32064fb8a46bd53d37690215e7"
+                          "apps/desktop/test/presentation_accessibility_test.dart":  "e3ef7d9cb4d98b8853528330e9dae22758f0ca32064fb8a46bd53d37690215e7",
+                          "apps/desktop/test/agent_basics_layout_test.dart":  "f6c81d7e20cf96cae787b25e090545d439785ea576f6d7a075e258531eecbe7c"
                       },
     "images":  [
                    {
                        "file":  "chat-context-menu.png",
-                       "bytes":  61110,
-                       "sha256":  "b895312c46afc8b33d0109ebe4511e762732c7317ea16009b9faf0a07f366316"
+                       "bytes":  61100,
+                       "sha256":  "ad683f4ce2f690990cdb9c1392c78633581dbbb94c30441cb9b06730704f6d62"
                    },
                    {
                        "file":  "conversation-1182.png",
-                       "bytes":  50365,
-                       "sha256":  "077b32262ab58330dd94ff3df05650cd33824c10fcaab50782276b48f6cbea08"
+                       "bytes":  50354,
+                       "sha256":  "1907ca218c5fdb6f46f9811440a55a4b78cc60844aa7ab7b75cad0b2e44d1de7"
                    },
                    {
                        "file":  "conversation-1600.png",
-                       "bytes":  52314,
-                       "sha256":  "79b0925e822f2b61416c74199bf135de919686de6e71fd8e9c06b8e654ed16a2"
+                       "bytes":  52304,
+                       "sha256":  "5de7ae15ce14260d80b2a6c27f969b75da85970103431f4a9f8c6177c81478f6"
                    },
                    {
                        "file":  "conversation-720.png",
-                       "bytes":  40607,
-                       "sha256":  "ab7cc17da84e343024020b3b82fa813f2288adfa6b3bc6241e37f0ecb9076c83"
+                       "bytes":  40602,
+                       "sha256":  "c570e62b425f12aa3037227f0838a664b74dd0201cbfb3744e0a4b71fad878f7"
                    },
                    {
                        "file":  "conversation-960.png",
-                       "bytes":  48727,
-                       "sha256":  "57f673ae241f2fcebc150c4640951bc0bd25da99e928045df704fe872684c31b"
+                       "bytes":  48716,
+                       "sha256":  "b2abde8d42c5d5281cfca17c38cc360bab06915ff87adaba491df5f86f21e28a"
                    },
                    {
                        "file":  "narrow-inspector-scale-1.0.png",
-                       "bytes":  50530,
-                       "sha256":  "e2b3e4e100666b69848e8e7109322620d263c843185c6b380efa323dc548a7f2"
+                       "bytes":  50525,
+                       "sha256":  "586195989a01a91d78158095b39b607adfc0ead3aa865e44aeafa10ae297cfcd"
                    },
                    {
                        "file":  "narrow-inspector-scale-1.3.png",
-                       "bytes":  60870,
-                       "sha256":  "013ac4978d5788c040ed63d13c6f67d266fc8fd66b06a599a731ece9f2ec00ac"
+                       "bytes":  60866,
+                       "sha256":  "fd5132812e710e2e791b84c452dd42c85286739a7ce6dbb267990a43f1469d6b"
                    },
                    {
                        "file":  "narrow-inspector-scale-1.6.png",
-                       "bytes":  58085,
-                       "sha256":  "15405cecd9e95066f57c5cf92b06da714c35aa6befe766e314f48e3bc7d4bebd"
+                       "bytes":  58079,
+                       "sha256":  "a4bff2fbce18017600a6dcd0812b02b8cc2a7b43edda79014d8b94e9201f4971"
                    },
                    {
                        "file":  "right-inspector-1182.png",
-                       "bytes":  57632,
-                       "sha256":  "1cda2e05c9c0011156286b33f3c0b3e9ac3bc98f1c96ab8da7f7be73bb9bd5b7"
+                       "bytes":  57621,
+                       "sha256":  "eca893dae81583dd474f996600086a3c03fb8f4dfd886065b3023328b05465e2"
                    },
                    {
                        "file":  "right-inspector-1600.png",
-                       "bytes":  62932,
-                       "sha256":  "4bb4d4ad69460cd8bf645e54f310781816e36b0d200ae913c2d2967a97eae3c3"
+                       "bytes":  62924,
+                       "sha256":  "6387509512d5534ea7cb5c57417c27aadbea90e7fe62aaebf15e1aabbef3a928"
                    },
                    {
                        "file":  "right-inspector-720.png",
-                       "bytes":  50073,
-                       "sha256":  "ab812a95114aeca974b78f6c5fa706e51d18257302fab5d6130ff3b494b258ca"
+                       "bytes":  50068,
+                       "sha256":  "838b796b09e575f60061956a49e647833ac20319fe1a4d841f5d90b78ab17d16"
                    },
                    {
                        "file":  "right-inspector-960.png",
-                       "bytes":  50162,
-                       "sha256":  "2c7783c756338e3489af796da42257ef5effa6b8d1782b6f55f688d7bcc1fc82"
+                       "bytes":  50158,
+                       "sha256":  "6b6218fc59c53244a6e926e2e3dec462772751073e32dc8b9af82c5e2f05a393"
                    },
                    {
                        "file":  "saved-chat.png",
-                       "bytes":  49283,
-                       "sha256":  "160067649865e1f4047ac2dc5c2a6e5a07d1f47f16f937bb4aa42123ac6c77c2"
+                       "bytes":  49328,
+                       "sha256":  "736e7e650bb22102d3ab2bf728c595544fb38797286ddff425dcf39611b5e371"
                    }
                ]
 }

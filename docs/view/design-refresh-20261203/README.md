@@ -48,6 +48,16 @@ acceptance is claimed. The window chrome in these captures is the DEMO fixture.
   one radius scale (6 / 10 / 14 / 20) instead of two parallel ones.
 - **Secondary text.** Hint and helper lines that used `Colors.grey` (2.8:1 on
   white) use `onSurfaceVariant` (6.6:1).
+- **The brand in one place.** The pixel boat is the one memorable element this
+  product has, and it was hard-coded blue (`#5b8def`) while the accent is teal.
+  It now takes `ColorScheme.primary`, and the same mark — riding a slow swell —
+  replaces the generic spinner in "Working on your request…". The swell stops
+  under reduced motion; the boat stays.
+- **One log grid.** Every entry shares a 22 px mark gutter and a 12 px channel,
+  with the name and its copy action side by side. Your own turn stays on the
+  trailing edge, because alignment already carries who spoke. Tool output sits
+  on its own inset surface, so a recorded result never reads as the assistant
+  speaking. Prose uses `OdessyTokens.readingHeight` (1.6) in every entry.
 
 ## Recreating these images
 
@@ -62,3 +72,5 @@ Window widths are 1600, 1182, 960 and 720 at 900–1050 px tall, device pixel
 ratio 1, dark theme. `manifest.json` records the image and source hashes, the
 base commit and the exact command. The settings, devices and workspace galleries
 were not re-captured by this pass; treat them as reference for the previous build.
+These images show resting states: the bobbing boat only appears while a turn runs,
+so no capture here proves the motion.

@@ -143,7 +143,16 @@ abstract final class OdessyTokens {
   static const motionFast = Duration(milliseconds: 120);
   static const motionStandard = Duration(milliseconds: 180);
   static const motionSlow = Duration(milliseconds: 260);
+
+  /// One slow cycle for the ambient mark (the boat while a turn runs). Long
+  /// enough to read as breathing, short enough to stop mattering.
+  static const motionAmbient = Duration(milliseconds: 1400);
   static const curveStandard = Curves.easeOut;
 
   static const accent = Color(0xff537d67);
+
+  /// Line height for anything meant to be read as prose (a reply, a tool
+  /// record). Slightly looser than the 1.5 used for interface labels, and the
+  /// same in every entry so a first and a fifth turn read alike.
+  static const readingHeight = 1.6;
 }

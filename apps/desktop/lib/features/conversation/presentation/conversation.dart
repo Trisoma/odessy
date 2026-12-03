@@ -7,6 +7,7 @@ import '../../../app/session_controller.dart';
 import '../../../app/readiness_controller.dart';
 import '../../../app/theme.dart';
 import '../../../widgets/pixel_boat.dart';
+import '../../../widgets/sailing_boat.dart';
 import '../controllers/voice_controller.dart';
 import 'interaction_card.dart';
 import 'message_content.dart';
@@ -350,10 +351,8 @@ class _ConversationPageState extends State<ConversationPage> {
             padding: const EdgeInsets.symmetric(vertical: 16),
             child: Row(children: [
               const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2)),
-              const SizedBox(width: 12),
+                  width: 20, height: 20, child: SailingBoat(size: 18)),
+              const SizedBox(width: 10),
               Expanded(
                   child: Text('Working on your request…',
                       style: Theme.of(context).textTheme.bodySmall)),
@@ -438,12 +437,20 @@ class _ConversationPageState extends State<ConversationPage> {
         .textTheme
         .labelLarge
         ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant);
+    final body = Theme.of(context)
+        .textTheme
+        .bodyMedium
+        ?.copyWith(height: OdessyTokens.readingHeight);
 
     if (user) {
+      // Your own turn is the only entry on the trailing edge: alignment carries
+      // who spoke, so it needs no mark. The copy action stays inside the bubble
+      // because that is where people reach for it, and the padding is even so the
+      // text is not inset further on one side than the other.
       return LayoutBuilder(builder: (context, bounds) {
         final maxWidth = bounds.maxWidth * .78;
         return Padding(
-            padding: const EdgeInsets.only(bottom: 24),
+            padding: const EdgeInsets.only(bottom: OdessyTokens.spaceLarge),
             child: Align(
                 alignment: Alignment.centerRight,
                 child: ConstrainedBox(
@@ -451,12 +458,13 @@ class _ConversationPageState extends State<ConversationPage> {
                     child: IntrinsicWidth(
                         child: Container(
                             key: const Key('user-message-bubble'),
-                            padding: const EdgeInsets.fromLTRB(16, 8, 8, 14),
+                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
                             decoration: BoxDecoration(
                                 color: Theme.of(context)
                                     .colorScheme
                                     .surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(18)),
+                                borderRadius: BorderRadius.circular(
+                                    OdessyTokens.radiusLarge)),
                             child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -465,39 +473,61 @@ class _ConversationPageState extends State<ConversationPage> {
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Text(label, style: labelStyle),
-                                        const SizedBox(width: 8),
+                                        const SizedBox(
+                                            width: OdessyTokens.spaceCompact),
                                         copy,
                                       ]),
-                                  Padding(
-                                      padding: const EdgeInsets.only(right: 8),
-                                      child: Text(text,
-                                          style: const TextStyle(height: 1.6))),
+                                  Text(text, style: body),
                                 ]))))));
       });
     }
 
+    final mark = role == 'tool'
+        ? Icon(Icons.terminal,
+            size: 20, color: Theme.of(context).colorScheme.primary)
+        : const PixelBoat(size: 22);
+    final content = role == 'assistant'
+        ? MessageContent(text: text)
+        : Text(text, style: body);
     return Padding(
-        padding: const EdgeInsets.only(bottom: 24),
+        padding: const EdgeInsets.only(bottom: OdessyTokens.spaceLarge),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: role == 'tool'
-                  ? Icon(Icons.terminal,
-                      size: 20, color: Theme.of(context).colorScheme.primary)
-                  : const PixelBoat(size: 22)),
-          const SizedBox(width: 12),
+          // One gutter for every entry, so a column of turns scans as a column
+          // instead of the eye re-finding the left edge on each row.
+          SizedBox(
+              width: 22,
+              child:
+                  Padding(padding: const EdgeInsets.only(top: 6), child: mark)),
+          const SizedBox(width: OdessyTokens.spaceMedium),
           Expanded(
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                Row(children: [
-                  Expanded(child: Text(label, style: labelStyle)),
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(label, style: labelStyle),
+                  const SizedBox(width: OdessyTokens.spaceCompact),
+                  // Same place as in your own bubble: beside the name the action
+                  // belongs to, instead of floating at the column's far edge.
                   copy,
                 ]),
-                if (role == 'assistant')
-                  MessageContent(text: text)
+                const SizedBox(height: OdessyTokens.spaceSmall),
+                // Tool output is not the assistant speaking: it is a record the
+                // turn produced, so it is set apart by its surface rather than by
+                // an icon colour alone.
+                if (role == 'tool')
+                  Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(OdessyTokens.spaceMedium),
+                      decoration: BoxDecoration(
+                          color:
+                              Theme.of(context).colorScheme.surfaceContainerLow,
+                          border:
+                              Border.all(color: Theme.of(context).dividerColor),
+                          borderRadius:
+                              BorderRadius.circular(OdessyTokens.radiusSmall)),
+                      child: content)
                 else
-                  Text(text, style: const TextStyle(height: 1.6)),
+                  content,
               ])),
         ]));
   }
