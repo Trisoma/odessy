@@ -72,6 +72,22 @@ def test_ingest_chunks_and_retrieve_citations(tmp_path):
     store.close()
 
 
+def test_a_citation_names_the_function_it_came_from(tmp_path):
+    """Chunks follow definitions, so a hit returns the whole function, not a slice."""
+
+    text = ('def alpha():\n    return 1\n\n\n'
+            'def beta():\n    """Returns the needle."""\n    return "needle"\n')
+    store, project, conversation, workspace, service = setup(tmp_path, {'code.py': text})
+    ingest(service, project['id'], 'code.py')
+
+    citation = service.retrieve(project['id'], 'needle', limit=3)['citations'][0]
+
+    assert citation['symbol_name'] == 'beta'
+    assert citation['text'].startswith('def beta():')
+    assert 'return "needle"' in citation['text']
+    store.close()
+
+
 def test_ranking_is_deterministic_and_lexical_fallback_works(tmp_path):
     files = {'a.md': 'compactor compactor compactor\ncontext',
              'b.md': 'compactor appears once here'}
