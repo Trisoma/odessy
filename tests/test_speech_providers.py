@@ -10,6 +10,13 @@ from odessy.voice import providers
 def config(**kw):
     return VoiceConfig('whisper-cli', 'tiny.bin', 'kokoro.onnx', 'voices.bin', **kw)
 
+def test_doctor_and_provider_registry_share_the_builtin_names():
+    from odessy.config.doctor import BUILTIN_SPEECH_PROVIDERS
+    from odessy.voice.providers import BUILTIN_PROVIDER_NAMES
+
+    assert BUILTIN_SPEECH_PROVIDERS == BUILTIN_PROVIDER_NAMES
+
+
 def test_defaults_keep_existing_adapters_and_onnx_settings():
     c = config(onnx_provider='cpu')
     assert isinstance(providers.create_stt(c), WhisperCppSTT)

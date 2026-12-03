@@ -28,6 +28,8 @@ import sqlite3
 import threading
 from typing import Any, Callable, Mapping
 
+from odessy.runtime_backends.contracts import ENGINES
+
 SCHEMA_VERSION = 1
 MAX_TITLE = 120
 MAX_LABEL = 120
@@ -43,7 +45,6 @@ NON_MESSAGE_KINDS = frozenset({'assistant_delta', 'breakpoint', 'undo'})
 # SQL fragments for message-facing reads; kinds are fixed literals, never user input.
 _MESSAGE_ONLY = "kind NOT IN ('assistant_delta','breakpoint','undo')"
 _MESSAGE_ONLY_E = "e.kind NOT IN ('assistant_delta','breakpoint','undo')"
-ENGINES = ('legacy', 'harness')
 _TIMESTAMP = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$')
 _ID = re.compile(r'^[0-9a-f]{32}$')
 
@@ -416,7 +417,7 @@ class ConversationStore:
         conversation_id = _check_id(conversation_id)
         project_id = _check_id(project_id, 'project_id')
         if engine not in ENGINES:
-            raise Invalid('engine must be legacy or harness')
+            raise Invalid('engine must be ' + ' or '.join(ENGINES))
         profile = _check_text(profile, 'profile', 200)
         title = _check_text(title, 'title', MAX_TITLE)
         now = utc_now()
