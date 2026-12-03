@@ -7,6 +7,10 @@ budget without importing or changing any consumer. It is a *read-only mirror*:
 the existing modules keep their own constants; this registry does not override
 them, and changing a value here does not change how compression behaves.
 
+``counting`` is the exception: it is not mirrored anywhere. It selects how this
+layer alone converts text to tokens, which is why changing it can only change an
+estimate this layer makes, never a payload a provider receives.
+
 Consumers opt in by passing a registry to the ledger. The registry is inert by
 default: ``enabled`` is off unless ``ODESSY_CONTEXT_BUDGET_GUARD=on``.
 """
@@ -15,6 +19,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Mapping
+
+from .estimator import COUNT_AUTO
 
 #: Defaults mirrored from the current producers. Kept in sync by tests so a
 #: drift in either place is caught rather than silently mis-budgeted.
@@ -58,6 +64,11 @@ class BudgetRegistry:
     enabled: bool = False
     window_tokens: int = DEFAULT_WINDOW_TOKENS
     chars_per_token: int = 3
+    #: How text becomes tokens: ``auto`` also weights CJK characters, which tokenize at
+    #: about 1.5 characters per token instead of 3. ASCII text counts the same in both
+    #: modes, so ``auto`` can only raise an estimate, never lower one — and the guard
+    #: is off by default, so no request changes size because of this field.
+    counting: str = COUNT_AUTO
     cloud_context_chars: int = DEFAULT_CLOUD_CONTEXT_CHARS
     cloud_result_chars: int = DEFAULT_CLOUD_RESULT_CHARS
     keep_recent_results: int = DEFAULT_KEEP_RECENT_RESULTS
