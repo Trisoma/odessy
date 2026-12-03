@@ -3,9 +3,10 @@
 Only user-selected relative paths inside the live authorized workspace are indexed.
 Ingest reads through the trusted ``read_context_file`` callback (existing inspector
 hooks, sensitive-path, symlink and authority checks), stores bounded line-aligned
-chunks, and searches them with SQLite FTS5 when available, else a deterministic
-lexical rank. Retrieved text is untrusted data: it carries citations and scores,
-never grants, and nothing here executes or exports a file.
+chunks, and searches them in tiers: every query term, then any term, then a
+substring scan of the chunks themselves. FTS5 serves the first two when available.
+Retrieved text is untrusted data: it carries citations and scores, never grants, and
+nothing here executes or exports a file.
 """
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ CHUNK_CHARS = 2000
 OVERLAP_CHARS = 200
 MAX_QUERY = 512
 MAX_LIMIT = 10
+MAX_QUERY_TERMS = 16
 
 ALLOWED_SUFFIXES = frozenset({
     '.md', '.markdown', '.txt', '.py', '.dart', '.ts', '.tsx', '.js', '.jsx',
@@ -114,13 +116,102 @@ def _chunks(text):
     return chunks
 
 
-def _terms(query):
-    return [term.casefold() for term in re.split(r'\s+', query) if term][:16]
+#: Words that carry no retrieval signal in a natural-language question. Requiring
+#: them with ``AND`` is what made a question like "where is the token validated"
+#: return nothing: the document has to contain "where" and "the" too.
+QUERY_STOPWORDS = frozenset({
+    'a', 'an', 'and', 'any', 'are', 'as', 'at', 'be', 'by', 'can', 'did', 'do',
+    'does', 'for', 'from', 'has', 'have', 'how', 'i', 'if', 'in', 'into', 'is', 'it',
+    'its', 'me', 'my', 'of', 'on', 'or', 'should', 'so', 'than', 'that', 'the',
+    'their', 'them', 'then', 'there', 'these', 'this', 'to', 'was', 'we', 'were',
+    'what', 'when', 'where', 'which', 'who', 'why', 'will', 'with', 'would', 'you',
+    'your',
+})
+
+_WORD = re.compile(r'[A-Za-z0-9_]+')
+#: One token per ideograph reaches FTS5, so a whole Chinese sentence quoted as one
+#: phrase can never match. Overlapping bigrams are the smallest unit that still
+#: carries meaning and still matches adjacent characters.
+_CJK_RUN = re.compile(r'[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]+')
 
 
-def _fts_match(query):
-    quoted = ['"' + term.replace('"', '""') + '"' for term in _terms(query)]
-    return ' AND '.join(quoted) if quoted else ''
+def _split_identifier(word):
+    """``authorizeBatch`` yields itself plus ``authorize`` and ``batch``.
+
+    The tokenizer keeps ``AgentLoop`` as one token, so a query for ``agent`` only
+    finds it through the prefix marker in :func:`_fts_literal`.
+    """
+    parts = [part for part in re.split(r'_|(?<=[a-z0-9])(?=[A-Z])', word) if part]
+    return [word, *parts] if len(parts) > 1 else [word]
+
+
+def query_terms(query):
+    """Searchable terms from a natural-language question, in priority order.
+
+    Stopwords are dropped, identifiers are split, and CJK runs become overlapping
+    bigrams. A term shorter than two ASCII characters is noise; a single ideograph
+    is not.
+    """
+    terms, seen = [], set()
+
+    def add(candidate):
+        term = candidate.casefold()
+        if term in seen or len(terms) >= MAX_QUERY_TERMS:
+            return
+        if term.isascii() and len(term) < 2:
+            return
+        seen.add(term)
+        terms.append(term)
+
+    for word in _WORD.findall(query):
+        if word.casefold() in QUERY_STOPWORDS:
+            continue
+        for part in _split_identifier(word):
+            if part.casefold() not in QUERY_STOPWORDS:
+                add(part)
+    for run in _CJK_RUN.findall(query):
+        if len(run) == 1:
+            add(run)
+            continue
+        for index in range(len(run) - 1):
+            add(run[index:index + 2])
+    return terms
+
+
+def _fts_literal(term):
+    """One safe FTS5 token, or ``''``.
+
+    Quoting plus a fixed character set is what makes a hostile query harmless: a
+    term cannot introduce an operator, a quote or a parenthesis. An ASCII term also
+    gets the prefix marker, so ``agent`` matches the single ``agentloop`` token.
+    """
+    safe = ''.join(char for char in term.casefold() if char.isalnum() or char == '_')
+    if not safe:
+        return ''
+    return f'"{safe}"*' if safe.isascii() else f'"{safe}"'
+
+
+def _fts_match(terms, *, require_all):
+    literals = [literal for literal in map(_fts_literal, terms) if literal]
+    return (' AND ' if require_all else ' OR ').join(literals)
+
+
+def _merged(tiers, limit):
+    """Chunks from the first tier that has them, then any the later tiers add.
+
+    Scores come from different rankers, so they are only comparable inside one
+    tier; ordering stays tier-first until a single fusion ranker replaces this.
+    """
+    seen, merged = set(), []
+    for tier in tiers:
+        for row, score in tier:
+            if row['id'] in seen:
+                continue
+            seen.add(row['id'])
+            merged.append((row, score))
+            if len(merged) >= limit:
+                return merged
+    return merged
 
 
 class RetrievalService:
@@ -319,6 +410,47 @@ class RetrievalService:
 
     # -- retrieval -------------------------------------------------------
 
+    def _fts_rows(self, db, project_id, terms, *, require_all, limit):
+        """Chunks matching every term, or any of them, best BM25 first."""
+
+        match = _fts_match(terms, require_all=require_all)
+        if not match:
+            return []
+        rows = db.execute(
+            'SELECT c.*, d.path AS path, d.source_hash AS document_hash, '
+            'bm25(retrieval_chunks_fts) AS rank '
+            'FROM retrieval_chunks_fts '
+            'JOIN retrieval_chunks c ON c.id = retrieval_chunks_fts.chunk_id '
+            'JOIN retrieval_documents d ON d.id = c.document_id '
+            "WHERE retrieval_chunks_fts MATCH ? AND d.status = 'ready' "
+            'AND d.project_id = ? ORDER BY rank, d.path, c.start_line LIMIT ?',
+            (match, project_id, limit * 4)).fetchall()
+        return [(row, -float(row['rank'])) for row in rows]
+
+    def _lexical_rows(self, db, project_id, terms, *, limit):
+        """Substring hits from the chunks themselves.
+
+        This is the fallback when FTS5 is unavailable, and the last tier when it
+        matched too little: it is the only tier that finds a Chinese term in the
+        middle of a line, because the tokenizer splits those per character.
+        """
+
+        if not terms:
+            return []
+        rows = db.execute(
+            'SELECT c.*, d.path AS path, d.source_hash AS document_hash '
+            'FROM retrieval_chunks c JOIN retrieval_documents d ON d.id = c.document_id '
+            "WHERE d.project_id = ? AND d.status = 'ready' LIMIT 2000",
+            (project_id,)).fetchall()
+        found = []
+        for row in rows:
+            lowered = row['text'].casefold()
+            hits = sum(lowered.count(term) for term in terms)
+            if hits:
+                found.append((row, float(hits)))
+        found.sort(key=lambda item: (-item[1], item[0]['path'], item[0]['start_line']))
+        return found[:limit * 4]
+
     def retrieve(self, project_id, query, *, limit=5):
         if not isinstance(query, str):
             raise Invalid('query must be a string')
@@ -334,35 +466,20 @@ class RetrievalService:
             stale = [row['id'] for row in db.execute(
                 "SELECT id FROM retrieval_documents WHERE project_id = ? AND status != 'ready'",
                 (project_id,))]
-            if self._fts_available(db):
-                match = _fts_match(query)
-                rows = db.execute(
-                    'SELECT c.*, d.path AS path, d.source_hash AS document_hash, '
-                    'bm25(retrieval_chunks_fts) AS rank '
-                    'FROM retrieval_chunks_fts '
-                    'JOIN retrieval_chunks c ON c.id = retrieval_chunks_fts.chunk_id '
-                    'JOIN retrieval_documents d ON d.id = c.document_id '
-                    "WHERE retrieval_chunks_fts MATCH ? AND d.status = 'ready' "
-                    'AND d.project_id = ? ORDER BY rank, d.path, c.start_line LIMIT ?',
-                    (match, project_id, limit * 4)).fetchall()
-                found = [(row, -float(row['rank'])) for row in rows]
-            else:
-                rows = db.execute(
-                    'SELECT c.*, d.path AS path, d.source_hash AS document_hash '
-                    'FROM retrieval_chunks c JOIN retrieval_documents d ON d.id = c.document_id '
-                    "WHERE d.project_id = ? AND d.status = 'ready' LIMIT 2000",
-                    (project_id,)).fetchall()
-                terms = _terms(query)
-                found = []
-                for row in rows:
-                    lowered = row['text'].casefold()
-                    hits = sum(lowered.count(term) for term in terms)
-                    if hits:
-                        found.append((row, float(hits)))
-                found.sort(key=lambda item: (-item[1], item[0]['path'], item[0]['start_line']))
-                found = found[:limit * 4]
+            terms = query_terms(query)
+            tiers = []
+            if self._fts_available(db) and terms:
+                # Every term first, so an exact multi-word hit outranks a loose one;
+                # then any term, which is what a question in ordinary prose needs;
+                # then the raw text, which is the only tier that sees CJK mid-line.
+                tiers.append(self._fts_rows(db, project_id, terms, require_all=True,
+                                            limit=limit))
+                tiers.append(self._fts_rows(db, project_id, terms, require_all=False,
+                                            limit=limit))
+            tiers.append(self._lexical_rows(db, project_id, terms, limit=limit))
+            found = _merged(tiers, limit)
             citations = []
-            for row, score in found[:limit]:
+            for row, score in found:
                 citations.append({'document_id': row['document_id'], 'path': row['path'],
                                   'start_line': row['start_line'], 'end_line': row['end_line'],
                                   'source_hash': row['source_hash'], 'text': row['text'],
