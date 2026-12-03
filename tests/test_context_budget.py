@@ -198,6 +198,26 @@ def test_guard_refuses_a_cjk_request_the_flat_ratio_would_pass():
     ratio.check_messages(messages)
 
 
+def test_guard_counts_supplementary_han_at_cjk_density():
+    messages = [{'role': 'user', 'content': '\U00020000' * 30}]
+    ledger = ContextBudgetLedger(registry=BudgetRegistry(enabled=True, window_tokens=30))
+    with pytest.raises(ContextBudgetExceeded, match='30-token window'):
+        ledger.check_messages(messages)
+
+
+def test_guard_respects_a_stricter_configured_ratio_for_cjk():
+    payload = {'system': '\u4e2d' * 30}
+    default = ContextBudgetLedger(registry=BudgetRegistry(enabled=True, window_tokens=25))
+    default.check_cloud_input(payload)
+    strict = ContextBudgetLedger(registry=BudgetRegistry.from_env({
+        'ODESSY_CONTEXT_BUDGET_GUARD': 'on',
+        'ODESSY_CONTEXT_WINDOW_TOKENS': '25',
+        'ODESSY_CONTEXT_CHARS_PER_TOKEN': '1',
+    }))
+    with pytest.raises(ContextBudgetExceeded, match='25-token window'):
+        strict.check_cloud_input(payload)
+
+
 def test_parallel_session_turns_keep_their_own_counts(monkeypatch):
     from odessy.application.session import SessionController
 

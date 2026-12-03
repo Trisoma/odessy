@@ -1,14 +1,4 @@
-"""Estimate input tokens without changing the provider payload.
-
-One ratio cannot serve both ends of the range. English prose and code tokenize at
-roughly three characters per token; Chinese, Japanese and Korean text tokenizes at
-roughly one and a half. Dividing everything by three therefore undercounts CJK by
-about half, which matters when the number is compared against a model's window.
-
-``count_tokens`` keeps both honest by classifying characters. Its ASCII result is
-identical to the plain ratio, so a caller switching to it only ever sees a larger
-estimate, never a smaller one.
-"""
+"""Estimate input tokens without changing the provider payload."""
 
 from __future__ import annotations
 
@@ -29,10 +19,11 @@ MESSAGE_OVERHEAD_TOKENS = 4
 COUNT_RATIO = 'ratio'
 COUNT_AUTO = 'auto'
 
-#: Ranges that tokenize at CJK density. U+2E80–U+9FFF covers the CJK radicals,
-#: punctuation (including U+3000–U+303F), kana, bopomofo and Han ideographs;
-#: U+AC00–U+D7AF is Hangul; U+FF00–U+FFEF is the fullwidth forms block.
-CJK_RANGES = ((0x2E80, 0x9FFF), (0xAC00, 0xD7AF), (0xFF00, 0xFFEF))
+# Include supplementary Han extensions and compatibility ideographs.
+CJK_RANGES = (
+    (0x2E80, 0x9FFF), (0xAC00, 0xD7AF), (0xFF00, 0xFFEF),
+    (0x20000, 0x2EE5F), (0x2F800, 0x2FA1F), (0x30000, 0x3347F),
+)
 
 
 def _is_cjk(char: str) -> bool:
@@ -49,20 +40,14 @@ def estimate_tokens(text: str, *, chars_per_token: int = DEFAULT_CHARS_PER_TOKEN
 
 def count_tokens(text: str, *, chars_per_token: int = DEFAULT_CHARS_PER_TOKEN,
                  counting: str = COUNT_AUTO) -> int:
-    """Estimate tokens for one text in the requested counting mode.
-
-    In ``auto`` mode CJK characters are counted at ``CJK_CHARS_PER_TOKEN`` and every
-    other character at ``chars_per_token``, so a caller that calibrated its own ratio
-    keeps it for its own language while CJK text stops being undercounted. In
-    ``ratio`` mode this is ``estimate_tokens`` exactly, which is what an older caller
-    or a stored expectation still gets.
-    """
+    """Estimate tokens; auto mode caps the configured CJK ratio at 1.5."""
     if not isinstance(text, str) or not text:
         return 0
-    if counting != COUNT_AUTO:
-        return estimate_tokens(text, chars_per_token=chars_per_token)
+    ratio = max(1, int(chars_per_token))
+    if counting != COUNT_AUTO or ratio <= CJK_CHARS_PER_TOKEN or text.isascii():
+        return estimate_tokens(text, chars_per_token=ratio)
     wide = sum(1 for char in text if _is_cjk(char))
-    return ceil(wide / CJK_CHARS_PER_TOKEN + (len(text) - wide) / max(1, int(chars_per_token)))
+    return ceil(wide / CJK_CHARS_PER_TOKEN + (len(text) - wide) / ratio)
 
 
 def _sdk_value(value: Any) -> Any:

@@ -7,7 +7,7 @@ User-visible changes are recorded here, starting with the next release.
 - Record execution breakpoints and let API clients undo the latest task. Undo preserves the original history and checks the conversation revision again after file restore approval. Desktop controls are not included.
 - Capture and deduplicate automatic text snapshots without evicting manual checkpoints. Checkpoint capture also works before the first Git commit.
 - Enable checkpoint restore on Windows when handle-based replacement is available. Check the opened workspace identity, reject junctions and symlinks, and keep restore unavailable when the native bindings cannot be used.
-- Count Chinese, Japanese and Korean characters at 1.5 characters per token in the optional cloud input guard instead of lumping them into the 3-character ratio, which undercounted those conversations by about half. The guard can now refuse a request it used to let through; English and code estimates are unchanged.
+- Estimate Chinese, Japanese and Korean text at up to 1.5 characters per token in the optional cloud input guard. The guard also honors stricter user settings.
 
 - Update the pinned OpenTelemetry API to 1.45.2 and Node HTTP adapter to 2.1.6 for denial-of-service and request-path security fixes.
 - Keep backend exception text out of desktop audio errors while preserving device-selection guidance.
