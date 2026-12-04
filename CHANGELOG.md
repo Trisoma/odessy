@@ -8,6 +8,7 @@ User-visible changes are recorded here, starting with the next release.
 - Capture and deduplicate automatic text snapshots without evicting manual checkpoints. Checkpoint capture also works before the first Git commit.
 - Enable checkpoint restore on Windows when handle-based replacement is available. Check the opened workspace identity, reject junctions and symlinks, and keep restore unavailable when the native bindings cannot be used.
 - Make document retrieval match a question instead of a keyword list: drop function words, split identifiers such as `AgentLoop`, fall back from an all-term match to any-term and then to a full-project substring search served by a trigram index, and query Chinese as bigrams so a sentence can match mid-line. Words in Cyrillic, Arabic and other scripts stay searchable, and a Chinese match is no longer lost when the document falls past the scanned chunks. Recall@5 on a 15-question corpus rises from 3 to 15.
+- Split indexed documents at their structure: Python files at class and function definitions, Markdown at headings, modules without either at overlapping line boundaries. Each citation now names the symbol or heading it came from. The extension schema moves to version 2 and an existing database upgrades in place.
 - Estimate Chinese, Japanese and Korean text at up to 1.5 characters per token in the optional cloud input guard. The guard also honors stricter user settings.
 
 - Update the pinned OpenTelemetry API to 1.45.2 and Node HTTP adapter to 2.1.6 for denial-of-service and request-path security fixes.

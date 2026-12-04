@@ -19,12 +19,11 @@ from pathlib import PurePosixPath
 from ..conversations.store import (Conflict, ConversationStore, Invalid, NotFound,
                                    PayloadTooLarge, StorageError, _check_id, _check_int,
                                    utc_now)
+from .chunker import chunk_document
 
 MAX_FILE_BYTES = 256 * 1024
 MAX_FILES = 100
 MAX_PROJECT_BYTES = 10 * 1024 * 1024
-CHUNK_CHARS = 2000
-OVERLAP_CHARS = 200
 MAX_QUERY = 512
 MAX_LIMIT = 10
 MAX_QUERY_TERMS = 16
@@ -79,42 +78,6 @@ def _hash_of(value):
     if isinstance(value, dict):
         return value.get('sha256')
     return getattr(value, 'sha256', None)
-
-
-def _chunks(text):
-    lines = text.splitlines(keepends=True)
-    offsets, position = [], 0
-    for line in lines:
-        offsets.append(position)
-        position += len(line)
-    starts = [0]
-    for index, line in enumerate(lines):
-        starts.append(offsets[index] + len(line))
-
-    def line_at(offset):
-        # 1-based line containing ``offset``; end offsets map to their line.
-        low, high = 0, len(offsets) - 1
-        while low < high:
-            middle = (low + high + 1) // 2
-            if offsets[middle] <= offset:
-                low = middle
-            else:
-                high = middle - 1
-        return low + 1
-
-    chunks, start = [], 0
-    while start < len(text):
-        end = min(len(text), start + CHUNK_CHARS)
-        body = text[start:end]
-        if not body:
-            break
-        chunks.append({'seq': len(chunks), 'start_line': line_at(start),
-                       'end_line': line_at(max(start, end - 1)),
-                       'chars': len(body), 'text': body})
-        if end >= len(text):
-            break
-        start = end - OVERLAP_CHARS
-    return chunks
 
 
 #: Words that carry no retrieval signal in a natural-language question. Requiring
@@ -382,7 +345,7 @@ class RetrievalService:
         if '\x00' in text:
             raise Invalid('Binary files are not indexed')
         now = self.clock()
-        chunks = _chunks(redact_text(text))
+        chunks = chunk_document(redact_text(text), suffix=PurePosixPath(path).suffix.casefold())
 
         def work(db):
             self._project_exists(db, project_id)
@@ -419,10 +382,10 @@ class RetrievalService:
             for chunk in chunks:
                 cursor = db.execute(
                     'INSERT INTO retrieval_chunks '
-                    '(document_id, seq, start_line, end_line, chars, source_hash, text) '
-                    'VALUES (?,?,?,?,?,?,?)',
+                    '(document_id, seq, start_line, end_line, chars, source_hash, text, '
+                    'symbol_name) VALUES (?,?,?,?,?,?,?,?)',
                     (document_id, chunk['seq'], chunk['start_line'], chunk['end_line'],
-                     chunk['chars'], source_hash, chunk['text']))
+                     chunk['chars'], source_hash, chunk['text'], chunk['symbol_name']))
                 if self._fts:
                     db.execute('INSERT INTO retrieval_chunks_fts '
                                '(chunk_id, project_id, document_id, text) VALUES (?,?,?,?)',
@@ -576,6 +539,7 @@ class RetrievalService:
                 citations.append({'document_id': row['document_id'], 'path': row['path'],
                                   'start_line': row['start_line'], 'end_line': row['end_line'],
                                   'source_hash': row['source_hash'], 'text': row['text'],
+                                  'symbol_name': row['symbol_name'],
                                   'score': round(score, 4)})
             return {'citations': citations, 'stale_document_ids': stale}
 
