@@ -20,6 +20,7 @@ from ..conversations.store import (Conflict, ConversationStore, Invalid, NotFoun
                                    PayloadTooLarge, StorageError, _check_id, _check_int,
                                    utc_now)
 from .chunker import chunk_document
+from .embeddings import dot, pack, rrf, unpack
 
 MAX_FILE_BYTES = 256 * 1024
 MAX_FILES = 100
@@ -28,6 +29,9 @@ MAX_QUERY = 512
 MAX_LIMIT = 10
 MAX_QUERY_TERMS = 16
 MAX_SUBSTRING_TERMS = 32
+#: Ceiling on the vectors one query compares. 4000 chunks at 768 dimensions is ~12 MB
+#: of float32 and well under the latency budget; beyond it, keyword ranking alone.
+MAX_VECTORS = 4000
 
 ALLOWED_SUFFIXES = frozenset({
     '.md', '.markdown', '.txt', '.py', '.dart', '.ts', '.tsx', '.js', '.jsx',
@@ -228,12 +232,13 @@ class RetrievalService:
     """Async ingest/verify (file reads) plus synchronous bounded retrieval."""
 
     def __init__(self, store: ConversationStore, *, project_workspace, read_file,
-                 session_conversation=None, clock=utc_now):
+                 session_conversation=None, clock=utc_now, embeddings=None):
         self.store = store
         self.project_workspace = project_workspace
         self.read_file = read_file
         self.session_conversation = session_conversation
         self.clock = clock
+        self.embeddings = embeddings
         self._fts = None
         self._trigram = None
 
@@ -346,6 +351,10 @@ class RetrievalService:
             raise Invalid('Binary files are not indexed')
         now = self.clock()
         chunks = chunk_document(redact_text(text), suffix=PurePosixPath(path).suffix.casefold())
+        # Embedded before the write, never inside it: a model call or a network round
+        # trip would hold the store's serialized write lock for its whole duration.
+        vectors = (self.embeddings([chunk['text'] for chunk in chunks])
+                   if self.embeddings is not None and chunks else [])
 
         def work(db):
             self._project_exists(db, project_id)
@@ -379,7 +388,7 @@ class RetrievalService:
                         existing['created_at'] if existing else now, now))
             self._fts_available(db)
             self._trigram_available(db)
-            for chunk in chunks:
+            for index, chunk in enumerate(chunks):
                 cursor = db.execute(
                     'INSERT INTO retrieval_chunks '
                     '(document_id, seq, start_line, end_line, chars, source_hash, text, '
@@ -394,6 +403,14 @@ class RetrievalService:
                     db.execute('INSERT INTO retrieval_chunks_trigram '
                                '(chunk_id, project_id, document_id, text) VALUES (?,?,?,?)',
                                (cursor.lastrowid, project_id, document_id, chunk['text']))
+                if vectors:
+                    # The vector row is the only marker that this chunk was embedded,
+                    # so a model change leaves them out instead of mismatching them.
+                    db.execute('INSERT INTO retrieval_chunk_vectors '
+                               '(chunk_id, model_id, dims, vector, created_at) '
+                               'VALUES (?,?,?,?,?)',
+                               (cursor.lastrowid, self.embeddings.model_id,
+                                self.embeddings.dims, pack(vectors[index]), now))
             return self._wire(db.execute('SELECT * FROM retrieval_documents WHERE id = ?',
                                          (document_id,)).fetchone())
 
@@ -504,6 +521,48 @@ class RetrievalService:
                 found.append((row, float(hits)))
         found.sort(key=lambda item: (-item[1], item[0]['path'], item[0]['start_line']))
         return found[:limit * 4]
+    def _vector_rows(self, db, project_id, query, *, limit):
+        """Ready chunks of this project, most similar first; empty without a backend.
+
+        Only vectors from the configured model are read: a project indexed by another
+        model has unrelated coordinates, and comparing them would rank noise. Rows
+        with a similarity at or below zero are dropped rather than padded in, so an
+        unrelated query adds nothing to the fusion.
+        """
+
+        if self.embeddings is None:
+            return []
+        rows = db.execute(
+            'SELECT c.*, d.path AS path, d.source_hash AS document_hash, '
+            'v.vector AS vector, v.dims AS dims '
+            'FROM retrieval_chunk_vectors v '
+            'JOIN retrieval_chunks c ON c.id = v.chunk_id '
+            'JOIN retrieval_documents d ON d.id = c.document_id '
+            "WHERE d.project_id = ? AND d.status = 'ready' AND v.model_id = ? "
+            'AND v.dims = ? LIMIT ?',
+            (project_id, self.embeddings.model_id, self.embeddings.dims,
+             MAX_VECTORS + 1)).fetchall()
+        if not rows or len(rows) > MAX_VECTORS:
+            return []
+        stored = [unpack(row['vector'], row['dims']) for row in rows]
+        similarities = dot(self.embeddings([query])[0], stored)
+        ranked = sorted(zip(rows, similarities), key=lambda item: (-item[1], item[0]['id']))
+        return [(row, float(score)) for row, score in ranked[:limit] if score > 0]
+
+    @staticmethod
+    def _fuse(keyword_rows, vector_rows, limit):
+        """Reciprocal-rank fusion of the two orders.
+
+        The returned score is the fusion score, not a BM25 value: it is only meaningful
+        relative to the other citations in the same result.
+        """
+
+        fused = rrf([[row['id'] for row, _score in keyword_rows],
+                     [row['id'] for row, _score in vector_rows]])
+        by_id = {row['id']: row for row, _score in keyword_rows}
+        by_id.update({row['id']: row for row, _score in vector_rows})
+        return [(by_id[chunk_id], float(score))
+                for chunk_id, score in fused[:limit] if chunk_id in by_id]
 
     def retrieve(self, project_id, query, *, limit=5):
         if not isinstance(query, str):
@@ -533,9 +592,17 @@ class RetrievalService:
             # Then the raw text: the only tier that sees a CJK substring in the
             # middle of a run, and the whole project rather than a row prefix.
             tiers.append(self._substring_rows(db, project_id, patterns, limit=limit))
-            found = _merged(tiers, limit)
+            found = _merged(tiers, limit * 4)
+            if self.embeddings is not None:
+                # A wording-free hit is the reason vectors exist here: a document that
+                # says "credential" should answer a question about a "token". Only
+                # fused when there is something to fuse, so a project that was indexed
+                # before a backend was configured keeps its keyword scores.
+                similar = self._vector_rows(db, project_id, query, limit=limit * 4)
+                if similar:
+                    found = self._fuse(found, similar, limit)
             citations = []
-            for row, score in found:
+            for row, score in found[:limit]:
                 citations.append({'document_id': row['document_id'], 'path': row['path'],
                                   'start_line': row['start_line'], 'end_line': row['end_line'],
                                   'source_hash': row['source_hash'], 'text': row['text'],
