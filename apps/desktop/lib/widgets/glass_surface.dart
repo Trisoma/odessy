@@ -26,14 +26,14 @@ class GlassSurface extends StatelessWidget {
     final opaque = reduceTransparency ||
         (media?.highContrast ?? false) ||
         (media?.disableAnimations ?? false);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final base = dark ? const Color(0xff15252e) : const Color(0xfff8faf9);
+    final scheme = Theme.of(context).colorScheme;
+    final base = scheme.surfaceContainer;
     final panel = DecoratedBox(
       decoration: BoxDecoration(
         color: base.withValues(alpha: opaque ? 1 : .86),
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(
-          color: dark ? const Color(0xff36515e) : const Color(0xffd6ded9),
+          color: scheme.outlineVariant,
         ),
       ),
       child: Material(

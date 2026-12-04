@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../app/preferences/desktop_preferences.dart';
+import '../../../app/theme.dart';
 import '../controllers/desktop_preferences_controller.dart';
 
 /// Real, durable appearance preferences for the Settings "General" section.
@@ -75,9 +76,8 @@ class _AppearancePreferencesState extends State<AppearancePreferences> {
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('Appearance',
-                              style: TextStyle(
-                                  fontSize: 15, fontWeight: FontWeight.w600)),
+                          Text('Appearance',
+                              style: Theme.of(context).textTheme.titleMedium),
                           const SizedBox(height: 8),
                           const Text(
                               'Stored for your user account on this device. These values are not part of the installation, the service configuration or any credential store.',
@@ -85,27 +85,16 @@ class _AppearancePreferencesState extends State<AppearancePreferences> {
                           const SizedBox(height: 16),
                           const Text('Theme', style: TextStyle(fontSize: 13)),
                           const SizedBox(height: 8),
-                          SegmentedButton<DesktopTheme>(
-                              key: const Key('ui-preferences-theme'),
-                              segments: const [
-                                ButtonSegment(
-                                    value: DesktopTheme.system,
-                                    label: Text('System')),
-                                ButtonSegment(
-                                    value: DesktopTheme.light,
-                                    label: Text('Light')),
-                                ButtonSegment(
-                                    value: DesktopTheme.dark,
-                                    label: Text('Dark')),
-                              ],
-                              selected: {value.theme},
-                              onSelectionChanged: busy
-                                  ? null
-                                  : (selection) => _edit(DesktopPreferences(
-                                      theme: selection.first,
-                                      textScale: value.textScale,
-                                      reduceTransparency:
-                                          value.reduceTransparency))),
+                          _ThemePicker(
+                            selected: value.theme,
+                            onChanged: busy
+                                ? null
+                                : (theme) => _edit(DesktopPreferences(
+                                    theme: theme,
+                                    textScale: value.textScale,
+                                    reduceTransparency:
+                                        value.reduceTransparency)),
+                          ),
                           const SizedBox(height: 20),
                           Text(
                               'Text size · ${(value.textScale * 100).round()}%',
@@ -208,4 +197,76 @@ class _AppearancePreferencesState extends State<AppearancePreferences> {
                               style: TextStyle(fontSize: 11)),
                         ]))));
       });
+}
+
+class _ThemePicker extends StatelessWidget {
+  const _ThemePicker({required this.selected, required this.onChanged});
+
+  final DesktopTheme selected;
+  final ValueChanged<DesktopTheme>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final actions = theme.extension<VoyageActions>();
+    final highContrast = MediaQuery.highContrastOf(context);
+    final animate = !MediaQuery.disableAnimationsOf(context) && !highContrast;
+    final duration =
+        animate ? const Duration(milliseconds: 140) : Duration.zero;
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: scheme.surface,
+        shape: StadiumBorder(side: BorderSide(color: scheme.outlineVariant)),
+      ),
+      child: SegmentedButton<DesktopTheme>(
+        key: const Key('ui-preferences-theme'),
+        showSelectedIcon: false,
+        style: ButtonStyle(
+          animationDuration: duration,
+          padding:
+              const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 2)),
+          side: const WidgetStatePropertyAll(BorderSide.none),
+          backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
+        ),
+        segments: [
+          for (final option in const [
+            DesktopTheme.dark,
+            DesktopTheme.trojan,
+            DesktopTheme.light,
+            DesktopTheme.system,
+          ])
+            ButtonSegment(
+              value: option,
+              label: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: AnimatedContainer(
+                  key: ValueKey('theme-pill-${option.name}'),
+                  duration: duration,
+                  curve: Curves.easeOutCubic,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                  decoration: ShapeDecoration(
+                    shape: StadiumBorder(
+                      side: highContrast && selected == option
+                          ? BorderSide(
+                              color: actions?.ink ?? scheme.onPrimary, width: 2)
+                          : BorderSide.none,
+                    ),
+                    color: selected == option && onChanged != null
+                        ? (actions?.base ?? scheme.primary)
+                        : Colors.transparent,
+                  ),
+                  child: Text(option.label, textAlign: TextAlign.center),
+                ),
+              ),
+            ),
+        ],
+        selected: {selected},
+        onSelectionChanged: onChanged == null
+            ? null
+            : (selection) => onChanged!(selection.first),
+      ),
+    );
+  }
 }

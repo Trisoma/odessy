@@ -169,8 +169,10 @@ class MonitoringDetails extends StatelessWidget {
                                       context,
                                       'SSH sign-in succeeded · metrics unavailable',
                                       [
-                                        _row(context, 'SSH sign-in', 'Succeeded'),
-                                        _row(context, 'Monitoring', 'Unavailable'),
+                                        _row(context, 'SSH sign-in',
+                                            'Succeeded'),
+                                        _row(context, 'Monitoring',
+                                            'Unavailable'),
                                         const SizedBox(height: 8),
                                         Text(error!),
                                         const Text(
@@ -238,27 +240,29 @@ class MonitoringDetails extends StatelessWidget {
 
   Widget _metrics(BuildContext context) {
     final cpu = _map(_sample['cpu']), memory = _map(_sample['memory']);
+    final theme = Theme.of(context);
+    final cpuUsage =
+        _readable(cpu) ? _percent(cpu['utilization_percent']) : 'Unavailable';
     return LayoutBuilder(builder: (context, box) {
       final wide = box.maxWidth >= 680 &&
           MediaQuery.textScalerOf(context).scale(14) <= 20;
       final cards = [
         _card(context, 'CPU', [
-          Text(
-              _readable(cpu)
-                  ? _percent(cpu['utilization_percent'])
-                  : 'Unavailable',
-              style: Theme.of(context).textTheme.titleLarge),
+          Text(cpuUsage,
+              style: cpuUsage == 'Unavailable'
+                  ? theme.textTheme.bodyMedium
+                  : theme.voyageNumber(
+                      color: theme.voyagePrimaryText,
+                      size: theme.textTheme.titleLarge?.fontSize)),
           _quality(context, 'cpu', cpu),
         ]),
         _card(context, 'Memory', [
           _row(context, 'Used',
-              _readable(memory) ? _bytes(memory['used_bytes']) : 'Unavailable'),
-          _row(
-              context,
-              'Total',
-              _readable(memory)
-                  ? _bytes(memory['total_bytes'])
-                  : 'Unavailable'),
+              _readable(memory) ? _bytes(memory['used_bytes']) : 'Unavailable',
+              metricColor: theme.voyageSuccess),
+          _row(context, 'Total',
+              _readable(memory) ? _bytes(memory['total_bytes']) : 'Unavailable',
+              metricColor: theme.voyageSuccess),
           _quality(context, 'memory', memory),
         ]),
       ];
@@ -288,6 +292,7 @@ class MonitoringDetails extends StatelessWidget {
 
   Widget _gpu(BuildContext context) {
     final gpu = _map(_sample['gpu']);
+    final accent = Theme.of(context).voyageHighlight;
     final devices = gpu['devices'] is List
         ? (gpu['devices'] as List).whereType<Map>().toList()
         : const <Map>[];
@@ -297,8 +302,10 @@ class MonitoringDetails extends StatelessWidget {
       if (_readable(gpu))
         for (final device in devices) ...[
           Text(device['id'] is String ? device['id'] as String : 'GPU device'),
-          _row(context, 'Utilization', _percent(device['utilization_percent'])),
-          _row(context, 'Memory used', _bytes(device['memory_used_bytes'])),
+          _row(context, 'Utilization', _percent(device['utilization_percent']),
+              metricColor: accent),
+          _row(context, 'Memory used', _bytes(device['memory_used_bytes']),
+              metricColor: accent),
         ],
       _quality(context, 'gpu', gpu),
     ]);
@@ -341,21 +348,26 @@ class MonitoringDetails extends StatelessWidget {
                         ...children,
                       ]))));
 
-  Widget _row(BuildContext context, String label, String value) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: LayoutBuilder(builder: (context, box) {
-        final heading =
-            Text(label, style: Theme.of(context).textTheme.bodySmall);
-        final content = SelectableText(value);
-        if (box.maxWidth < 420) {
-          return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [heading, const SizedBox(height: 4), content]);
-        }
-        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(width: 160, child: heading),
-          const SizedBox(width: 12),
-          Expanded(child: content),
-        ]);
-      }));
+  Widget _row(BuildContext context, String label, String value,
+          {Color? metricColor}) =>
+      Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: LayoutBuilder(builder: (context, box) {
+            final heading =
+                Text(label, style: Theme.of(context).textTheme.bodySmall);
+            final content = SelectableText(value,
+                style: metricColor != null && value != 'Unavailable'
+                    ? Theme.of(context).voyageNumber(color: metricColor)
+                    : null);
+            if (box.maxWidth < 420) {
+              return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [heading, const SizedBox(height: 4), content]);
+            }
+            return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(width: 160, child: heading),
+              const SizedBox(width: 12),
+              Expanded(child: content),
+            ]);
+          }));
 }

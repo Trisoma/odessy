@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Displays assistant text and fenced code without executing or interpreting it.
+import '../../../app/theme.dart';
+
+/// Styles assistant prose and displays fenced code without executing it.
 class MessageContent extends StatelessWidget {
   const MessageContent({super.key, required this.text});
 
@@ -9,17 +11,17 @@ class MessageContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final parts = _splitFencedCode(text);
     if (parts.length == 1 && parts.single is _TextPart) {
-      return Text(_formatProse(text), style: const TextStyle(height: 1.6));
+      return _prose(text, theme);
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final part in parts)
           switch (part) {
-            _TextPart(:final text) =>
-              Text(_formatProse(text), style: const TextStyle(height: 1.6)),
+            _TextPart(:final text) => _prose(text, theme),
             _CodePart(:final code, :final language) =>
               _CodeBlock(code: code, language: language),
           },
@@ -28,14 +30,49 @@ class MessageContent extends StatelessWidget {
   }
 }
 
-String _formatProse(String text) {
-  // Keep an unfinished code fence completely literal while a reply streams.
-  if (RegExp(r'^[ ]{0,3}([\x60]{3,}|~{3,})', multiLine: true).hasMatch(text)) {
-    return text;
+final _unfinishedFence =
+    RegExp(r'^[ ]{0,3}([\x60]{3,}|~{3,})', multiLine: true);
+final _bullet = RegExp(r'^([ ]{0,3})[-*+]([ \t]+)(?=\S)', multiLine: true);
+final _articleMarker = RegExp(
+  r'^[ ]{0,3}(?:(#{1,3})[ \t]+(\S[^\r\n]*)|([0-9]{1,9}[.)])(?=[ \t]+\S))',
+  multiLine: true,
+);
+
+Widget _prose(String text, ThemeData theme) {
+  final body = theme.textTheme.bodyMedium;
+  // Leave unfinished fences literal so streamed code never acquires prose styling.
+  if (_unfinishedFence.hasMatch(text)) return Text(text, style: body);
+  final formatted = text.replaceAllMapped(_bullet, (m) => '${m[1]}•${m[2]}');
+  final matches = _articleMarker.allMatches(formatted);
+  if (matches.isEmpty) return Text(formatted, style: body);
+
+  final spans = <TextSpan>[];
+  var position = 0;
+  for (final marker in matches) {
+    final ordinal = marker[3];
+    final start = ordinal == null ? marker.start : marker.end - ordinal.length;
+    if (start > position) {
+      spans.add(TextSpan(text: formatted.substring(position, start)));
+    }
+    if (ordinal != null) {
+      spans.add(TextSpan(
+        text: ordinal,
+        style: theme.voyageNumber(color: theme.voyagePrimaryText),
+      ));
+    } else {
+      final style = switch (marker[1]!.length) {
+        1 => theme.textTheme.titleLarge,
+        2 => theme.voyageSubtitle,
+        _ => theme.voyageEyebrow?.copyWith(fontSize: 14, letterSpacing: 1.12),
+      };
+      spans.add(TextSpan(text: marker[2], style: style));
+    }
+    position = marker.end;
   }
-  return text.replaceAllMapped(
-      RegExp(r'^([ ]{0,3})[-*+]([ \t]+)(?=\S)', multiLine: true),
-      (match) => '${match[1]}•${match[2]}');
+  if (position < formatted.length) {
+    spans.add(TextSpan(text: formatted.substring(position)));
+  }
+  return Text.rich(TextSpan(children: spans), style: body);
 }
 
 sealed class _Part {}
@@ -126,8 +163,9 @@ class _CodeBlock extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                 child: Text(code,
                     softWrap: false,
-                    style: const TextStyle(
-                        fontFamily: 'OdessyMono', height: 1.5)))),
+                    style: Theme.of(context)
+                        .voyageNumber()
+                        .copyWith(height: 1.5, fontWeight: FontWeight.w400)))),
       ]),
     );
   }

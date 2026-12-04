@@ -2,9 +2,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'voyage_backdrop.dart';
+
 class WindowTheme extends StatefulWidget {
-  const WindowTheme({super.key, required this.child});
+  const WindowTheme(
+      {super.key, this.opaqueSurfaces = false, required this.child});
   final Widget child;
+  final bool opaqueSurfaces;
 
   @override
   State<WindowTheme> createState() => _WindowThemeState();
@@ -36,5 +40,82 @@ class _WindowThemeState extends State<WindowTheme> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) {
+    var theme = Theme.of(context);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      theme = theme.copyWith(
+        filledButtonTheme: FilledButtonThemeData(
+          style: theme.filledButtonTheme.style
+              ?.copyWith(animationDuration: Duration.zero),
+        ),
+        segmentedButtonTheme: SegmentedButtonThemeData(
+          style: theme.segmentedButtonTheme.style
+              ?.copyWith(animationDuration: Duration.zero),
+          selectedIcon: theme.segmentedButtonTheme.selectedIcon,
+        ),
+      );
+    }
+    if (widget.opaqueSurfaces || MediaQuery.highContrastOf(context)) {
+      return Theme(data: theme, child: widget.child);
+    }
+    return VoyageBackdrop(
+      child: Theme(
+        data: theme.copyWith(scaffoldBackgroundColor: Colors.transparent),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+class WindowCaption extends StatelessWidget implements PreferredSizeWidget {
+  const WindowCaption({super.key, this.sidebarButton});
+
+  static const _channel = MethodChannel('odessy/window_theme');
+  final Widget? sidebarButton;
+
+  static Future<bool> enable() async {
+    try {
+      return await _channel.invokeMethod<bool>('enableCaption') == true;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  static void _command(String action) => _channel.invokeMethod<void>(action);
+
+  @override
+  Size get preferredSize => const Size.fromHeight(38);
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    Widget control(String tooltip, IconData icon, String action) => SizedBox(
+          width: 46,
+          height: 38,
+          child: IconButton(
+            tooltip: tooltip,
+            iconSize: 15,
+            onPressed: () => _command(action),
+            icon: Icon(icon),
+          ),
+        );
+    return Material(
+      color: scheme.surfaceContainerLow,
+      child: Row(children: [
+        SizedBox(width: 56, child: Center(child: sidebarButton)),
+        Expanded(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onPanStart: (_) => _command('dragCaption'),
+            onDoubleTap: () => _command('maximizeCaption'),
+            child: const SizedBox(height: 38),
+          ),
+        ),
+        control('Minimize', Icons.remove, 'minimizeCaption'),
+        control('Maximize or restore', Icons.crop_square, 'maximizeCaption'),
+        control('Close window', Icons.close, 'closeCaption'),
+      ]),
+    );
+  }
 }

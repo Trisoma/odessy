@@ -1,3 +1,4 @@
+import 'voyage_backdrop.dart';
 import 'window_theme.dart';
 import '../features/shell/presentation/app_icon_rail.dart';
 import '../features/history/controllers/basics_controller.dart';
@@ -46,6 +47,7 @@ import '../features/conversation/presentation/usage_history_dashboard.dart';
 import '../features/settings/presentation/settings.dart';
 import 'session_controller.dart';
 import 'theme.dart';
+import 'theme_switch_button.dart';
 import 'connections/connection_dialog.dart';
 import '../widgets/glass_surface.dart';
 import '../features/setup/controllers/setup_controller.dart';
@@ -116,6 +118,22 @@ class _OdessyAppState extends State<OdessyApp> {
   ProjectCatalogController? projects;
   WorkspaceInspectorController? inspector;
   bool inspectorOpen = false, sidebarCollapsed = false;
+  bool customCaption = false;
+
+  String get _chatTitle {
+    final current = controller.session;
+    if (current == null) return 'New chat';
+    final saved = basics.liveConversation;
+    return saved != null && saved.id == current.conversationId
+        ? saved.title
+        : controller.sessionLabel(current.id);
+  }
+
+  Future<void> _enableCustomCaption() async {
+    final enabled = await WindowCaption.enable();
+    if (mounted && enabled) setState(() => customCaption = true);
+  }
+
   double inspectorWidth = 390;
   late ShellLayoutStore shellLayoutStore;
   int shellLayoutRevision = 0;
@@ -204,11 +222,11 @@ class _OdessyAppState extends State<OdessyApp> {
   ThemeMode get preferenceMode => switch (preferences.value.theme) {
         DesktopTheme.system => ThemeMode.system,
         DesktopTheme.light => ThemeMode.light,
-        DesktopTheme.dark => ThemeMode.dark,
+        DesktopTheme.dark || DesktopTheme.trojan => ThemeMode.dark,
       };
   void _toggleTheme() {
     unawaited(preferences.saveTheme(
-      preferenceMode == ThemeMode.dark ? DesktopTheme.light : DesktopTheme.dark,
+      preferences.value.theme.alternateVoyage,
     ));
   }
 
@@ -554,7 +572,9 @@ class _OdessyAppState extends State<OdessyApp> {
         if (choice.alias != null) {
           await ssh.connect(choice.alias!, reloadSession: false);
           if (ssh.error.isEmpty && identical(api, controller.api)) {
-            await ssh.setExecution(true, reloadSession: false);
+            {
+              await ssh.setExecution(true, reloadSession: false);
+            }
           }
         } else {
           await ssh.setExecution(false, reloadSession: false);
@@ -1002,6 +1022,7 @@ class _OdessyAppState extends State<OdessyApp> {
   void initState() {
     super.initState();
     controller = DesktopSession(widget.api ?? DisconnectedApi());
+    if (Platform.isWindows) unawaited(_enableCustomCaption());
     basics = BasicsController(controller);
     shellLayoutStore = widget.shellLayoutStore ??
         (controller.api.isDemo
@@ -1149,7 +1170,14 @@ class _OdessyAppState extends State<OdessyApp> {
           title: 'Odessy',
           debugShowCheckedModeBanner: false,
           theme: odessyTheme(Brightness.light),
-          darkTheme: odessyTheme(Brightness.dark),
+          darkTheme: odessyTheme(Brightness.dark,
+              trojan: preferences.value.theme == DesktopTheme.trojan),
+          themeAnimationStyle:
+              MediaQuery.maybeDisableAnimationsOf(context) == true
+                  ? AnimationStyle.noAnimation
+                  : const AnimationStyle(
+                      duration: Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic),
           themeMode: preferenceMode,
           builder: (context, child) {
             final media = MediaQuery.of(context),
@@ -1158,7 +1186,10 @@ class _OdessyAppState extends State<OdessyApp> {
               data: media.copyWith(
                 textScaler: _PreferenceTextScaler(media.textScaler, scale),
               ),
-              child: WindowTheme(child: child!),
+              child: WindowTheme(
+                opaqueSurfaces: preferences.value.reduceTransparency,
+                child: child!,
+              ),
             );
           },
           home: ListenableBuilder(
@@ -1175,22 +1206,56 @@ class _OdessyAppState extends State<OdessyApp> {
                   LayoutBuilder(builder: (context, constraints) {
                     final narrow = constraints.maxWidth < 900 ||
                         (inspectorOpen && constraints.maxWidth < 1100);
-                    final sidebar = _sidebar(context);
+                    final inSettings =
+                        DesktopNavigation.parent(page) == 'Settings';
+                    final showSidebar =
+                        !inSettings && !narrow && !sidebarCollapsed;
+                    final showDrawer = !inSettings && narrow;
+                    final sidebarButton = inSettings
+                        ? null
+                        : IconButton(
+                            key: const Key('sidebar-toggle'),
+                            tooltip: narrow
+                                ? 'Open navigation menu'
+                                : sidebarCollapsed
+                                    ? 'Expand sidebar'
+                                    : 'Collapse sidebar',
+                            onPressed: narrow
+                                ? () => scaffoldKey.currentState?.openDrawer()
+                                : _toggleSidebar,
+                            icon: Icon(
+                                showSidebar
+                                    ? Icons.view_sidebar
+                                    : Icons.view_sidebar_outlined,
+                                size: 18));
 
                     return Scaffold(
                         key: scaffoldKey,
-                        drawer: narrow
+                        drawer: showDrawer
                             ? Drawer(
                                 child: Row(children: [
-                                _iconRail(context, drawer: true),
-                                Expanded(child: sidebar)
+                                _iconRail(context,
+                                    drawer: true,
+                                    sidebarButton: IconButton(
+                                      tooltip: 'Close navigation menu',
+                                      onPressed: () => scaffoldKey.currentState
+                                          ?.closeDrawer(),
+                                      icon: const Icon(Icons.view_sidebar,
+                                          size: 18),
+                                    )),
+                                Expanded(child: _sidebar(context))
                               ]))
                             : null,
-                        appBar: null,
+                        appBar: customCaption
+                            ? WindowCaption(sidebarButton: sidebarButton)
+                            : null,
                         body: Row(children: [
-                          _iconRail(context),
+                          _iconRail(context,
+                              sidebarButton:
+                                  customCaption ? null : sidebarButton,
+                              showBrand: !customCaption),
                           const VerticalDivider(width: 1),
-                          if (!narrow && !sidebarCollapsed)
+                          if (showSidebar)
                             SizedBox(
                                 key: const Key('project-chat-sidebar'),
                                 width: constraints.maxWidth >= 1280 ? 296 : 256,
@@ -1198,28 +1263,14 @@ class _OdessyAppState extends State<OdessyApp> {
                                     radius: 0,
                                     reduceTransparency:
                                         preferences.value.reduceTransparency,
-                                    child: sidebar)),
-                          if (!narrow && !sidebarCollapsed)
-                            const VerticalDivider(width: 1),
+                                    child: _sidebar(context))),
+                          if (showSidebar) const VerticalDivider(width: 1),
                           Expanded(
                               child: Column(children: [
                             Padding(
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 16, vertical: 10),
                                 child: Row(children: [
-                                  IconButton(
-                                      tooltip: narrow
-                                          ? 'Open navigation menu'
-                                          : sidebarCollapsed
-                                              ? 'Expand sidebar'
-                                              : 'Collapse sidebar',
-                                      onPressed: narrow
-                                          ? () => scaffoldKey.currentState
-                                              ?.openDrawer()
-                                          : _toggleSidebar,
-                                      icon: Icon(sidebarCollapsed
-                                          ? Icons.menu
-                                          : Icons.menu_open)),
                                   if (DesktopNavigation.parent(page) != page)
                                     IconButton(
                                         tooltip:
@@ -1232,7 +1283,11 @@ class _OdessyAppState extends State<OdessyApp> {
                                       child: Semantics(
                                           header: true,
                                           child: Text(
-                                              DesktopNavigation.title(page),
+                                              page == 'Conversation'
+                                                  ? _chatTitle
+                                                  : DesktopNavigation.title(
+                                                      page),
+                                              key: const Key('workspace-title'),
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               style: Theme.of(context)
@@ -1253,10 +1308,12 @@ class _OdessyAppState extends State<OdessyApp> {
                                                     ? 'CONNECTED'
                                                     : 'DISCONNECTED',
                                         controller.api.isDemo
-                                            ? Colors.amber
+                                            ? Theme.of(context).voyageHighlight
                                             : controller.connected
-                                                ? Colors.green
-                                                : Colors.grey),
+                                                ? Theme.of(context)
+                                                    .voyageSuccess
+                                                : Theme.of(context)
+                                                    .voyageCaution),
                                   const SizedBox(width: 10),
                                   if (constraints.maxWidth >= 600 &&
                                       (widget.localDesktop ||
@@ -1286,14 +1343,12 @@ class _OdessyAppState extends State<OdessyApp> {
                                             : () => _connect(context),
                                   ),
                                   if (constraints.maxWidth >= 600)
-                                    IconButton(
-                                        tooltip: 'Toggle light / dark theme',
-                                        icon: Icon(
-                                            preferenceMode == ThemeMode.dark
-                                                ? Icons.light_mode_outlined
-                                                : Icons.dark_mode_outlined,
-                                            size: 20),
+                                    ThemeSwitchButton(
+                                        theme: preferences.value.theme,
                                         onPressed: _toggleTheme),
+                                  if (page == 'Conversation')
+                                    ConversationSessionMenu(
+                                        controller: controller),
                                   if (page == 'Conversation')
                                     IconButton(
                                         tooltip: inspectorOpen
@@ -1314,7 +1369,7 @@ class _OdessyAppState extends State<OdessyApp> {
                                                 : Icons.vertical_split_outlined,
                                             size: 20)),
                                 ])),
-                            const Divider(height: 1),
+                            const VoyageHeaderTrim(),
                             if (shellLayoutError != null)
                               Text(shellLayoutError!,
                                   style: TextStyle(
@@ -1516,7 +1571,7 @@ class _OdessyAppState extends State<OdessyApp> {
                                               null),
                                   voiceEnabled: (widget.installed?['voice_enabled'] == true ||
                                       ((setup.activeSelection ?? (setup.saved ? setup.selection : const {}))['voice'] as Map?)?['enabled'] == true),
-                                  themeMode: preferenceMode,
+                                  theme: preferences.value.theme,
                                   onToggleTheme: _toggleTheme,
                                   onOpenDevices: () => _navigate('Devices'),
                                   onOpenPairingTools: () => _navigate('Local pairing'),
@@ -1677,7 +1732,13 @@ class _OdessyAppState extends State<OdessyApp> {
     scaffoldKey.currentState?.closeDrawer();
   }
 
-  Widget _iconRail(BuildContext context, {bool drawer = false}) => AppIconRail(
+  Widget _iconRail(BuildContext context,
+          {bool drawer = false,
+          Widget? sidebarButton,
+          bool showBrand = true}) =>
+      AppIconRail(
+          sidebarButton: sidebarButton,
+          showBrand: showBrand,
           navigationFocus: drawer ? drawerNavigationFocus : navigationFocus,
           settingsSelected: page == 'Settings',
           onSettings: _openSettings,
@@ -1787,13 +1848,7 @@ class _OdessyAppState extends State<OdessyApp> {
                     child: Semantics(
                         header: true,
                         child: Text(label,
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelMedium
-                                ?.copyWith(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant)))),
+                            style: Theme.of(context).voyageEyebrow))),
                 if (action != null)
                   SizedBox(width: 32, height: 32, child: action),
               ])));
@@ -2011,22 +2066,46 @@ class _OdessyAppState extends State<OdessyApp> {
           ],
         ),
       );
-  Widget _badge(BuildContext context, String text, Color color) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(6),
-          color: color.withValues(alpha: .1),
+  Widget _badge(BuildContext context, String text, Color color) {
+    final surface = Theme.of(context).extension<OdessySurfaceStyle>();
+    final bronze = text == 'DEMO' &&
+            !preferences.value.reduceTransparency &&
+            !MediaQuery.highContrastOf(context)
+        ? surface?.weightOf(OdessyTexture.stone) ?? 0.0
+        : 0.0;
+    final rim = color.withValues(alpha: .62);
+    final fill = color.withValues(alpha: .08);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+            color: Color.lerp(rim, const Color(0xff8a7f72), bronze)!),
+        color: fill,
+        gradient: bronze == 0
+            ? null
+            : LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                stops: const [0, .55, 1],
+                colors: [
+                  Color.lerp(fill, const Color(0xff4a3723), bronze)!,
+                  Color.lerp(fill, const Color(0xff343027), bronze)!,
+                  Color.lerp(fill, const Color(0xff5c4328), bronze)!,
+                ],
+              ),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: Color.lerp(color, const Color(0xffe8dcc4), bronze),
+          fontSize: 9,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 1,
         ),
-        child: Text(
-          text,
-          style: TextStyle(
-            color: color,
-            fontSize: 9,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 1,
-          ),
-        ),
-      );
+      ),
+    );
+  }
 
   Future<void> _newSession(BuildContext context) async {
     if (basics.busy) return;

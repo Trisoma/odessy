@@ -33,6 +33,37 @@ bool FlutterWindow::OnCreate() {
       flutter_controller_->engine()->messenger(), "odessy/window_theme",
       &flutter::StandardMethodCodec::GetInstance());
   window_theme_->SetMethodCallHandler([this](const auto& call, auto result) {
+    const auto& method = call.method_name();
+    const HWND hwnd = GetHandle();
+    if (method == "enableCaption") {
+      // Keep the native sizing frame and system menu. Flutter draws the caption.
+      const LONG_PTR style = GetWindowLongPtr(hwnd, GWL_STYLE);
+      SetWindowLongPtr(hwnd, GWL_STYLE, style & ~WS_CAPTION);
+      SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                       SWP_FRAMECHANGED);
+      result->Success(flutter::EncodableValue(true));
+      return;
+    }
+    if (method == "minimizeCaption" || method == "maximizeCaption" ||
+        method == "closeCaption" || method == "dragCaption") {
+      result->Success();
+      if (method == "minimizeCaption") {
+        PostMessage(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+      } else if (method == "maximizeCaption") {
+        PostMessage(hwnd, WM_SYSCOMMAND, IsZoomed(hwnd) ? SC_RESTORE : SC_MAXIMIZE, 0);
+      } else if (method == "closeCaption") {
+        PostMessage(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0);
+      } else if (GetAsyncKeyState(VK_LBUTTON) & 0x8000) {
+        POINT cursor{};
+        if (GetCursorPos(&cursor)) {
+          ReleaseCapture();
+          PostMessage(hwnd, WM_NCLBUTTONDOWN, HTCAPTION,
+                      MAKELPARAM(cursor.x, cursor.y));
+        }
+      }
+      return;
+    }
     const auto* dark = call.arguments() ? std::get_if<bool>(call.arguments()) : nullptr;
     if (call.method_name() != "setDark" || !dark) {
       result->NotImplemented();

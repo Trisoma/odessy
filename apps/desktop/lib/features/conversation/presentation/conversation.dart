@@ -2,6 +2,8 @@ import 'package:odessy_client/odessy_client.dart'
     show AccessMode, WorkspaceAttachmentApi;
 import 'dart:async';
 import 'package:flutter/material.dart';
+
+import '../../../app/theme.dart';
 import 'package:flutter/services.dart';
 import '../../../app/session_controller.dart';
 import '../../../app/readiness_controller.dart';
@@ -9,7 +11,49 @@ import '../../../widgets/pixel_boat.dart';
 import '../controllers/voice_controller.dart';
 import 'interaction_card.dart';
 import 'message_content.dart';
+import 'composer_context_bar.dart';
+import 'conversation_activity_wave.dart';
 import '../../workspaces/controllers/workspace_inspector_controller.dart';
+
+enum _SessionAction { details, refresh }
+
+class ConversationSessionMenu extends StatelessWidget {
+  const ConversationSessionMenu({super.key, required this.controller});
+
+  final DesktopSession controller;
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<_SessionAction>(
+        tooltip: 'Chat options',
+        icon: const Icon(Icons.more_horiz, size: 20),
+        itemBuilder: (_) => [
+          const PopupMenuItem(
+              value: _SessionAction.details, child: Text('Session details')),
+          PopupMenuItem(
+              value: _SessionAction.refresh,
+              enabled: !controller.busy,
+              child: const Text('Refresh session')),
+        ],
+        onSelected: (action) {
+          switch (action) {
+            case _SessionAction.details:
+              showDialog<void>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                          title: const Text('Session details'),
+                          content: SelectableText(
+                              'Coordinator: ${controller.api.identity}'),
+                          actions: [
+                            TextButton(
+                                onPressed: () => Navigator.pop(context),
+                                child: const Text('Close'))
+                          ]));
+            case _SessionAction.refresh:
+              unawaited(controller.refresh());
+          }
+        },
+      );
+}
 
 class ConversationPage extends StatefulWidget {
   const ConversationPage(
@@ -44,6 +88,7 @@ class ConversationPage extends StatefulWidget {
 
 class _ConversationPageState extends State<ConversationPage> {
   late TextEditingController input;
+  final inputFocus = FocusNode(debugLabel: 'Message composer');
   final scroll = ScrollController();
   bool submitting = false, showLatest = false;
   Object? contentStamp;
@@ -212,6 +257,7 @@ class _ConversationPageState extends State<ConversationPage> {
     input.removeListener(_draftChanged);
     scroll.removeListener(_scrolled);
     if (widget.draftController == null) input.dispose();
+    inputFocus.dispose();
     scroll.dispose();
     super.dispose();
   }
@@ -227,67 +273,11 @@ class _ConversationPageState extends State<ConversationPage> {
         final compact = box.maxHeight < 600 ||
             (box.maxWidth < 600 &&
                 MediaQuery.textScalerOf(context).scale(14) > 20);
-        final header = Padding(
-            padding: EdgeInsets.fromLTRB(inset, 10, inset, 10),
-            child: _content(Row(children: [
-              Expanded(
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                    Semantics(
-                        header: true,
-                        child: Text('Chat',
-                            style: Theme.of(context).textTheme.titleMedium)),
-                    const SizedBox(height: 2),
-                    Text(
-                        widget.controller.busy &&
-                                widget.controller.session == null
-                            ? 'Connecting to Odessy'
-                            : widget.controller.connected
-                                ? 'Odessy is online'
-                                : 'Odessy is offline',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant)),
-                    if (widget.controller.session?.running == true &&
-                        widget.controller.session?.activeProfile != null)
-                      Text(
-                          'Active model: ${widget.controller.session!.activeProfile}',
-                          style: Theme.of(context).textTheme.bodySmall),
-                  ])),
-              IconButton(
-                  tooltip: 'Session details',
-                  icon: const Icon(Icons.info_outline, size: 18),
-                  onPressed: () => showDialog<void>(
-                      context: context,
-                      builder: (context) => AlertDialog(
-                              title: const Text('Session details'),
-                              content: SelectableText(
-                                  'Coordinator: ${widget.controller.api.identity}'),
-                              actions: [
-                                TextButton(
-                                    onPressed: () => Navigator.pop(context),
-                                    child: const Text('Close'))
-                              ]))),
-              IconButton(
-                  tooltip: 'Refresh session',
-                  onPressed:
-                      widget.controller.busy ? null : widget.controller.refresh,
-                  icon: const Icon(Icons.refresh, size: 18)),
-              if (widget.onOpenInspector != null)
-                IconButton(
-                    tooltip: 'Files · Output · Changes',
-                    onPressed: () => widget.onOpenInspector!(),
-                    icon: const Icon(Icons.folder_open_outlined, size: 18))
-            ])));
         final composer = Padding(
             padding: EdgeInsets.fromLTRB(inset, 8, inset, 16),
             child: _content(_composer(context, narrow: box.maxWidth < 600)));
         if (compact) {
           return Column(children: [
-            header,
-            const Divider(height: 1),
             Expanded(
                 child: _transcript(EdgeInsets.fromLTRB(inset, 12, inset, 12))),
             ConstrainedBox(
@@ -296,8 +286,6 @@ class _ConversationPageState extends State<ConversationPage> {
           ]);
         }
         return Column(children: [
-          header,
-          const Divider(height: 1),
           Expanded(
               child: Stack(children: [
             _transcript(EdgeInsets.fromLTRB(inset, 20, inset, 24)),
@@ -365,10 +353,7 @@ class _ConversationPageState extends State<ConversationPage> {
         _content(Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
             child: Row(children: [
-              const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2)),
+              const ConversationActivityWave(),
               const SizedBox(width: 12),
               Expanded(
                   child: Text('Working on your request…',
@@ -410,9 +395,10 @@ class _ConversationPageState extends State<ConversationPage> {
       initialValue:
           c.profiles.contains(s?.selectedProfile) ? s?.selectedProfile : null,
       isExpanded: true,
+      style: Theme.of(context).textTheme.labelMedium,
       decoration: const InputDecoration(
-          labelText: 'Next-turn model',
-          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10)),
+          isDense: true,
+          contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 4)),
       items: c.profiles
           .map((p) => DropdownMenuItem(
               value: p,
@@ -427,7 +413,9 @@ class _ConversationPageState extends State<ConversationPage> {
               if (value != null) unawaited(c.select(value));
             },
     );
-    return model;
+    return Tooltip(
+        message: 'Choose model for the next message',
+        child: Semantics(label: 'Message model', child: model));
   }
 
   Widget _message(BuildContext context, String role, String text) {
@@ -450,10 +438,14 @@ class _ConversationPageState extends State<ConversationPage> {
                 .showSnackBar(const SnackBar(content: Text('Message copied')));
           }
         });
-    final labelStyle = Theme.of(context)
-        .textTheme
-        .labelLarge
-        ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant);
+    final theme = Theme.of(context);
+    final color = switch (role) {
+      'user' => theme.colorScheme.primary,
+      'assistant' => theme.voyageSuccess,
+      'tool' => theme.voyageHighlight,
+      _ => theme.colorScheme.onSurfaceVariant,
+    };
+    final labelStyle = theme.textTheme.labelLarge?.copyWith(color: color);
 
     if (user) {
       return LayoutBuilder(builder: (context, bounds) {
@@ -520,32 +512,32 @@ class _ConversationPageState extends State<ConversationPage> {
 
   Widget _composer(BuildContext context, {required bool narrow}) {
     final c = widget.controller, running = c.session?.running == true;
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final action = theme.extension<VoyageActions>();
+    const prompt = 'What would you like Odessy to do?';
+    const inputPadding = EdgeInsets.symmetric(horizontal: 14, vertical: 12);
+    final inputEnabled = c.connected &&
+        !running &&
+        !c.busy &&
+        !c.stopping &&
+        !c.promptBlocked &&
+        !submitting;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Container(
-          decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest,
-              border: Border.all(color: scheme.outlineVariant),
-              borderRadius: BorderRadius.circular(20)),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: ComposerContextBar(
+          deviceControl: widget.commandTarget,
+          workspacePath: widget.readiness?.current?.configuration?.workspace,
+          onOpenWorkspace: widget.onOpenInspector == null
+              ? null
+              : () => widget.onOpenInspector!(InspectorPanel.files),
+        ),
+      ),
+      _ComposerSurface(
+          focus: inputFocus,
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                child: Row(children: [
-                  Icon(Icons.folder_outlined,
-                      size: 16, color: scheme.secondary),
-                  const SizedBox(width: 8),
-                  Expanded(
-                      child: Text(
-                          widget.readiness?.current?.configuration?.workspace ??
-                              'Workspace not reported',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall)),
-                  if (widget.commandTarget != null) widget.commandTarget!,
-                ])),
-            const Divider(height: 1),
             if (widget.inspector != null)
               ListenableBuilder(
                   listenable: widget.inspector!,
@@ -567,193 +559,276 @@ class _ConversationPageState extends State<ConversationPage> {
                   const SingleActivator(LogicalKeyboardKey.numpadEnter): () =>
                       unawaited(send()),
                 },
-                child: TextField(
-                    key: const Key('composer'),
-                    controller: input,
-                    minLines: narrow ? 1 : 2,
-                    maxLines: narrow ? 3 : 5,
-                    textInputAction: TextInputAction.newline,
-                    enabled: c.connected &&
-                        !running &&
-                        !c.busy &&
-                        !c.stopping &&
-                        !c.promptBlocked &&
-                        !submitting,
-                    decoration: const InputDecoration(
-                        hintText: 'What would you like Odessy to do?',
-                        labelText: 'Message',
+                child: Stack(children: [
+                  Semantics(
+                    hint: prompt,
+                    child: TextField(
+                      key: const Key('composer'),
+                      controller: input,
+                      focusNode: inputFocus,
+                      minLines: 2,
+                      maxLines: narrow ? 3 : 5,
+                      textInputAction: TextInputAction.newline,
+                      enabled: inputEnabled,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        contentPadding: inputPadding,
                         filled: false,
                         border: InputBorder.none,
-                        enabledBorder: InputBorder.none))),
-            Padding(
-                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                child: LayoutBuilder(builder: (context, box) {
-                  final actions =
-                      Row(mainAxisSize: MainAxisSize.min, children: [
-                    PopupMenuButton<String>(
-                        tooltip: 'Voice options',
-                        onSelected: (action) {
-                          if (action == 'refresh') {
-                            unawaited(voice.refresh());
-                          } else {
-                            unawaited(voice.command(action));
-                          }
-                        },
-                        itemBuilder: (context) => [
-                              const PopupMenuItem(
-                                  value: 'refresh',
-                                  child: Text('Check voice availability')),
-                              if (voice.snapshot?.message.isNotEmpty == true)
-                                PopupMenuItem(
-                                    enabled: false,
-                                    child: Text(voice.snapshot!.message)),
-                              if (voice.supported) ...[
-                                PopupMenuItem(
-                                    value: voice.snapshot?.mode == 'wake'
-                                        ? 'disable_wake'
-                                        : 'enable_wake',
-                                    enabled: !voice.busy ||
-                                        voice.snapshot?.mode == 'wake',
-                                    child: Text(voice.snapshot?.mode == 'wake'
-                                        ? 'Stop wake listening'
-                                        : 'Enable wake listening on coordinator')),
-                                if (voice.snapshot?.mode != 'wake' &&
-                                    !voice.busy &&
-                                    !voice.recording) ...[
-                                  const PopupMenuItem(
-                                      value: 'test_input',
-                                      child: Text(
-                                          'Test speech input · no model call')),
-                                  const PopupMenuItem(
-                                      value: 'test_output',
-                                      child: Text('Test speech output')),
-                                ],
-                                const PopupMenuItem(
-                                    value: 'stop_playback',
-                                    child: Text('Stop playback')),
-                              ],
-                            ],
-                        icon: const Icon(Icons.keyboard_arrow_down, size: 18)),
-                    IconButton(
-                        tooltip: voice.recording
-                            ? 'Finish recording and submit speech'
-                            : 'Record on the coordinator computer',
-                        onPressed: voice.canFinishCapture
-                            ? () => voice.command('finish_capture')
-                            : voice.canStartCapture
-                                ? () => voice.command('start_capture')
-                                : null,
-                        icon: Icon(
-                            voice.recording
-                                ? Icons.stop_circle_outlined
-                                : Icons.mic_none,
-                            size: 20)),
-                    if (voice.snapshot?.captureId != null)
-                      IconButton(
-                          tooltip: 'Cancel recording without submitting',
-                          onPressed: () => voice.command('cancel_capture'),
-                          icon: const Icon(Icons.close)),
-                    IconButton.filled(
-                        key: const Key('send-or-stop'),
-                        tooltip: running ? 'Stop current turn' : 'Send message',
-                        onPressed: !c.connected || c.stopping
-                            ? null
-                            : running
-                                ? c.stop
-                                : canSend
-                                    ? send
-                                    : null,
-                        icon: Icon(
-                            running
-                                ? Icons.stop_rounded
-                                : Icons.arrow_upward_rounded,
-                            size: 20)),
-                  ]);
-                  final contextControls = Wrap(
-                      spacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        if (widget.onOpenInspector != null)
-                          IconButton(
-                              tooltip: 'Files · Output · Changes',
-                              onPressed: () => widget.onOpenInspector!(),
-                              icon: const Icon(Icons.attach_file, size: 20)),
-                        PopupMenuButton<AccessMode>(
-                            tooltip: widget.accessModeDescription ??
-                                'Service permissions',
-                            onSelected: widget.onAccessModeChanged,
+                        enabledBorder: InputBorder.none,
+                      ),
+                    ),
+                  ),
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: ExcludeSemantics(
+                        child: ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: input,
+                          builder: (context, value, child) => value.text.isEmpty
+                              ? child!
+                              : const SizedBox.shrink(),
+                          child: Padding(
+                            padding: inputPadding,
+                            child: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: Text(prompt,
+                                  style: theme.textTheme.bodyLarge?.copyWith(
+                                      color: inputEnabled
+                                          ? scheme.onSurfaceVariant
+                                          : scheme.onSurface
+                                              .withValues(alpha: .38))),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ])),
+            Container(
+                key: const Key('composer-toolbar'),
+                constraints: const BoxConstraints(minHeight: 40),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: IconButtonTheme(
+                    data: IconButtonThemeData(
+                        style: IconButton.styleFrom(
+                      minimumSize: const Size(32, 32),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    )),
+                    child: LayoutBuilder(builder: (context, box) {
+                      final actions =
+                          Row(mainAxisSize: MainAxisSize.min, children: [
+                        PopupMenuButton<String>(
+                            padding: const EdgeInsets.all(4),
+                            constraints: const BoxConstraints(
+                                minWidth: 32, minHeight: 32),
+                            tooltip: 'Voice options',
+                            onSelected: (action) {
+                              if (action == 'refresh') {
+                                unawaited(voice.refresh());
+                              } else {
+                                unawaited(voice.command(action));
+                              }
+                            },
                             itemBuilder: (context) => [
-                                  for (final mode in AccessMode.values)
-                                    PopupMenuItem(
-                                        value: mode,
-                                        enabled: widget.onAccessModeChanged !=
-                                                null &&
-                                            (widget.supportedAccessModes
-                                                    .isEmpty ||
-                                                widget.supportedAccessModes
-                                                    .contains(mode)),
-                                        child: Text(_accessLabel(mode))),
-                                  if (widget.onAccessModeChanged == null)
-                                    const PopupMenuItem(
-                                        enabled: false,
-                                        child: Text(
-                                            'Service mode control is not available yet.')),
-                                  if (widget.accessModeDescription != null)
+                                  const PopupMenuItem(
+                                      value: 'refresh',
+                                      child: Text('Check voice availability')),
+                                  if (voice.snapshot?.message.isNotEmpty ==
+                                      true)
                                     PopupMenuItem(
                                         enabled: false,
-                                        child: Text(
-                                            widget.accessModeDescription!)),
-                                ],
-                            child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 12),
-                                child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(Icons.shield_outlined,
-                                          size: 16),
-                                      const SizedBox(width: 6),
-                                      Flexible(
+                                        child: Text(voice.snapshot!.message)),
+                                  if (voice.supported) ...[
+                                    PopupMenuItem(
+                                        value: voice.snapshot?.mode == 'wake'
+                                            ? 'disable_wake'
+                                            : 'enable_wake',
+                                        enabled: !voice.busy ||
+                                            voice.snapshot?.mode == 'wake',
+                                        child: Text(voice.snapshot?.mode ==
+                                                'wake'
+                                            ? 'Stop wake listening'
+                                            : 'Enable wake listening on coordinator')),
+                                    if (voice.snapshot?.mode != 'wake' &&
+                                        !voice.busy &&
+                                        !voice.recording) ...[
+                                      const PopupMenuItem(
+                                          value: 'test_input',
                                           child: Text(
-                                              widget.accessMode == null
-                                                  ? 'Service permissions'
-                                                  : _accessLabel(
-                                                      widget.accessMode!),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                  fontSize: 11))),
-                                      const Icon(Icons.expand_more, size: 16),
-                                    ]))),
+                                              'Test speech input · no model call')),
+                                      const PopupMenuItem(
+                                          value: 'test_output',
+                                          child: Text('Test speech output')),
+                                    ],
+                                    const PopupMenuItem(
+                                        value: 'stop_playback',
+                                        child: Text('Stop playback')),
+                                  ],
+                                ],
+                            icon: const Icon(Icons.keyboard_arrow_down,
+                                size: 18)),
+                        IconButton(
+                            padding: const EdgeInsets.all(4),
+                            constraints: const BoxConstraints(
+                                minWidth: 32, minHeight: 32),
+                            visualDensity: VisualDensity.compact,
+                            tooltip: voice.recording
+                                ? 'Finish recording and submit speech'
+                                : 'Record on the coordinator computer',
+                            onPressed: voice.canFinishCapture
+                                ? () => voice.command('finish_capture')
+                                : voice.canStartCapture
+                                    ? () => voice.command('start_capture')
+                                    : null,
+                            icon: Icon(
+                                voice.recording
+                                    ? Icons.stop_circle_outlined
+                                    : Icons.mic_none,
+                                size: 20)),
+                        if (voice.snapshot?.captureId != null)
+                          IconButton(
+                              padding: const EdgeInsets.all(4),
+                              constraints: const BoxConstraints(
+                                  minWidth: 32, minHeight: 32),
+                              visualDensity: VisualDensity.compact,
+                              tooltip: 'Cancel recording without submitting',
+                              onPressed: () => voice.command('cancel_capture'),
+                              icon: const Icon(Icons.close)),
+                        IconButton.filled(
+                            padding: const EdgeInsets.all(4),
+                            constraints: const BoxConstraints(
+                                minWidth: 32, minHeight: 32),
+                            visualDensity: VisualDensity.compact,
+                            key: const Key('send-or-stop'),
+                            style: running
+                                ? null
+                                : action?.filled(scheme,
+                                    reduceMotion:
+                                        MediaQuery.disableAnimationsOf(
+                                            context)),
+                            tooltip:
+                                running ? 'Stop current turn' : 'Send message',
+                            onPressed: !c.connected || c.stopping
+                                ? null
+                                : running
+                                    ? c.stop
+                                    : canSend
+                                        ? send
+                                        : null,
+                            icon: Icon(
+                                running
+                                    ? Icons.stop_rounded
+                                    : Icons.arrow_upward_rounded,
+                                size: 20)),
                       ]);
-                  final model =
-                      SizedBox(width: 180, child: _modelPicker(context));
-                  if (box.maxWidth < 500 ||
-                      MediaQuery.textScalerOf(context).scale(14) > 20) {
-                    return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          contextControls,
-                          const SizedBox(height: 6),
-                          Row(children: [
-                            Expanded(child: _modelPicker(context)),
-                            actions
-                          ])
-                        ]);
-                  }
-                  return Row(children: [
-                    Expanded(child: contextControls),
-                    model,
-                    const SizedBox(width: 8),
-                    actions
-                  ]);
-                })),
+                      final contextControls = Wrap(
+                          spacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (widget.onOpenInspector != null)
+                              IconButton(
+                                  padding: const EdgeInsets.all(4),
+                                  constraints: const BoxConstraints(
+                                      minWidth: 32, minHeight: 32),
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Files · Output · Changes',
+                                  onPressed: () => widget.onOpenInspector!(),
+                                  icon:
+                                      const Icon(Icons.attach_file, size: 20)),
+                            PopupMenuButton<AccessMode>(
+                                tooltip: widget.accessModeDescription ??
+                                    'Service permissions',
+                                onSelected: widget.onAccessModeChanged,
+                                itemBuilder: (context) => [
+                                      for (final mode in AccessMode.values)
+                                        PopupMenuItem(
+                                            value: mode,
+                                            enabled: widget
+                                                        .onAccessModeChanged !=
+                                                    null &&
+                                                (widget.supportedAccessModes
+                                                        .isEmpty ||
+                                                    widget.supportedAccessModes
+                                                        .contains(mode)),
+                                            child: Text(_accessLabel(mode))),
+                                      if (widget.onAccessModeChanged == null)
+                                        const PopupMenuItem(
+                                            enabled: false,
+                                            child: Text(
+                                                'Service mode control is not available yet.')),
+                                      if (widget.accessModeDescription != null)
+                                        PopupMenuItem(
+                                            enabled: false,
+                                            child: Text(
+                                                widget.accessModeDescription!)),
+                                    ],
+                                child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 6),
+                                    child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(Icons.shield_outlined,
+                                              size: 16),
+                                          const SizedBox(width: 6),
+                                          Flexible(
+                                              child: Text(
+                                                  widget.accessMode == null
+                                                      ? 'Service permissions'
+                                                      : _accessLabel(
+                                                          widget.accessMode!),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                      fontSize: 11))),
+                                          const Icon(Icons.expand_more,
+                                              size: 16),
+                                        ]))),
+                          ]);
+                      final model =
+                          SizedBox(width: 180, child: _modelPicker(context));
+                      if (box.maxWidth < 500 ||
+                          MediaQuery.textScalerOf(context).scale(14) > 20) {
+                        return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              contextControls,
+                              const SizedBox(height: 6),
+                              Row(children: [
+                                Expanded(child: _modelPicker(context)),
+                                actions
+                              ])
+                            ]);
+                      }
+                      return Row(children: [
+                        Expanded(child: contextControls),
+                        model,
+                        const SizedBox(width: 8),
+                        actions
+                      ]);
+                    }))),
           ])),
       const SizedBox(height: 8),
       if (c.route.isNotEmpty && !narrow)
         Text(c.route, style: Theme.of(context).textTheme.bodySmall),
       Wrap(spacing: 16, runSpacing: 4, children: [
-        Text(c.status, style: Theme.of(context).textTheme.bodySmall),
+        Text(c.status,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: switch (c.status) {
+                'Ready' || 'Reconnected' when c.connected && c.error.isEmpty =>
+                  theme.voyageSuccess,
+                'Working' => theme.voyagePrimaryText,
+                'Waiting for you' => theme.voyageHighlight,
+                'Failed' || 'Offline' => scheme.error,
+                _ => scheme.onSurfaceVariant,
+              },
+              fontWeight: FontWeight.w600,
+              fontVariations: const [FontVariation.weight(600)],
+            )),
+        if (c.session?.activeProfile case final String profile when running)
+          Text('Active model: $profile',
+              style: Theme.of(context).textTheme.bodySmall),
         if (!narrow)
           Text(
               running
@@ -808,14 +883,21 @@ class _ConversationPageState extends State<ConversationPage> {
               children: [
                 Image.asset(
                   'assets/welcome-odysseus.png',
-                  height: (height * .30).clamp(64.0, 156.0),
+                  key: const Key('welcome-portrait'),
+                  height: (height * .30).clamp(64.0, 156.0) * .9,
                   fit: BoxFit.contain,
                   excludeFromSemantics: true,
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 16),
                 Text('What would you like to work on?',
                     textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.headlineMedium),
+                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                        fontSize: (Theme.of(context)
+                                    .textTheme
+                                    .headlineMedium
+                                    ?.fontSize ??
+                                28) *
+                            .9)),
               ],
             ),
           ),
@@ -864,6 +946,49 @@ class _ConversationPageState extends State<ConversationPage> {
                               child: const Text('Open model settings')),
                       ]),
                     ])))));
+  }
+}
+
+class _ComposerSurface extends StatelessWidget {
+  const _ComposerSurface({required this.focus, required this.child});
+
+  final FocusNode focus;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final highContrast = MediaQuery.highContrastOf(context);
+    return ListenableBuilder(
+      listenable: focus,
+      child: child,
+      builder: (context, child) => AnimatedContainer(
+        key: const Key('composer-surface'),
+        duration: reduceMotion || highContrast
+            ? Duration.zero
+            : const Duration(milliseconds: 140),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainer,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: focus.hasFocus
+                ? (highContrast ? scheme.onSurface : scheme.primary)
+                : scheme.outlineVariant,
+          ),
+          // Keep the border thickness constant to avoid moving the editor.
+          boxShadow: [
+            BoxShadow(
+              color: scheme.primary
+                  .withValues(alpha: focus.hasFocus && !highContrast ? .16 : 0),
+              spreadRadius: 2,
+            ),
+          ],
+        ),
+        child: child,
+      ),
+    );
   }
 }
 

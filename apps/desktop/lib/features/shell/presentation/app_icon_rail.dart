@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../app/theme.dart';
 import '../../../widgets/pixel_boat.dart';
 import 'device_sidebar.dart';
 
@@ -9,7 +10,11 @@ class AppIconRail extends StatelessWidget {
       required this.destinations,
       required this.onSettings,
       this.settingsSelected = false,
-      this.navigationFocus});
+      this.navigationFocus,
+      this.sidebarButton,
+      this.showBrand = true});
+  final Widget? sidebarButton;
+  final bool showBrand;
   final List<SidebarDestination> destinations;
   final VoidCallback onSettings;
   final bool settingsSelected;
@@ -18,6 +23,12 @@ class AppIconRail extends StatelessWidget {
   Widget _button(BuildContext context, SidebarDestination item) {
     final focus = navigationFocus?.putIfAbsent(
         item.label, () => FocusNode(debugLabel: 'Navigation: ${item.label}'));
+    final theme = Theme.of(context);
+    final actions = theme.extension<VoyageActions>();
+    final selectedStyle = item.selected
+        ? actions?.filled(theme.colorScheme,
+            reduceMotion: MediaQuery.disableAnimationsOf(context))
+        : null;
     return Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
         child: IconButton(
@@ -25,13 +36,15 @@ class AppIconRail extends StatelessWidget {
             focusNode: focus,
             tooltip: item.label == 'Assistant' ? 'Chat' : item.label,
             isSelected: item.selected,
-            style: IconButton.styleFrom(
-                backgroundColor: item.selected
-                    ? Theme.of(context).colorScheme.secondaryContainer
-                    : null,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10)),
-                minimumSize: const Size(44, 44)),
+            style: (selectedStyle ??
+                    IconButton.styleFrom(
+                        backgroundColor: item.selected
+                            ? theme.colorScheme.secondaryContainer
+                            : null))
+                .copyWith(
+                    shape: WidgetStatePropertyAll(RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10))),
+                    minimumSize: const WidgetStatePropertyAll(Size(44, 44))),
             onPressed: item.onTap == null
                 ? null
                 : () {
@@ -50,9 +63,16 @@ class AppIconRail extends StatelessWidget {
           color: Theme.of(context).colorScheme.surfaceContainerLow,
           child: SafeArea(
               child: Column(children: [
-            const Padding(
-                padding: EdgeInsets.symmetric(vertical: 18),
-                child: PixelBoat(size: 26)),
+            if (sidebarButton != null)
+              Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 9),
+                  child: sidebarButton)
+            else if (showBrand)
+              const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 18),
+                  child: PixelBoat(size: 26))
+            else
+              const SizedBox(height: 9),
             Expanded(
                 child: SingleChildScrollView(
                     child: Column(children: [

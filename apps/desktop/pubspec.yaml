@@ -18,8 +18,21 @@ flutter:
   uses-material-design: true
   assets:
     - assets/welcome-odysseus.png
+    - assets/textures/odyssey-grain.png
+    - assets/textures/trojan-grain.png
+    - assets/textures/marble-grain.png
     - assets/fonts/OFL-RobotoMono.txt
+    - assets/fonts/OFL-CormorantGaramond.txt
+    - assets/fonts/OFL-PlusJakartaSans.txt
   fonts:
+    - family: OdessyJakarta
+      fonts:
+        - asset: assets/fonts/plus-jakarta-sans.ttf
+    - family: OdessyCormorant
+      fonts:
+        - asset: assets/fonts/cormorant-garamond.ttf
+        - asset: assets/fonts/cormorant-garamond-italic.ttf
+          style: italic
     - family: OdessySans
       fonts:
         - asset: assets/fonts/roboto-regular.ttf

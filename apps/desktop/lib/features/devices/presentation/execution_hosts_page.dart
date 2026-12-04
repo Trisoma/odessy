@@ -490,21 +490,24 @@ class _SshSectionState extends State<_SshSection> {
           const SizedBox(height: 10),
           Wrap(spacing: 18, runSpacing: 8, children: [
             _capability(
+                context,
                 'Transport',
                 capabilities?['transport'] == true && c.statusError.isEmpty
                     ? 'verified'
                     : 'not verified'),
             _capability(
+                context,
                 'Monitoring',
                 capabilities?['monitoring'] == true && c.statusError.isEmpty
                     ? 'read-only'
                     : 'unavailable'),
             _capability(
+                context,
                 'Agent commands',
                 c.selectedExecution == null
                     ? 'not selected'
                     : 'exact approval required'),
-            _capability('Workspace', 'not required for status'),
+            _capability(context, 'Workspace', 'not required for status'),
           ]),
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 8, children: [
@@ -547,10 +550,15 @@ class _SshSectionState extends State<_SshSection> {
     );
   }
 
-  Widget _capability(String label, String value) => Column(
+  Widget _capability(BuildContext context, String label, String value) =>
+      Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: const TextStyle(fontSize: 10, color: Colors.grey)),
+          Text(label,
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(fontSize: 10)),
           Text(value),
         ],
       );
