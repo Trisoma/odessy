@@ -222,8 +222,20 @@ class ResumeReceipt {
       'conversation_id',
       'session_id',
       'service_instance_id',
-      'continuation'
+      'continuation',
+      if (v.containsKey('unfinished')) 'unfinished',
+      if (v.containsKey('open_user')) 'open_user'
     });
+    if (v.containsKey('unfinished')) {
+      final pending = v['unfinished'];
+      if (pending is! List ||
+          pending.any((item) => item is! Map<String, dynamic>)) {
+        _invalid('unfinished');
+      }
+    }
+    if (v['open_user'] != null && v['open_user'] is! String) {
+      _invalid('open_user');
+    }
     conversationId = _id(v, 'conversation_id');
     sessionId = _text(v, 'session_id', max: 256);
     serviceInstance = _text(v, 'service_instance_id', max: 256);
