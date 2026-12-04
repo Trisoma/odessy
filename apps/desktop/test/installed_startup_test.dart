@@ -168,7 +168,8 @@ void main() {
     await tester.pump();
     expect(find.textContaining('Choose a model in Settings'), findsWidgets);
     expect(find.text('DEMO'), findsNothing);
-    expect(find.text('Assistant'), findsWidgets);
+    expect(tester.widget<Text>(find.byKey(const Key('workspace-title'))).data,
+        'New chat');
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets('acknowledgement waits for concurrent management inspection',

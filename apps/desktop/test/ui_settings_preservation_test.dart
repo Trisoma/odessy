@@ -60,11 +60,21 @@ void main() {
     expect(find.byKey(const Key('ui-preferences-unsaved')), findsNothing);
     expect(store.saves, 0);
 
-    await tester.tap(find.text('Light'));
+    await tester.tap(find.text('Marble'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ui-preferences-unsaved')), findsOneWidget);
     expect(store.saves, 0);
     expect(controller.value.theme, DesktopTheme.light);
+    final selected = tester.widget<AnimatedContainer>(
+        find.byKey(const ValueKey('theme-pill-light')));
+    final deselected = tester.widget<AnimatedContainer>(
+        find.byKey(const ValueKey('theme-pill-dark')));
+    final theme = Theme.of(
+        tester.element(find.byKey(const ValueKey('theme-pill-light'))));
+    expect((selected.decoration as ShapeDecoration).color,
+        theme.extension<VoyageActions>()!.base);
+    expect(
+        (deselected.decoration as ShapeDecoration).color, Colors.transparent);
 
     await tester.tap(find.byKey(const Key('ui-preferences-save')));
     await tester.pumpAndSettle();
@@ -80,7 +90,7 @@ void main() {
     addTearDown(controller.dispose);
     await _pumpAppearance(tester, controller);
 
-    await tester.tap(find.text('Light'));
+    await tester.tap(find.text('Marble'));
     await tester.pumpAndSettle();
     store.saveError = const PreferencesConflict();
     await tester.tap(find.byKey(const Key('ui-preferences-save')));
@@ -101,7 +111,7 @@ void main() {
     addTearDown(controller.dispose);
     await _pumpAppearance(tester, controller);
 
-    await tester.tap(find.text('Dark'));
+    await tester.tap(find.text('Odyssey'));
     await tester.pumpAndSettle();
     expect(controller.dirty, isTrue);
 
@@ -203,7 +213,7 @@ void main() {
                 controller: session, preferencesController: controller))));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Light'));
+    await tester.tap(find.text('Marble'));
     await tester.pumpAndSettle();
     expect(controller.dirty, isTrue);
 

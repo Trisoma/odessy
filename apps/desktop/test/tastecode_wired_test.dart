@@ -381,10 +381,10 @@ void main() {
       await tester.pumpAndSettle();
       await capture('settings-${i + 1}');
       if (i == 0) {
-        await tester.tap(find.byTooltip('Toggle light / dark theme'));
+        await tester.tap(find.byKey(const Key('workspace-theme-switch')));
         await tester.pumpAndSettle();
         await capture('settings-light');
-        await tester.tap(find.byTooltip('Toggle light / dark theme'));
+        await tester.tap(find.byKey(const Key('workspace-theme-switch')));
         await tester.pumpAndSettle();
       }
     }

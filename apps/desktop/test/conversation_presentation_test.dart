@@ -84,7 +84,9 @@ class ConversationFixtureApi extends DemoApi {
 Future<void> mountConversation(WidgetTester tester, DesktopSession c,
     {Size size = const Size(1100, 1000),
     double scale = 1,
+    bool reduceMotion = false,
     Brightness brightness = Brightness.dark,
+    bool trojan = false,
     Widget? body}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -92,15 +94,120 @@ Future<void> mountConversation(WidgetTester tester, DesktopSession c,
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(MaterialApp(
     debugShowCheckedModeBanner: false,
-    theme: odessyTheme(brightness),
+    theme: odessyTheme(brightness, trojan: trojan),
     home: MediaQuery(
-        data: MediaQueryData(size: size, textScaler: TextScaler.linear(scale)),
+        data: MediaQueryData(
+            size: size,
+            textScaler: TextScaler.linear(scale),
+            disableAnimations: reduceMotion),
         child: Scaffold(body: body ?? ConversationPage(controller: c))),
   ));
   await tester.pump();
 }
 
 void main() {
+  for (final (width, scale) in [(1100.0, 1.0), (360.0, 1.6)]) {
+    testWidgets('composer hint aligns left and centers vertically at $width',
+        (tester) async {
+      final c = DesktopSession(ConversationFixtureApi());
+      addTearDown(c.dispose);
+      await c.start();
+      await mountConversation(tester, c, size: Size(width, 900), scale: scale);
+      await tester.pumpAndSettle();
+
+      final field = find.byKey(const Key('composer'));
+      final hint = find.text('What would you like Odessy to do?');
+      final bounds = tester.getRect(field);
+      expect(tester.getTopLeft(hint).dx, closeTo(bounds.left + 14, 1));
+      expect(tester.getCenter(hint).dy, closeTo(bounds.center.dy, 1));
+
+      final editable =
+          find.descendant(of: field, matching: find.byType(EditableText));
+      await tester.tapAt(tester.getCenter(hint));
+      await tester.pump();
+      expect(tester.widget<EditableText>(editable).focusNode.hasFocus, isTrue);
+      await tester.enterText(field, 'My draft');
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(editable).textAlign, TextAlign.start);
+      expect(hint, findsNothing);
+      expect(tester.getRect(field), bounds);
+      await tester.enterText(field, '');
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(hint).dy, closeTo(bounds.center.dy, 1));
+    });
+  }
+  for (final reduceMotion in [false, true]) {
+    testWidgets(
+        'composer focus follows the field without shifting it ($reduceMotion)',
+        (tester) async {
+      final c = DesktopSession(ConversationFixtureApi());
+      addTearDown(c.dispose);
+      await c.start();
+      await mountConversation(tester, c, reduceMotion: reduceMotion);
+      await tester.pumpAndSettle();
+      final field = find.byKey(const Key('composer'));
+      final surface = find.byKey(const Key('composer-surface'));
+      final bounds = tester.getRect(field);
+      final scheme = Theme.of(tester.element(surface)).colorScheme;
+      AnimatedContainer panel() => tester.widget<AnimatedContainer>(surface);
+      Color borderColor() =>
+          ((panel().decoration as BoxDecoration).border! as Border).top.color;
+      expect(panel().duration,
+          reduceMotion ? Duration.zero : const Duration(milliseconds: 140));
+      expect(borderColor(), scheme.outlineVariant);
+      final focus = tester.widget<TextField>(field).focusNode!;
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(borderColor(), scheme.primary);
+      expect(tester.getRect(field), bounds);
+      focus.unfocus();
+      await tester.pumpAndSettle();
+      expect(borderColor(), scheme.outlineVariant);
+      expect(tester.getRect(field), bounds);
+    });
+  }
+  testWidgets(
+      'typing area is tallest with equal compact bars and expands for drafts',
+      (tester) async {
+    final api = ConversationFixtureApi();
+    final c = DesktopSession(api);
+    addTearDown(c.dispose);
+    await c.start();
+    await mountConversation(tester, c, size: const Size(1100, 900));
+    final field = find.byKey(const Key('composer'));
+    final initialHeight = tester.getSize(field).height;
+    final contextStrip =
+        tester.getRect(find.byKey(const Key('composer-context-bar')));
+    final surface = tester.getRect(find.byKey(const Key('composer-surface')));
+    expect(contextStrip.left, surface.left + 12);
+    expect(contextStrip.right, surface.right - 12);
+    expect(contextStrip.bottom, surface.top);
+    expect(contextStrip.height, lessThanOrEqualTo(44));
+    expect(initialHeight, greaterThan(contextStrip.height));
+    final branch = find.byKey(const Key('composer-branch'));
+    expect(tester.getCenter(branch).dy, closeTo(contextStrip.center.dy, 1));
+    expect(tester.getSize(find.byKey(const Key('composer-toolbar'))).height,
+        lessThan(initialHeight));
+    final portrait =
+        tester.widget<Image>(find.byKey(const Key('welcome-portrait')));
+    expect(portrait.height, lessThanOrEqualTo(140.4));
+    final heading =
+        tester.widget<Text>(find.text('What would you like to work on?'));
+    expect(
+        heading.style!.fontSize,
+        closeTo(
+            (odessyTheme(Brightness.dark).textTheme.headlineMedium?.fontSize ??
+                    28) *
+                .9,
+            .01));
+    expect(tester.widget<TextField>(field).minLines, 2);
+    await tester.enterText(field, 'First line\nSecond line\nThird line');
+    await tester.pumpAndSettle();
+    expect(tester.getSize(field).height, greaterThan(initialHeight));
+    expect(tester.widget<TextField>(field).controller!.text,
+        contains('Third line'));
+    expect(tester.takeException(), isNull);
+  });
   for (final width in [480.0, 1100.0]) {
     testWidgets('first prompt keeps one usable composer at width $width',
         (tester) async {
@@ -135,11 +242,105 @@ void main() {
     addTearDown(c.dispose);
     await c.start();
     await mountConversation(tester, c);
-    expect(find.text('Odessy is online'), findsOneWidget);
+    expect(find.text('Odessy is online'), findsNothing);
     expect(find.text('Active model: local'), findsOneWidget);
-    expect(find.text('Next-turn model'), findsOneWidget);
+    expect(find.text('Next-turn model'), findsNothing);
+    expect(find.byTooltip('Choose model for the next message'), findsOneWidget);
     expect(find.byTooltip('Stop current turn'), findsOneWidget);
   });
+
+  for (final (name, brightness, trojan) in [
+    ('Odyssey', Brightness.dark, false),
+    ('Trojan', Brightness.dark, true),
+    ('Marble', Brightness.light, false),
+  ]) {
+    testWidgets('$name composer status uses the palette signal colors',
+        (tester) async {
+      final api = ConversationFixtureApi();
+      final c = DesktopSession(api);
+      addTearDown(c.dispose);
+      await c.start();
+      await mountConversation(tester, c,
+          brightness: brightness, trojan: trojan);
+
+      final theme = odessyTheme(brightness, trojan: trojan);
+      void expectStatus(String label, Color color) {
+        final text = tester.widget<Text>(find.text(label));
+        expect(text.style?.color, color);
+        final colorLuminance = color.computeLuminance();
+        final baseLuminance = theme.colorScheme.surface.computeLuminance();
+        final (light, dark) = colorLuminance > baseLuminance
+            ? (colorLuminance, baseLuminance)
+            : (baseLuminance, colorLuminance);
+        expect((light + .05) / (dark + .05), greaterThanOrEqualTo(4.5));
+      }
+
+      expectStatus('Ready', theme.voyageSuccess);
+      api.running = true;
+      await c.refresh();
+      await tester.pump();
+      expectStatus('Working', theme.voyagePrimaryText);
+
+      api.pending = [interactionFixture()];
+      await c.refresh();
+      await tester.pump();
+      expectStatus('Waiting for you', theme.voyageHighlight);
+
+      api
+        ..pending = []
+        ..running = false
+        ..failSend = true;
+      await c.refresh();
+      await c.send('Simulated request');
+      await tester.pump();
+      expectStatus('Failed', theme.colorScheme.error);
+    });
+  }
+
+  for (final reduceMotion in [false, true]) {
+    testWidgets(
+        'activity wave only accompanies active work (reduce motion: $reduceMotion)',
+        (tester) async {
+      final api = ConversationFixtureApi();
+      final c = DesktopSession(api);
+      addTearDown(c.dispose);
+      await c.start();
+      await mountConversation(tester, c, reduceMotion: reduceMotion);
+      final track = find.byKey(const Key('conversation-activity-track'));
+      final status = find.text('Working on your request…');
+      expect(track, findsNothing);
+      expect(status, findsNothing);
+
+      api.running = true;
+      await c.refresh();
+      await tester.pump();
+      expect(track, findsOneWidget);
+      expect(status, findsOneWidget);
+      BoxDecoration decoration() =>
+          tester.widget<DecoratedBox>(track).decoration as BoxDecoration;
+      final before = decoration().gradient;
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+          decoration().gradient, reduceMotion ? equals(before) : isNot(before));
+
+      api.pending = [interactionFixture()];
+      await c.refresh();
+      await tester.pump();
+      expect(track, findsNothing);
+      expect(status, findsNothing);
+
+      api.pending = [];
+      await c.refresh();
+      await tester.pump();
+      expect(track, findsOneWidget);
+
+      api.running = false;
+      await c.refresh();
+      await tester.pumpAndSettle();
+      expect(track, findsNothing);
+      expect(status, findsNothing);
+    });
+  }
 
   testWidgets('model picker shows provider metadata but keeps profile identity',
       (tester) async {
@@ -212,6 +413,54 @@ void main() {
     await tester.pumpAndSettle();
     expect(copied, source);
   });
+
+  for (final (name, brightness, trojan) in [
+    ('Odyssey', Brightness.dark, false),
+    ('Trojan', Brightness.dark, true),
+    ('Marble', Brightness.light, false),
+  ]) {
+    testWidgets('$name assistant articles use the reference text hierarchy',
+        (tester) async {
+      const source = '# Voyage report\n## Conditions\nOrdinary prose.\n'
+          '### Checklist\n1. Inspect the deck.\n'
+          '\x60\x60\x60text\n# Literal heading in code\n\x60\x60\x60';
+      final api = ConversationFixtureApi()
+        ..messages = [const ChatMessage('assistant', source)];
+      final c = DesktopSession(api);
+      addTearDown(c.dispose);
+      await c.start();
+      String? copied;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'];
+        }
+        return null;
+      });
+      addTearDown(() =>
+          messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await mountConversation(tester, c,
+          brightness: brightness, trojan: trojan);
+      await tester.pumpAndSettle();
+
+      final articleFinder = find.text(
+          'Voyage report\nConditions\nOrdinary prose.\nChecklist\n1. Inspect the deck.\n');
+      final article = tester.widget<Text>(articleFinder);
+      final spans = (article.textSpan! as TextSpan).children!.cast<TextSpan>();
+      TextStyle? styleFor(String label) =>
+          spans.singleWhere((span) => span.text == label).style;
+      final theme = Theme.of(tester.element(articleFinder));
+      expect(styleFor('Voyage report'), theme.textTheme.titleLarge);
+      expect(styleFor('Conditions'), theme.voyageSubtitle);
+      expect(styleFor('Checklist')?.color, theme.voyageHighlight);
+      expect(styleFor('1.')?.fontFamily, 'OdessyMono');
+      expect(styleFor('1.')?.color, theme.voyagePrimaryText);
+      expect(article.style, theme.textTheme.bodyMedium);
+      expect(find.text('# Literal heading in code\n'), findsOneWidget);
+      await tester.tap(find.byTooltip('Copy message'));
+      expect(copied, source);
+    });
+  }
 
   testWidgets('assistant code blocks copy exact code and preserve message copy',
       (tester) async {
@@ -291,9 +540,13 @@ void main() {
     final c = DesktopSession(ConversationFixtureApi());
     addTearDown(c.dispose);
     await c.start();
-    await mountConversation(tester, c);
+    await mountConversation(tester, c,
+        body: Center(child: ConversationSessionMenu(controller: c)));
     expect(find.textContaining('Coordinator:'), findsNothing);
-    await tester.tap(find.byTooltip('Session details'));
+    await tester.tap(find.byTooltip('Chat options'));
+    await tester.pumpAndSettle();
+    expect(find.text('Refresh session'), findsOneWidget);
+    await tester.tap(find.text('Session details'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Coordinator:'), findsOneWidget);
     await tester.tap(find.text('Close'));

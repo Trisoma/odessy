@@ -56,6 +56,78 @@ void main() {
     }
   }
 
+  testWidgets('chat header follows the first prompt without a duplicate row',
+      (tester) async {
+    viewport(tester, const Size(1280, 900));
+    await tester
+        .pumpWidget(OdessyApp(api: DemoApi(), setupBackend: SavedComponents()));
+    await tester.pumpAndSettle();
+    final title = find.byKey(const Key('workspace-title'));
+    final sidebar = find.byKey(const Key('sidebar-toggle'));
+    expect(tester.widget<Text>(title).data, 'New chat');
+    expect(tester.getCenter(sidebar).dx, lessThan(56));
+    expect(find.text('Odessy is online'), findsNothing);
+    expect(find.byTooltip('Chat options'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('composer')), 'Plan my voyage');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(title).data, 'Plan my voyage');
+
+    await tester.tap(sidebar);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('project-chat-sidebar')), findsNothing);
+    await tester.tap(sidebar);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('project-chat-sidebar')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final size in [const Size(1280, 900), const Size(840, 700)]) {
+    testWidgets('Settings hides the chat sidebar at $size', (tester) async {
+      viewport(tester, size);
+      await tester.pumpWidget(
+          OdessyApp(api: DemoApi(), setupBackend: SavedComponents()));
+      await tester.pumpAndSettle();
+      final sidebar = find.byKey(const Key('project-chat-sidebar'));
+      final openDrawer = find.byTooltip('Open navigation menu');
+      final wide = size.width >= 900;
+      expect(sidebar, wide ? findsOneWidget : findsNothing);
+      expect(openDrawer, wide ? findsNothing : findsOneWidget);
+      if (!wide) {
+        await tester.tap(openDrawer);
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Search chats'), findsOneWidget);
+      }
+      await nav(tester, 'Settings');
+      expect(find.text('Preferences'), findsOneWidget);
+      expect(find.byKey(const Key('app-icon-rail')), findsOneWidget);
+      expect(sidebar, findsNothing);
+      expect(find.byType(Drawer, skipOffstage: false), findsNothing);
+      for (final tooltip in [
+        'Search chats',
+        'Open navigation menu',
+        'Collapse sidebar',
+        'Expand sidebar',
+      ]) {
+        expect(find.byTooltip(tooltip), findsNothing);
+      }
+      await nav(tester, 'Assistant');
+      expect(sidebar, wide ? findsOneWidget : findsNothing);
+      expect(openDrawer, wide ? findsNothing : findsOneWidget);
+      if (wide) {
+        await tester.tap(find.byTooltip('Collapse sidebar'));
+        await tester.pumpAndSettle();
+        await nav(tester, 'Settings');
+        await nav(tester, 'Assistant');
+        expect(sidebar, findsNothing);
+        expect(find.byTooltip('Expand sidebar'), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets(
       'keyboard navigation and maintenance entry preserve existing routes',
       (tester) async {
@@ -191,7 +263,7 @@ void main() {
     await capture('assistant-dark-1280');
     await nav(tester, 'Settings');
     await capture('settings-dark-1280');
-    await tester.tap(find.byTooltip('Toggle light / dark theme'));
+    await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
     await capture('settings-light-1280');
     await nav(tester, 'Workspaces');

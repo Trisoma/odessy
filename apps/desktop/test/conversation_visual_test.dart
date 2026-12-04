@@ -17,6 +17,14 @@ void main() {
   testWidgets('render conversation and interaction screenshots', (
     tester,
   ) async {
+    await (FontLoader('OdessyJakarta')
+          ..addFont(rootBundle.load('assets/fonts/plus-jakarta-sans.ttf')))
+        .load();
+    await (FontLoader('OdessyCormorant')
+          ..addFont(rootBundle.load('assets/fonts/cormorant-garamond.ttf'))
+          ..addFont(
+              rootBundle.load('assets/fonts/cormorant-garamond-italic.ttf')))
+        .load();
     await (FontLoader('OdessySans')
           ..addFont(rootBundle.load('assets/fonts/roboto-regular.ttf'))
           ..addFont(rootBundle.load('assets/fonts/roboto-bold.ttf')))
@@ -39,7 +47,11 @@ void main() {
         const ChatMessage('user', 'Check the repository status.'),
         const ChatMessage(
           'assistant',
-          'I will inspect the changes after you review the requested action.\n'
+          '# Repository review\n'
+              '## Before I start\n'
+              'I will inspect the changes after you review the requested action.\n'
+              '### Checklist\n'
+              '1. Review the proposed command.\n'
               '\x60\x60\x60sh\ngit status --short\n\x60\x60\x60',
         ),
       ];
@@ -111,10 +123,10 @@ void main() {
     await tester.ensureVisible(find.textContaining('process-wide'));
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('usage-dark'));
-    await tester.tap(find.byTooltip('Toggle light / dark theme'));
+    await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('usage-light'));
-    await tester.tap(find.byTooltip('Toggle light / dark theme'));
+    await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('nav-Assistant')).hitTestable());
     await tester.pumpAndSettle();
@@ -123,7 +135,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Approve once'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Toggle light / dark theme'));
+    await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('approval-light'));
     api.pending = [interactionFixture(kind: 'question')];

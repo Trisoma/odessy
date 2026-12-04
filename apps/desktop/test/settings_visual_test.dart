@@ -54,7 +54,7 @@ void main() {
     await tester.tap(saveSettingsButton);
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('saved-dark'));
-    await tester.tap(find.byTooltip('Toggle light / dark theme'));
+    await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('models-light'));
     await selectSettingsSection(tester, SettingsSections.advanced);

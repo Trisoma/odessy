@@ -172,7 +172,13 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip('Send message'));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Hello Odessy'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byKey(const Key('conversation-transcript')),
+            matching: find.text('Hello Odessy')),
+        findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('workspace-title'))).data,
+        'Hello Odessy');
     await tester.tap(find.byTooltip('Stop current turn'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Stopped'), findsWidgets);

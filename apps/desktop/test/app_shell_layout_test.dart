@@ -62,10 +62,8 @@ void main() {
       expect(find.byKey(const ValueKey('native-root')), findsOneWidget);
       await tester.tap(find.byTooltip('Back to Settings'));
       await tester.pumpAndSettle();
-      if (compact) {
-        await tester.tap(find.byTooltip('Open navigation menu'));
-        await tester.pumpAndSettle();
-      }
+      expect(find.byTooltip('Open navigation menu'), findsNothing);
+      expect(find.byKey(const Key('project-chat-sidebar')), findsNothing);
       expect(tester.getRect(footer), footerRect);
       await tester.tap(find.byKey(const ValueKey('nav-Devices')).hitTestable());
       await tester.pumpAndSettle();

@@ -133,10 +133,15 @@ void main() {
     expect(find.text(SidebarChatApi.otherId), findsNothing);
     await t.tap(other);
     await t.pumpAndSettle();
-    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await t
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await t.pumpAndSettle();
     expect(other, findsNothing);
-    expect(find.text('Saved boat'), findsOneWidget);
+    final sidebar = find.byKey(const Key('project-chat-sidebar'));
+    expect(find.descendant(of: sidebar, matching: find.text('Saved boat')),
+        findsOneWidget);
+    expect(t.widget<Text>(find.byKey(const Key('workspace-title'))).data,
+        'Saved boat');
     expect(active, findsOneWidget);
     await t.pumpWidget(const SizedBox.shrink());
   });
