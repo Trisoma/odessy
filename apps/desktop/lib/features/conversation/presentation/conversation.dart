@@ -289,12 +289,7 @@ class _ConversationPageState extends State<ConversationPage> {
             header,
             const Divider(height: 1),
             Expanded(
-                child: SelectionArea(
-                    child: ListView(
-                        key: const Key('conversation-transcript'),
-                        controller: scroll,
-                        padding: EdgeInsets.fromLTRB(inset, 12, inset, 12),
-                        children: _entries(context, box.maxHeight)))),
+                child: _transcript(EdgeInsets.fromLTRB(inset, 12, inset, 12))),
             ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: box.maxHeight * 0.68),
                 child: SingleChildScrollView(child: composer)),
@@ -305,12 +300,7 @@ class _ConversationPageState extends State<ConversationPage> {
           const Divider(height: 1),
           Expanded(
               child: Stack(children: [
-            SelectionArea(
-                child: ListView(
-                    key: const Key('conversation-transcript'),
-                    controller: scroll,
-                    padding: EdgeInsets.fromLTRB(inset, 20, inset, 24),
-                    children: _entries(context, box.maxHeight))),
+            _transcript(EdgeInsets.fromLTRB(inset, 20, inset, 24)),
             if (showLatest)
               Positioned(
                   bottom: 12,
@@ -333,6 +323,20 @@ class _ConversationPageState extends State<ConversationPage> {
         s?.running != true &&
         !(c.busy && s == null);
   }
+
+  Widget _transcript(EdgeInsets padding) => LayoutBuilder(
+        builder: (context, bounds) => SelectionArea(
+          child: ListView(
+            key: const Key('conversation-transcript'),
+            controller: scroll,
+            padding: padding,
+            children: _entries(
+              context,
+              (bounds.maxHeight - padding.vertical).clamp(0.0, double.infinity),
+            ),
+          ),
+        ),
+      );
 
   List<Widget> _entries(BuildContext context, double height) {
     final c = widget.controller, s = c.session;
@@ -795,13 +799,28 @@ class _ConversationPageState extends State<ConversationPage> {
         AccessMode.full => 'Full control',
       };
 
-  Widget _welcome(BuildContext context, double height) => _content(Padding(
-        padding: EdgeInsets.only(
-            top: (height * .25 - 40).clamp(12.0, 160.0).toDouble(), bottom: 24),
-        child: Text('What would you like to work on?',
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.headlineMedium),
-      ));
+  Widget _welcome(BuildContext context, double height) => _content(
+        ConstrainedBox(
+          constraints: BoxConstraints(minHeight: height),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Image.asset(
+                  'assets/welcome-odysseus.png',
+                  height: (height * .30).clamp(64.0, 156.0),
+                  fit: BoxFit.contain,
+                  excludeFromSemantics: true,
+                ),
+                const SizedBox(height: 18),
+                Text('What would you like to work on?',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineMedium),
+              ],
+            ),
+          ),
+        ),
+      );
 
   Widget _connectionNotice(BuildContext context) {
     final c = widget.controller;
