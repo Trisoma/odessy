@@ -79,15 +79,13 @@ QUERIES = [
 ]
 
 
-def setup(tmp_path):
+def _corpus_service(tmp_path, files):
     store = ConversationStore(tmp_path / 'conversations.sqlite3')
     with store.connection() as db:
         migrate_extensions(db)
     project = store.create_project('Work')
     conversation = store.create(conversation_id=uuid.uuid4().hex, project_id=project['id'],
                                 engine='legacy', profile='default', title='Chat')
-    files = {'agent_loop.py': AGENT_LOOP, 'security.md': SECURITY, 'cache.md': CACHE,
-             'chinese.md': CHINESE}
     workspace = FakeWorkspace(files)
     service = RetrievalService(store, project_workspace=workspace.project_workspace,
                                read_file=workspace.read_file,
@@ -96,6 +94,12 @@ def setup(tmp_path):
         asyncio.run(service.ingest(project['id'], session_id='s1',
                                    service_instance_id='svc', path=path))
     return store, project, service
+
+
+def setup(tmp_path):
+    files = {'agent_loop.py': AGENT_LOOP, 'security.md': SECURITY, 'cache.md': CACHE,
+             'chinese.md': CHINESE}
+    return _corpus_service(tmp_path, files)
 
 
 def test_natural_language_queries_reach_their_document(tmp_path):
@@ -146,4 +150,49 @@ def test_hostile_query_stays_a_query(tmp_path):
     store, project, service = setup(tmp_path)
     for query in ('" OR * NEAR(', 'token" AND "', '***'):
         assert isinstance(service.retrieve(project['id'], query)['citations'], list)
+    store.close()
+
+
+def test_words_in_other_scripts_are_kept():
+    # ASCII-only extraction used to return no terms, so retrieve returned nothing
+    # even for a document containing the word verbatim.
+    assert query_terms('авторизация') == ['авторизация']
+    assert query_terms('مصادقة') == ['مصادقة']
+    assert query_terms('where is токен') == ['токен']
+
+
+SCRIPT_CASES = [
+    ('авторизация', 'auth_ru.md'),  # Cyrillic
+    ('مصادقة', 'auth_ar.md'),       # Arabic
+]
+
+
+def test_other_scripts_rank_the_matching_document(tmp_path):
+    for word, target in SCRIPT_CASES:
+        # Seven matching candidates: the target has the word eight times, each
+        # distractor once, so a matcher that merely returns candidates cannot
+        # pass, and the target has to rank in the top five.
+        files = {target: ' '.join([word] * 8)}
+        for index in range(6):
+            files[f'distractor_{index}.md'] = f'{word} one mention in distractor {index}'
+        store, project, service = _corpus_service(tmp_path / word, files)
+        paths = [citation['path'] for citation in
+                 service.retrieve(project['id'], word, limit=5)['citations']]
+        assert target in paths, (word, paths)
+        assert paths.index(target) < 5, (word, paths)
+        store.close()
+
+
+def test_chinese_match_beyond_the_chunk_scan_limit(tmp_path):
+    # Two thousand chunks are scanned ahead of the matching one; the old scan cap
+    # returned nothing for a phrase that sits mid-run in the target document.
+    filler = 'unrelated filler line without the target phrase\n'
+    files = {f'filler_{index:02d}.md': f'# filler {index}\n' + filler * 5200
+             for index in range(16)}
+    files['security_zh.md'] = '# 安全说明\n\n系统权限校验流程先检查令牌，再记录审计。\n'
+    store, project, service = _corpus_service(tmp_path, files)
+    assert sum(document['chunks'] for document in
+               service.documents(project['id'])) > 2000
+    citations = service.retrieve(project['id'], '权限校验', limit=5)['citations']
+    assert citations and citations[0]['path'] == 'security_zh.md', citations
     store.close()
