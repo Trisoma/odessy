@@ -145,3 +145,61 @@ def test_a_candidate_from_another_project_is_not_found(tmp_path):
     with pytest.raises(Exception):
         memory.approve(other, candidate['id'])
     store.close()
+
+
+def test_pending_and_rejected_candidates_never_enter_prepared_prompts(tmp_path):
+    from test_context_service import setup as context_setup
+
+    store, project, conversation, _, memory, _, context = context_setup(tmp_path)
+    pending = memory.propose(project['id'], 'pending-only-marker')
+    rejected = memory.propose(project['id'], 'rejected-only-marker')
+    approved = memory.propose(project['id'], 'approved-only-marker')
+    memory.reject(project['id'], rejected['id'])
+    memory.approve(project['id'], approved['id'])
+    prepared = context.prepare(conversation['id'], query='marker')
+    assert [fact['text'] for fact in prepared.facts] == ['approved-only-marker']
+    assert 'pending-only-marker' not in repr(prepared)
+    assert 'rejected-only-marker' not in repr(prepared)
+    assert memory.candidates(project['id'], status='pending')[0]['id'] == pending['id']
+    with pytest.raises(Conflict, match='already rejected'):
+        memory.approve(project['id'], rejected['id'])
+    assert len(memory.list(project['id'])) == 1
+    store.close()
+
+
+def test_concurrent_approvals_create_exactly_one_fact(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
+    store, project_id, memory = setup(tmp_path)
+    candidate = memory.propose(project_id, 'Concurrent approval marker')
+    second_store = ConversationStore(tmp_path / 'conversations.sqlite3')
+    second_memory = MemoryService(second_store)
+    barrier = threading.Barrier(2)
+
+    def approve(service):
+        barrier.wait(timeout=5)
+        try:
+            service.approve(project_id, candidate['id'])
+            return 'approved'
+        except Conflict:
+            return 'conflict'
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        outcomes = list(executor.map(approve, [memory, second_memory]))
+    assert sorted(outcomes) == ['approved', 'conflict']
+    assert len(memory.list(project_id)) == 1
+    second_store.close()
+    store.close()
+
+
+def test_approval_respects_saved_fact_limit_and_leaves_candidate_pending(tmp_path, monkeypatch):
+    monkeypatch.setattr('odessy.application.memory.service.PROJECT_LIMIT', 1)
+    store, project_id, memory = setup(tmp_path)
+    memory.create(project_id, 'Existing fact')
+    candidate = memory.propose(project_id, 'Proposed fact')
+    with pytest.raises(Conflict, match='too many saved memory facts'):
+        memory.approve(project_id, candidate['id'])
+    assert memory.candidates(project_id)[0]['status'] == 'pending'
+    assert len(memory.list(project_id)) == 1
+    store.close()

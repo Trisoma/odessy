@@ -274,6 +274,10 @@ class MemoryService:
             candidate = self._candidate(db, project_id, candidate_id)
             if candidate['status'] != 'pending':
                 raise Conflict(f"This candidate is already {candidate['status']}")
+            count = db.execute('SELECT COUNT(*) FROM memory_facts WHERE project_id = ?',
+                               (project_id,)).fetchone()[0]
+            if count >= PROJECT_LIMIT:
+                raise Conflict('This project has too many saved memory facts')
             fact_id = uuid.uuid4().hex
             db.execute('INSERT INTO memory_facts (id, project_id, text, enabled, revision, '
                        'source, created_at, updated_at) VALUES (?,?,?,1,0,?,?,?)',
