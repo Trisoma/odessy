@@ -7,6 +7,7 @@ import pytest
 from odessy.application.context.schema import (ADDED_COLUMNS, EXTENSION_VERSION, TABLES,
                                                migrate_extensions)
 from odessy.application.conversations.store import ConversationStore
+from odessy.application.retrieval.service import RetrievalService
 
 #: The extension tables as version 1 created them, kept here so the upgrade path is
 #: exercised against the shape an installed application actually has on disk.
@@ -74,8 +75,16 @@ def test_upgrade_from_v1_adds_the_column_and_keeps_rows(tmp_path):
                    (document_id, project_id, 'notes.md', 'hash', 'ready', 'now', 'now'))
         db.execute('INSERT INTO retrieval_chunks (document_id, seq, start_line, end_line, '
                    'chars, source_hash, text) VALUES (?,?,?,?,?,?,?)',
-                   (document_id, 0, 1, 3, 12, 'hash', 'alpha beta\ngamma\n'))
+                   (document_id, 0, 1, 2, 17, 'hash', 'alpha beta\ngamma\n'))
         db.commit()
+        db.execute('INSERT INTO memory_facts '
+                   '(id, project_id, text, created_at, updated_at) VALUES (?,?,?,?,?)',
+                   ('existing-fact', project_id, 'Keep this fact', 'now', 'now'))
+        db.commit()
+        preserved = {table: [dict(row) for row in db.execute(f'SELECT * FROM {table}')]
+                     for table in ('projects', 'memory_facts', 'retrieval_documents',
+                                   'retrieval_chunks')}
+        core_version = db.execute('PRAGMA user_version').fetchone()[0]
         assert 'symbol_name' not in columns(db, 'retrieval_chunks')
 
         migrate_extensions(db)
@@ -85,6 +94,26 @@ def test_upgrade_from_v1_adds_the_column_and_keeps_rows(tmp_path):
         row = db.execute('SELECT * FROM retrieval_chunks').fetchone()
         assert row['text'] == 'alpha beta\ngamma\n' and row['symbol_name'] is None
     store.close()
+
+    reopened = ConversationStore(tmp_path / 'conversations.sqlite3')
+    with reopened.connection() as db:
+        migrate_extensions(db)
+        assert db.execute('PRAGMA user_version').fetchone()[0] == core_version
+        assert {version(db, name) for name in TABLES} == {EXTENSION_VERSION}
+        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
+        for table, expected in preserved.items():
+            actual = [dict(row) for row in db.execute(f'SELECT * FROM {table}')]
+            if table == 'retrieval_chunks':
+                for row in actual:
+                    assert row.pop('symbol_name') is None
+            assert actual == expected
+    service = RetrievalService(reopened, project_workspace=None, read_file=None,
+                               session_conversation=None)
+    service._fts = False
+    citation = service.retrieve(project_id, 'alpha')['citations'][0]
+    assert citation['text'] == 'alpha beta\ngamma\n'
+    assert (citation['start_line'], citation['end_line']) == (1, 2)
+    reopened.close()
 
 
 def test_running_the_migration_twice_changes_nothing(tmp_path):

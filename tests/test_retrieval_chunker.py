@@ -1,4 +1,8 @@
 """Structure-aware chunking: boundaries, line truthfulness and the size cap."""
+import io
+
+import pytest
+
 from odessy.application.retrieval.chunker import CHUNK_CHARS, chunk_document
 
 PYTHON = '''"""Module docstring."""
@@ -116,3 +120,18 @@ def test_plain_text_windows_stay_on_line_boundaries():
 def test_empty_document_has_no_chunks():
     assert chunk_document('', suffix='.py') == []
     assert chunk_document('   \n\n', suffix='.md') == []
+
+
+@pytest.mark.parametrize('separator', ['\f', '\v', '\x85', '\u2028', '\u2029'])
+@pytest.mark.parametrize('newline', ['\n', '\r\n', '\r'])
+def test_python_citations_use_physical_source_lines(separator, newline):
+    text = newline.join([f'# control {separator} character', 'def needle():',
+                         '    return 42', ''])
+    chunks = chunk_document(text, suffix='.py')
+    lines = io.StringIO(text, newline='').readlines()
+    function = next(chunk for chunk in chunks if chunk['symbol_name'] == 'needle')
+    assert function['start_line'] == 2
+    assert function['end_line'] == 3
+    assert function['text'] == ''.join(lines[1:3])
+    assert all(''.join(lines[chunk['start_line'] - 1:chunk['end_line']]) == chunk['text']
+               for chunk in chunks)

@@ -191,3 +191,17 @@ def test_refresh_same_path_is_idempotent(tmp_path):
     assert again['chunks'] == first['chunks']
     assert len(service.documents(project['id'])) == 1
     store.close()
+
+
+@pytest.mark.parametrize('newline', ['\n', '\r\n', '\r'])
+def test_function_citation_matches_source_with_control_characters(tmp_path, newline):
+    text = newline.join(['# page\fseparator', 'def needle():', '    return 42', ''])
+    store, project, _, _, service = setup(tmp_path, {'code.py': text})
+    ingest(service, project['id'], 'code.py')
+    for fts in (None, False):
+        service._fts = fts
+        citation = service.retrieve(project['id'], 'needle')['citations'][0]
+        assert citation['symbol_name'] == 'needle'
+        assert (citation['start_line'], citation['end_line']) == (2, 3)
+        assert citation['text'] == newline.join(['def needle():', '    return 42', ''])
+    store.close()

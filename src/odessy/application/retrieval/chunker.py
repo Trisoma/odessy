@@ -14,6 +14,7 @@ range is literally true.
 from __future__ import annotations
 
 import ast
+import io
 import re
 
 CHUNK_CHARS = 2000
@@ -35,8 +36,14 @@ def chunk_document(text, *, suffix=''):
     return _build(text, spans)
 
 
+def _source_lines(text):
+    # Match AST line numbers while preserving CR, LF and CRLF byte for byte.
+    # str.splitlines() also splits controls and Unicode separators inside a line.
+    return io.StringIO(text, newline='').readlines()
+
+
 def _line_count(text):
-    return max(1, len(text.splitlines()))
+    return max(1, len(_source_lines(text)))
 
 
 def _python_spans(text):
@@ -68,7 +75,7 @@ def _python_spans(text):
 def _heading_spans(text):
     """One span per heading, with the body that follows it."""
 
-    lines = text.splitlines()
+    lines = _source_lines(text)
     spans, cursor, title = [], 1, None
     for number, line in enumerate(lines, start=1):
         match = _HEADING.match(line)
@@ -112,7 +119,7 @@ def _windows(first, last, lines):
 
 
 def _build(text, spans):
-    lines = text.splitlines(keepends=True)
+    lines = _source_lines(text)
     chunks = []
     for start, end, symbol in spans:
         start = max(1, start)
