@@ -24,7 +24,7 @@ void main() {
               matching: find.byType(DecoratedBox))
           .first);
       final decoration = panel.decoration as BoxDecoration;
-      expect(decoration.color!.a, lessThan(.7));
+      expect(decoration.color!.a, lessThan(.4));
       expect(decoration.gradient, isNotNull);
     });
   }

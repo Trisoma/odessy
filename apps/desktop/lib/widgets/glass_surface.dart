@@ -36,16 +36,16 @@ class GlassSurface extends StatelessWidget {
             alpha: opaque
                 ? 1
                 : satin
-                    ? .58
+                    ? .18
                     : .86),
         gradient: satin && !opaque
             ? LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: [
-                    scheme.onSurface.withValues(alpha: .055),
+                    scheme.onSurface.withValues(alpha: .075),
                     Colors.transparent,
-                    scheme.primary.withValues(alpha: .025),
+                    scheme.primary.withValues(alpha: .04),
                   ],
                 stops: const [
                     0,
@@ -56,7 +56,7 @@ class GlassSurface extends StatelessWidget {
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(
           color: satin && !opaque
-              ? scheme.onSurface.withValues(alpha: .12)
+              ? scheme.onSurface.withValues(alpha: .18)
               : scheme.outlineVariant,
         ),
       ),
@@ -70,7 +70,7 @@ class GlassSurface extends StatelessWidget {
           ? panel
           : BackdropFilter(
               filter: ImageFilter.blur(
-                  sigmaX: satin ? 18 : 10, sigmaY: satin ? 18 : 10),
+                  sigmaX: satin ? 3 : 10, sigmaY: satin ? 3 : 10),
               child: panel,
             ),
     );
