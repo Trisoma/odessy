@@ -11,6 +11,7 @@ User-visible changes are recorded here, starting with the next release.
 - Split indexed documents at their structure: Python files at class and function definitions, Markdown at headings, modules without either at overlapping line boundaries. Each citation now names the symbol or heading it came from. The extension schema moves to version 2 and an existing database upgrades in place.
 - Add an optional embedding back end for document retrieval, fused with the keyword ranking so a document that uses different words can still be found. No back end ships: without one, retrieval and every citation score are exactly as before.
 - Estimate Chinese, Japanese and Korean text at up to 1.5 characters per token in the optional cloud input guard. The guard also honors stricter user settings.
+- Add project memory candidates: a proposed fact stays invisible to the prompt until someone approves it, near-duplicates are flagged instead of duplicated, and an approved fact is stored with `source=extracted`. Facts injected into a request are now the ones relevant to the question instead of the newest 100.
 
 - Update the pinned OpenTelemetry API to 1.45.2 and Node HTTP adapter to 2.1.6 for denial-of-service and request-path security fixes.
 - Keep backend exception text out of desktop audio errors while preserving device-selection guidance.

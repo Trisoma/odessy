@@ -188,7 +188,7 @@ class ContextService:
                 summary_text = ''
                 summary_row = None
         facts = []
-        for fact in self.memory.enabled_facts(row['project_id']):
+        for fact in self.memory.select_for_query(row['project_id'], query):
             piece = FACT_LABEL + fact['text']
             if used[0] + len(piece) + 1 > optional_limit - 256:
                 break
