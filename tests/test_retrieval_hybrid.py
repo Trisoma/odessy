@@ -190,3 +190,41 @@ def test_stale_documents_contribute_no_vectors(tmp_path):
 
     assert service.retrieve(project['id'], 'token')['citations'] == []
     store.close()
+
+
+@pytest.mark.parametrize('vectors', [[], [[1.0, 0.0], [0.0, 1.0]]])
+def test_backend_requires_one_vector_per_input(vectors):
+    backend = EmbeddingBackend(model_id='bad-count', dims=2, embed=lambda texts: vectors)
+    with pytest.raises(ValueError, match='vector.*count|count.*vector'):
+        backend(['one input'])
+
+
+@pytest.mark.parametrize('value', [float('nan'), float('inf'), -float('inf')])
+def test_backend_rejects_nonfinite_coordinates(value):
+    backend = EmbeddingBackend(model_id='nonfinite', dims=2,
+                               embed=lambda texts: [[value, 1.0]])
+    with pytest.raises(ValueError, match='finite'):
+        backend(['one input'])
+
+
+def test_same_model_with_different_width_keeps_keyword_behavior(tmp_path):
+    store, project, service = setup(tmp_path, {'notes.md': CREDENTIALS}, BACKEND)
+    service.embeddings = None
+    expected = service.retrieve(project['id'], 'credential')
+    service.embeddings = EmbeddingBackend(model_id=BACKEND.model_id, dims=2,
+                                         embed=lambda texts: [[1.0, 0.0] for _ in texts])
+    assert service.retrieve(project['id'], 'credential') == expected
+    store.close()
+
+
+def test_vector_ceiling_falls_back_to_keywords_without_embedding_query(tmp_path, monkeypatch):
+    store, project, service = setup(tmp_path, {'a.md': CREDENTIALS,
+                                              'b.md': 'credential notes'}, BACKEND)
+    service.embeddings = None
+    expected = service.retrieve(project['id'], 'credential')
+    def forbidden(texts):
+        raise AssertionError('over-limit query must not call the backend')
+    service.embeddings = EmbeddingBackend(model_id=BACKEND.model_id, dims=DIMS, embed=forbidden)
+    monkeypatch.setattr('odessy.application.retrieval.service.MAX_VECTORS', 1)
+    assert service.retrieve(project['id'], 'credential') == expected
+    store.close()

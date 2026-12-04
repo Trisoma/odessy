@@ -539,8 +539,10 @@ class RetrievalService:
             'JOIN retrieval_chunks c ON c.id = v.chunk_id '
             'JOIN retrieval_documents d ON d.id = c.document_id '
             "WHERE d.project_id = ? AND d.status = 'ready' AND v.model_id = ? "
-            'LIMIT ?', (project_id, self.embeddings.model_id, MAX_VECTORS)).fetchall()
-        if not rows:
+            'AND v.dims = ? LIMIT ?',
+            (project_id, self.embeddings.model_id, self.embeddings.dims,
+             MAX_VECTORS + 1)).fetchall()
+        if not rows or len(rows) > MAX_VECTORS:
             return []
         stored = [unpack(row['vector'], row['dims']) for row in rows]
         similarities = dot(self.embeddings([query])[0], stored)

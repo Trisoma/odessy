@@ -40,13 +40,20 @@ class EmbeddingBackend:
     embed: Callable[[Sequence[str]], Sequence[Sequence[float]]]
 
     def __call__(self, texts: Sequence[str]) -> list[list[float]]:
+        texts = list(texts)
+        raw_vectors = list(self.embed(texts))
+        if len(raw_vectors) != len(texts):
+            raise ValueError(f'{self.model_id} returned a vector count of {len(raw_vectors)}, '
+                             f'expected {len(texts)}')
         vectors = []
-        for raw in self.embed(list(texts)):
+        for raw in raw_vectors:
             values = [float(value) for value in raw]
             if len(values) != self.dims:
                 raise ValueError(f'{self.model_id} returned {len(values)} dimensions, '
                                  f'expected {self.dims}')
-            norm = math.sqrt(sum(value * value for value in values)) or 1.0
+            if not all(math.isfinite(value) for value in values):
+                raise ValueError(f'{self.model_id} returned non-finite coordinates')
+            norm = math.hypot(*values) or 1.0
             vectors.append([value / norm for value in values])
         return vectors
 
