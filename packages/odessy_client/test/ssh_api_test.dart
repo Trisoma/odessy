@@ -4,6 +4,33 @@ import 'package:test/test.dart';
 import 'package:odessy_client/odessy_client.dart';
 
 void main() {
+  test(
+      'disconnect one device encodes identity and sends one authenticated DELETE',
+      () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final api =
+        LocalApi(Uri.parse('http://127.0.0.1:${server.port}'), 'fixture');
+    var requests = 0;
+    server.listen((request) async {
+      requests++;
+      expect(request.method, 'DELETE');
+      expect(request.uri.path, '/v1/ssh/execution');
+      expect(request.uri.queryParameters, {'connection_id': 'host/a?b&c'});
+      expect(request.headers.value('authorization'), 'Bearer fixture');
+      request.response.write(jsonEncode(
+          {'connections': [], 'multi_host': true, 'execution': null}));
+      await request.response.close();
+    });
+    try {
+      final result = await api.disconnectSshDevice('host/a?b&c');
+      expect(result['connections'], isEmpty);
+      expect(requests, 1);
+    } finally {
+      api.close();
+      await server.close(force: true);
+    }
+  });
+
   test('SSH execution selection uses authenticated explicit mutation',
       () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

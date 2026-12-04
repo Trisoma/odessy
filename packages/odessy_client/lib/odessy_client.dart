@@ -293,6 +293,10 @@ abstract interface class TemporarySshConnectionApi {
   Future<Json> connectSsh(String target, {int? port, String password = ''});
 }
 
+abstract interface class MultiHostSshApi {
+  Future<Json> disconnectSshDevice(String connectionId);
+}
+
 abstract interface class SshExecutionApi {
   Future<Json> sshExecutionStatus();
   Future<Json> enableSshExecution();
@@ -360,7 +364,8 @@ class LocalApi
         SshConnectionApi,
         SshPasswordConnectionApi,
         TemporarySshConnectionApi,
-        SshExecutionApi {
+        SshExecutionApi,
+        MultiHostSshApi {
   LocalApi(this.base, String token) : _token = token {
     if (!['http', 'https'].contains(base.scheme) ||
         !['localhost', '127.0.0.1', '::1'].contains(base.host) ||
@@ -589,6 +594,10 @@ class LocalApi
       _sshJson('/v1/ssh/execution', 'POST', {'confirmed': true});
   @override
   Future<Json> disableSshExecution() => _sshJson('/v1/ssh/execution', 'DELETE');
+  @override
+  Future<Json> disconnectSshDevice(String connectionId) => _sshJson(
+      '/v1/ssh/execution?connection_id=${Uri.encodeQueryComponent(connectionId)}',
+      'DELETE');
   @override
   Future<Json> inspectSshAlias(String alias) => _sshJson(
       '/v1/ssh/inspect', 'POST', {'alias': alias}, const Duration(seconds: 25));

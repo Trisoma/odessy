@@ -2,6 +2,58 @@ import 'package:odessy_client/odessy_client.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('fleet snapshots freeze device identities and preserve empty capability',
+      () {
+    final input = <String, dynamic>{
+      'id': 'a',
+      'selected_profile': 'auto',
+      'ssh_command_targets': [
+        {'target': 'lab', 'connection_id': 'one', 'execution': true}
+      ]
+    };
+    final parsed = Session.fromJson(input);
+    (input['ssh_command_targets'] as List).clear();
+    expect(parsed.sshCommandTargets!.single['target'], 'lab');
+    expect(() => parsed.sshCommandTargets!.single['target'] = 'other',
+        throwsUnsupportedError);
+    expect(
+        reduceSessionSnapshot(null, parsed)
+            .sshCommandTargets!
+            .single['connection_id'],
+        'one');
+    final empty = Session.fromJson(
+        {'id': 'a', 'selected_profile': 'auto', 'ssh_command_targets': []});
+    expect(reduceSessionSnapshot(parsed, empty).sshCommandTargets, isEmpty);
+    expect(
+        Session.fromJson({'id': 'a', 'selected_profile': 'auto'})
+            .sshCommandTargets,
+        isNull);
+  });
+  for (final invalid in [
+    true,
+    {},
+    [null],
+    [
+      {'target': 'a'}
+    ],
+    [
+      {'target': 2, 'connection_id': 'x', 'execution': true}
+    ],
+    [
+      {'target': 'a', 'connection_id': 'x', 'execution': 'yes'}
+    ]
+  ]) {
+    test('malformed fleet snapshot fails closed: $invalid', () {
+      expect(
+          () => Session.fromJson({
+                'id': 'a',
+                'selected_profile': 'auto',
+                'ssh_command_targets': invalid
+              }),
+          throwsFormatException);
+    });
+  }
+
   test('snapshots freeze nested JSON and source collections', () {
     final data = <String, dynamic>{
       'nested': <dynamic>[1]

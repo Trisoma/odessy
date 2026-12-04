@@ -41,7 +41,7 @@ an implicit request target. There are no direct provider/native calls in widgets
 | Monitoring events | GET `/v1/monitoring/events`, `Last-Event-ID: epoch:sequence` |
 | SSH connection actions | POST `/v1/ssh/connect`, GET `/v1/ssh/aliases`, GET `/v1/ssh/target`, POST `/v1/ssh/inspect`, POST `/v1/ssh/test`, POST/DELETE `/v1/ssh/target` |
 | SSH typed readiness | GET `/v1/ssh/computer` |
-| Explicit temporary Custom SSH execution selection | GET/POST/DELETE `/v1/ssh/execution`; POST requires `{"confirmed":true}` |
+| Explicit temporary Custom SSH execution selection | GET/POST/DELETE `/v1/ssh/execution`; POST requires `{"confirmed":true}`; DELETE accepts `?connection_id=...` to revoke one device |
 
 Stop returns HTTP 200 with a body that says what was actually established, not merely that the
 request was accepted:
@@ -339,3 +339,25 @@ history only. If the baseline has been pruned, `file_rollback.status` is
 Undo restores eligible text files from the snapshot. It cannot undo external
 effects or delete files created after the snapshot. The desktop has no
 breakpoint or undo controls yet.
+
+## SSH devices in one Custom chat
+
+A Custom session with fleet support includes `ssh_command_targets` in every
+snapshot, including an empty list before connection. Each entry has `target`,
+`alias`, `name`, `connection_id`, `port`, `fingerprint` and `execution`.
+Absence means the older single-target protocol; clients keep its reconnect flow.
+The legacy `ssh_command_target` and execution-status `execution` fields remain
+for compatibility. Fleet clients use the full `connections` list and `multi_host`
+flag from GET/POST/DELETE `/v1/ssh/execution`.
+
+Adding or revoking a grant refreshes the current session. It does not create or
+delete a chat. `ssh.run` accepts `{target, command, timeout?}`; `target` is the exact
+listed identifier. A single device permits the older omitted-target call. Direct
+addresses include the port in the identifier so forwarded hosts remain distinct.
+Typed and transcribed voice requests use the same tool and approval path. Every
+SSH command requires approval bound to its connection identity and exact arguments;
+a disconnected device never falls back to local execution. High-risk approvals
+still require the keyboard or authenticated UI.
+
+Monitoring continues to describe the latest selected monitoring target. It does
+not enumerate all command grants and is not evidence of their execution status.

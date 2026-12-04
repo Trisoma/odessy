@@ -406,17 +406,28 @@ class _OdessyAppState extends State<OdessyApp> {
       sshConnections?.dispose();
       sshConnections =
           SshConnectionController(sshApi, beforeExecutionChange: (enabled) {
-        if (controller.busy || controller.session?.running == true) {
+        if (controller.busy ||
+            controller.session?.running == true ||
+            controller.session?.pending.isNotEmpty == true) {
           throw StateError(
               'Stop the active turn before changing SSH execution.');
         }
-        final engine = controller.newSessionRuntime ?? controller.engineDefault;
-        if (enabled && engine != 'custom' && engine != 'legacy') {
+        final engine = controller.session?.engine?.name ??
+            controller.newSessionRuntime ??
+            controller.engineDefault;
+        if (enabled &&
+            controller.session?.sshCommandTargets == null &&
+            engine != 'custom' &&
+            engine != 'legacy') {
           throw StateError(
               'Select Custom for new chats before enabling SSH commands.');
         }
       }, onExecutionChanged: () async {
-        await controller.reloadExecutionTarget();
+        if (controller.session?.sshCommandTargets != null) {
+          await controller.refresh();
+        } else {
+          await controller.reloadExecutionTarget();
+        }
         if (!controller.connected) throw StateError(controller.error);
       });
     }
@@ -452,11 +463,14 @@ class _OdessyAppState extends State<OdessyApp> {
       builder: (context, _) {
         final attached = controller.session?.sshCommandTarget;
         final target = attached?['name'] ?? attached?['target'];
-        final label = controller.switchingSshTarget
-            ? 'Switching target…'
-            : controller.promptBlocked
-                ? 'Chat target changed'
-                : target?.toString() ?? 'This laptop';
+        final fleet = controller.session?.sshCommandTargets;
+        final label = fleet != null
+            ? (fleet.isEmpty ? 'This computer' : '${fleet.length} SSH devices')
+            : controller.switchingSshTarget
+                ? 'Switching target…'
+                : controller.promptBlocked
+                    ? 'Chat target changed'
+                    : target?.toString() ?? 'This laptop';
         return TextButton.icon(
           onPressed: _canSwitchCommandTarget && !ssh.busy
               ? () => _chooseChatTarget(context, ssh)
@@ -464,7 +478,13 @@ class _OdessyAppState extends State<OdessyApp> {
           icon: const Icon(Icons.computer_outlined, size: 16),
           label: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 140),
-            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Flexible(
+                  child: Text(label,
+                      maxLines: 1, overflow: TextOverflow.ellipsis)),
+              const SizedBox(width: 4),
+              const Icon(Icons.expand_more, size: 14),
+            ]),
           ),
         );
       },
@@ -473,6 +493,10 @@ class _OdessyAppState extends State<OdessyApp> {
 
   Future<void> _chooseChatTarget(
       BuildContext context, SshConnectionController ssh) async {
+    if (controller.session?.sshCommandTargets != null) {
+      await _manageChatDevices(context, ssh);
+      return;
+    }
     final api = controller.api;
     await ssh.refreshAliases();
     if (!context.mounted ||
@@ -598,6 +622,83 @@ class _OdessyAppState extends State<OdessyApp> {
         controller.endSshTargetChange();
         _chatTargetFailed = true;
       }
+    }
+  }
+
+  Future<void> _manageChatDevices(
+      BuildContext context, SshConnectionController ssh) async {
+    final api = controller.api;
+    await ssh.load();
+    if (!context.mounted ||
+        !identical(api, controller.api) ||
+        !_canSwitchCommandTarget) {
+      return;
+    }
+    final choice = await showDialog<({String? alias, String? disconnect})>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Devices available in this chat'),
+        children: [
+          const Padding(
+              padding: EdgeInsets.fromLTRB(24, 8, 24, 16),
+              child: Text(
+                  'Name a device in your message or voice request. This laptop is also available. Each SSH command needs approval.')),
+          for (final device in ssh.connections)
+            ListTile(
+                title: Text('${device['name'] ?? device['target']}'),
+                subtitle: Text('${device['target']} · Commands enabled'),
+                trailing: TextButton(
+                    onPressed: () => Navigator.pop(context, (
+                          alias: null,
+                          disconnect: device['connection_id'] as String
+                        )),
+                    child: const Text('Disconnect'))),
+          for (final alias in ssh.aliases.where(
+              (alias) => !ssh.connections.any((c) => c['target'] == alias)))
+            SimpleDialogOption(
+                onPressed: () =>
+                    Navigator.pop(context, (alias: alias, disconnect: null)),
+                child: Text('Connect $alias')),
+          const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: Text(
+                  'To connect by address or verify a new host, open Devices.')),
+        ],
+      ),
+    );
+    if (choice == null ||
+        !context.mounted ||
+        !identical(api, controller.api) ||
+        !_canSwitchCommandTarget) {
+      return;
+    }
+    controller.beginSshTargetChange();
+    try {
+      if (choice.disconnect != null) {
+        await ssh.disconnectDevice(choice.disconnect!);
+      } else if (choice.alias != null) {
+        await ssh.connect(choice.alias!, reloadSession: false);
+        if (ssh.error.isEmpty && identical(api, controller.api)) {
+          await ssh.setExecution(true, reloadSession: false);
+        }
+      }
+      if (identical(api, controller.api)) await controller.refresh();
+    } finally {
+      controller.endSshTargetChange();
+    }
+    if (context.mounted &&
+        ssh.error.isNotEmpty &&
+        identical(api, controller.api)) {
+      await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+                  title: const Text('SSH device unavailable'),
+                  content: Text(ssh.error),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Close'))
+                  ]));
     }
   }
 

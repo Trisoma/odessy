@@ -9,6 +9,7 @@ class Session {
   Session(this.id,
       {this.conversationId,
       this.sshCommandTarget,
+      List<Json>? sshCommandTargets,
       this.reportsSshCommandTarget = false,
       this.selectedProfile = 'auto',
       this.activeProfile,
@@ -18,7 +19,10 @@ class Session {
       List<ChatMessage> messages = const [],
       List<Json> pending = const [],
       List<SessionEvent> events = const []})
-      : availableProfiles = availableProfiles == null
+      : sshCommandTargets = sshCommandTargets == null
+            ? null
+            : List.unmodifiable(sshCommandTargets.map(freezeJson)),
+        availableProfiles = availableProfiles == null
             ? null
             : List.unmodifiable(availableProfiles),
         messages = List.unmodifiable(messages),
@@ -27,6 +31,7 @@ class Session {
   final String id, selectedProfile;
   final String? conversationId;
   final Json? sshCommandTarget;
+  final List<Json>? sshCommandTargets;
   final bool reportsSshCommandTarget;
   final String? activeProfile;
   final bool running;
@@ -64,9 +69,24 @@ class Session {
       messages
           .add(ChatMessage('user', transcripts.last.data['text'] as String));
     }
+    final targets = json['ssh_command_targets'];
+    if (targets != null &&
+        (targets is! List ||
+            targets.any((v) =>
+                v is! Map<String, dynamic> ||
+                v['target'] is! String ||
+                v['connection_id'] is! String ||
+                v['execution'] is! bool))) {
+      throw const FormatException('Invalid SSH device list');
+    }
     return Session(json['id'] as String,
         conversationId: json['conversation_id'] as String?,
         reportsSshCommandTarget: json.containsKey('ssh_command_target'),
+        sshCommandTargets: targets == null
+            ? null
+            : (targets as List)
+                .map((v) => Map<String, dynamic>.from(v as Map))
+                .toList(),
         sshCommandTarget: json['ssh_command_target'] is Map
             ? freezeJson(
                 Map<String, dynamic>.from(json['ssh_command_target'] as Map))
@@ -175,6 +195,7 @@ Session reduceSessionSnapshot(Session? current, Session incoming) {
       conversationId: incoming.conversationId,
       reportsSshCommandTarget: incoming.reportsSshCommandTarget,
       sshCommandTarget: incoming.sshCommandTarget,
+      sshCommandTargets: incoming.sshCommandTargets,
       selectedProfile: incoming.selectedProfile,
       activeProfile: incoming.activeProfile,
       running: incoming.running,

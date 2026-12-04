@@ -30,7 +30,9 @@ class DesktopSession extends ChangeNotifier {
   bool get promptBlocked =>
       switchingSshTarget ||
       session?.sshCommandTarget?['execution'] == false ||
-      (_sshTargetChanged && !_compatibleSessions.contains(session?.id));
+      (session?.sshCommandTargets == null &&
+          _sshTargetChanged &&
+          !_compatibleSessions.contains(session?.id));
 
   void beginSshTargetChange() {
     switchingSshTarget = true;

@@ -339,3 +339,39 @@ def test_undo_range_excludes_tool_calls_and_open_user(tmp_path):
     assert prepared['turns'] == [{'user': 'keep', 'assistant': 'kept'}]
     assert prepared['unfinished'] == []
     assert prepared['open_user'] is None
+
+
+@pytest.mark.parametrize('default_title', ['New chat', 'New conversation'])
+def test_first_prompt_names_chat_atomically_and_survives_restart(tmp_path, default_title):
+    store = make_store(tmp_path)
+    _, chat = seed(store, title=default_title)
+    store.append(chat['id'], event_id='before', kind='activity', payload={'text': 'ready'})
+    prompt = '  Check\n the lab and 本地电脑  '
+    store.append(chat['id'], event_id='first', kind='user', payload={'text': prompt})
+    revision = store.get(chat['id'])['revision']
+    store.append(chat['id'], event_id='first', kind='user', payload={'text': prompt})
+    assert store.get(chat['id'])['revision'] == revision
+    store.append(chat['id'], event_id='second', kind='user', payload={'text': 'Different task'})
+    store.close()
+    reopened = make_store(tmp_path)
+    assert reopened.get(chat['id'])['title'] == 'Check the lab and 本地电脑'
+    reopened.close()
+
+
+def test_auto_title_preserves_manual_title_and_redacts_secrets(tmp_path):
+    store = make_store(tmp_path)
+    _, named = seed(store, title='My research')
+    store.append(named['id'], event_id='first', kind='user', payload={'text': 'Change the name'})
+    assert store.get(named['id'])['title'] == 'My research'
+    _, chat = seed(store, title='New chat')
+    secret = 'sk-' + 'x' * 24
+    store.append(chat['id'], event_id='first', kind='user',
+                 payload={'text': 'Check ' + secret + ' ' + '界' * 150})
+    title = store.get(chat['id'])['title']
+    assert secret not in title
+    assert '<redacted>' in title
+    assert len(title) == 80
+    row = store.patch(chat['id'], expected_revision=store.get(chat['id'])['revision'],
+                      title='My chosen title')
+    store.append(chat['id'], event_id='second', kind='user', payload={'text': 'Another prompt'})
+    assert store.get(chat['id'])['title'] == row['title']

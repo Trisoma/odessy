@@ -50,7 +50,7 @@ class SshConnections:
 
     async def _enable_execution(self):
         epoch = self._execution_epoch
-        from odessy.tools.ssh_executor import current, select, SshExecutionConnection
+        from odessy.tools.ssh_executor import connections, add, SshExecutionConnection
         from odessy.tools.lan_executor import current as lan_target
         if lan_target() is not None:raise SshConnectionError('Disconnect experimental LAN execution first.',status=409)
         settings=self._settings()
@@ -73,8 +73,8 @@ class SshConnections:
             raise SshConnectionError('SSH execution preview supports direct connections; jump hosts are unavailable.',status=409)
         if not identity.public_keys:
             raise SshConnectionError('Trusted SSH public key unavailable. Reconnect.',status=409)
-        old=current()
-        if old is not None:raise SshConnectionError('Disconnect SSH execution before selecting it again.',status=409)
+        if any(c.host.alias == host.alias and c.host.port == host.port for c in connections()):
+            raise SshConnectionError('This device already has command access.', status=409)
         lease=getattr(self.monitor,'ssh_password_lease',None)
         if settings.ssh_authentication=='password' and not getattr(lease,'active',False):
             raise SshConnectionError('SSH password expired. Reconnect.',status=409)
@@ -86,19 +86,26 @@ class SshConnections:
         connection=SshExecutionConnection(host,settings.ssh_display_name or host.alias,
             identity.primary_fingerprint,self._binary(settings),lease,helper,
             public_keys=identity.public_keys)
-        select(connection)
-        return {'execution':connection.public()}
+        add(connection)
+        return self.execution_status()
 
     def execution_status(self):
-        from odessy.tools.ssh_executor import current
+        from odessy.tools.ssh_executor import current, connections
         connection=current()
-        return {'execution':connection.public() if connection else None}
+        return {'execution':connection.public() if connection else None,
+                'connections': [c.public() for c in connections()], 'multi_host': True}
 
-    def disable_execution(self):
-        from odessy.tools.ssh_executor import clear
+    def disable_execution(self, connection_id=None):
+        from odessy.tools.ssh_executor import clear, disconnect
         self._execution_epoch += 1
-        clear()
-        return {'execution':None}
+        if connection_id is None:
+            clear()
+        else:
+            try:
+                disconnect(connection_id)
+            except PermissionError as error:
+                raise SshConnectionError(str(error), status=409) from None
+        return self.execution_status()
 
     def _settings(self):
         settings = getattr(self.monitor, 'settings', None)
@@ -205,7 +212,8 @@ class SshConnections:
 
     async def save(self, alias: str, display_name: str = '', password: str = '') -> dict[str, object]:
         async with self._lock:
-            self.disable_execution()
+            from odessy.tools.ssh_executor import owns_lease
+            self._revoke_target(alias)
             self._login_verified=False
             old = getattr(self.monitor, 'ssh_password_lease', None)
             settings = self._settings()
@@ -218,10 +226,10 @@ class SshConnections:
                 current = getattr(self.monitor, 'ssh_password_lease', None)
                 if candidate is not old and current is not candidate and candidate:
                     candidate.close()
-                if current is candidate and old is not candidate and old:
+                if current is candidate and old is not candidate and old and not owns_lease(old):
                     old.close()
                 raise
-            if old is not candidate and old:
+            if old is not candidate and old and not owns_lease(old):
                 old.close()
             return result
 
@@ -230,7 +238,8 @@ class SshConnections:
         if port is not None and (type(port) is not int or not 1 <= port <= 65535):
             raise SshConnectionError('Port must be between 1 and 65535')
         async with self._lock:
-            self.disable_execution()
+            from odessy.tools.ssh_executor import owns_lease
+            self._revoke_target(target, port=port)
             self._login_verified=False
             old = getattr(self.monitor, 'ssh_password_lease', None)
             candidate = PasswordLease(password) if password else None
@@ -241,7 +250,7 @@ class SshConnections:
                 current = getattr(self.monitor, 'ssh_password_lease', None)
                 if candidate is not None and current is not candidate:
                     candidate.close()
-                if old is not None and current is not old:
+                if old is not None and current is not old and not owns_lease(old):
                     old.close()
             return result
 
@@ -362,7 +371,8 @@ class SshConnections:
             except Exception:
                 await self.monitor.reconfigure(settings)
                 raise SshConnectionError('Disconnect failed; the previous connection was restored.', status=503) from None
-            self.close()
+            self._revoke_target(settings.ssh_alias, port=settings.ssh_port or None)
+            self._forget_login()
             return {'schema_version': 1, 'removed': True,
                     'message': 'Disconnected. The temporary password was forgotten. OS SSH access is unchanged.'}
         path = self._config_file()
@@ -387,20 +397,32 @@ class SshConnections:
                           'The previous target could not be fully restored; restart Odessy and verify it.')
                 raise SshConnectionError(
                     f'Monitoring did not stop: {error}. {suffix}', status=503) from None
-        self.close()
+        self._revoke_target(settings.ssh_alias, port=settings.ssh_port or None)
+        self._forget_login()
         return {'schema_version': 1,
                 'removed': True,
                 'message': 'Removed from Odessy. This did not revoke your SSH key or '
                            'authorized_keys access on the host; remove those separately if needed.'}
 
+    def _revoke_target(self, alias, *, port=None):
+        from odessy.tools.ssh_executor import connections, disconnect
+        for connection in connections():
+            if connection.host.alias == alias and (port is None or connection.host.port == port):
+                disconnect(connection.connection_id)
+
     def close(self):
         self.disable_execution()
+        self._forget_login()
+
+    def _forget_login(self):
+        from odessy.tools.ssh_executor import owns_lease
         self._login_verified=False
         self._verified_identity=None
         lease = getattr(self.monitor, 'ssh_password_lease', None)
         if lease:
             self.monitor.ssh_password_lease = None
-            lease.close()
+            if not owns_lease(lease):
+                lease.close()
 
     async def _rollback(self, path, previous, settings) -> bool:
         """Best-effort restore after a runtime change failed; never claim saved."""
@@ -447,7 +469,7 @@ def register(app, monitor):
     async def ssh_execution_status():return manager.execution_status()
 
     def idle():
-        if any(c.running for c in app.state.sessions.values()):
+        if any(c.running or c.pending_approvals for c in app.state.sessions.values()):
             raise HTTPException(409,'Stop active turns before changing the SSH execution target')
 
     @app.post('/v1/ssh/execution')
@@ -457,18 +479,23 @@ def register(app, monitor):
             raise HTTPException(400,'Confirm remote account execution without a sandbox')
         idle()
         try:
+            previous = {c['connection_id'] for c in manager.execution_status()['connections']}
             result = await manager.enable_execution()
             try:
                 idle()
             except HTTPException:
-                manager.disable_execution()
+                for connection in result['connections']:
+                    if connection['connection_id'] not in previous:
+                        manager.disable_execution(connection['connection_id'])
                 raise
             return result
         except SshConnectionError as error:failure(error)
 
     @app.delete('/v1/ssh/execution')
-    async def ssh_disable_execution():
-        return manager.disable_execution()
+    async def ssh_disable_execution(connection_id: str | None = None):
+        try:
+            return manager.disable_execution(connection_id)
+        except SshConnectionError as error:failure(error)
 
     @app.get('/v1/ssh/aliases')
     async def ssh_aliases():
@@ -509,6 +536,7 @@ def register(app, monitor):
 
     @app.post('/v1/ssh/connect')
     async def ssh_connect(request: Request):
+        idle()
         data = await body(request)
         if set(data) - {'target', 'port', 'password'} or not isinstance(data.get('target'), str) or not data['target']:
             raise HTTPException(400, 'Enter user@hostname or an SSH alias')

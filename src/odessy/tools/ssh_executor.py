@@ -14,30 +14,60 @@ from odessy.authority.redaction import redact_text
 from odessy.ssh.identity import SshHost, read_identity, ssh_argv
 
 _active = None
+_connections = {}
 
 
 def current():
     return _active
 
 
+def connections():
+    return tuple(c for c in _connections.values() if not c.revoked)
+
+
+def owns_lease(lease):
+    return lease is not None and any(c.lease is lease for c in connections())
+
+
 def select(connection):
-    global _active
-    if _active is not None:
+    if current() is not None:
         raise PermissionError('Disconnect the previous SSH execution target first.')
+    add(connection)
+
+
+def add(connection):
+    global _active
+    if connection.target in _connections:
+        raise PermissionError('Reconnect this SSH device before enabling commands again.')
+    _connections[connection.target] = connection
     _active = connection
 
 
-def clear():
+def disconnect(connection_id):
     global _active
-    connection, _active = _active, None
-    if connection is not None:
-        connection.revoked = True
-        for process in tuple(connection.processes):
-            if process.returncode is None:
-                try:
-                    process.kill()
-                except ProcessLookupError:
-                    pass
+    connection = next((c for c in connections() if c.connection_id == connection_id), None)
+    if connection is None:
+        raise PermissionError('SSH connection no longer exists. Refresh the device list.')
+    _connections.pop(connection.target, None)
+    connection.revoked = True
+    for process in tuple(connection.processes):
+        if process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+    if connection.lease is not None:
+        close = getattr(connection.lease, 'close', None)
+        if close is not None:
+            close()
+    if _active is connection:
+        _active = next(reversed(_connections.values()), None)
+
+
+def clear():
+    for connection in connections():
+        disconnect(connection.connection_id)
+
 
 
 @dataclass
@@ -54,8 +84,12 @@ class SshExecutionConnection:
 
     connection_id: str = field(default_factory=lambda: uuid4().hex, init=False)
 
+    @property
+    def target(self):
+        return f'{self.host.alias}:{self.host.port}' if '@' in self.host.alias or self.host.port != 22 else self.host.alias
+
     def public(self):
-        return {'target': self.host.alias, 'name': self.name, 'port': self.host.port,
+        return {'target': self.target, 'alias': self.host.alias, 'name': self.name, 'port': self.host.port,
                 'fingerprint': self.fingerprint, 'execution': not self.revoked,
                 'connection_id': self.connection_id,
                 'platform': 'POSIX shell', 'sandbox': 'none', 'temporary': True}
@@ -89,7 +123,7 @@ class SshServer:
 
     def preflight(self):
         c = self.connection
-        if current() is not c or c.revoked:
+        if _connections.get(c.target) is not c or c.revoked:
             raise PermissionError('SSH target disconnected or changed. Reconnect and review again.')
         if c.lease is not None and not c.lease.active:
             raise PermissionError('SSH password expired. Reconnect before running commands.')
@@ -194,7 +228,40 @@ class SshServer:
                 return redact_text(text)
             result = {'status': status, 'exit_code': process.returncode,
                       'stdout': output(buffers[0]), 'stderr': output(buffers[1]),
-                      'truncated': any(truncated) or any(len(data) > 32768 for data in buffers), 'origin': 'ssh', 'target': c.host.alias,
+                      'truncated': any(truncated) or any(len(data) > 32768 for data in buffers), 'origin': 'ssh', 'target': c.target,
                       'port': c.host.port,
                       'cancellation': 'SSH channel closes on Stop; remote descendant termination is not guaranteed.'}
             return SimpleNamespace(structured_content=result, is_error=status != 'ok')
+
+
+class SshFleetServer:
+    prefix = ''
+
+    def resolve(self, arguments):
+        target = arguments.get('target')
+        available = connections()
+        if target is None and len(available) == 1:
+            return available[0]
+        if not isinstance(target, str) or not target:
+            raise PermissionError('Name the SSH device in target. Never guess between devices.')
+        connection = _connections.get(target)
+        if connection is None or connection.revoked:
+            raise PermissionError('SSH device is disconnected or command access is disabled: ' + target)
+        return connection
+
+    def execution_identity(self, arguments):
+        connection = self.resolve(arguments)
+        server = connection.server()
+        server.preflight()
+        return {'host': connection.target, **server.config.target_metadata}
+
+    async def list_tools(self):
+        from odessy.tools.tool_contracts import TOOL_REQUEST_SCHEMAS, tool_description
+        return [SimpleNamespace(name='ssh.run', description=tool_description('ssh.run'),
+                                inputSchema=TOOL_REQUEST_SCHEMAS['ssh.run'])]
+
+    async def call_tool(self, name, arguments, *, before_dispatch=None):
+        connection = self.resolve(arguments)
+        server = connection.server()
+        values = {key: value for key, value in arguments.items() if key != 'target'}
+        return await server.call_tool(name, values, before_dispatch=before_dispatch)
