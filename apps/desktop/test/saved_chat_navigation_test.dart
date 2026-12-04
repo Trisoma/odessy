@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odessy_client/odessy_client.dart';
 import 'package:odessy_desktop/app/app.dart';
+import 'package:odessy_desktop/features/workspaces/controllers/project_catalog_controller.dart';
 import 'package:odessy_desktop/features/conversation/presentation/conversation.dart';
 import 'tastecode_wired_test.dart' show WiredCaptureApi, CaptureProjects;
 import 'component_settings_test.dart' show SavedComponents;
@@ -64,19 +65,22 @@ Future<void> capture(WidgetTester tester, String name) async {
   });
 }
 
-Future<SavedChatApi> mount(WidgetTester tester, {bool readOnly = false}) async {
+Future<SavedChatApi> mount(WidgetTester tester,
+    {bool readOnly = false,
+    SavedChatApi? suppliedApi,
+    CaptureProjects? projectStore}) async {
   tester.view.physicalSize = const Size(1440, 1000);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   await loadCaptureFonts();
-  final api = SavedChatApi();
+  final api = suppliedApi ?? SavedChatApi();
   if (readOnly) api.wire.engine = 'harness';
   await tester.pumpWidget(RepaintBoundary(
       key: captureKey,
       child: OdessyApp(
           api: api,
-          projectStore: CaptureProjects(),
+          projectStore: projectStore ?? CaptureProjects(),
           setupBackend: SavedComponents())));
   await tester.pumpAndSettle();
   return api;
@@ -87,7 +91,55 @@ Future<void> showSaved(WidgetTester t) async {
   await t.pumpAndSettle();
 }
 
+class SidebarChatApi extends SavedChatApi {
+  static const otherId = '8f907a6d6aaa4acc820e5b5671d49ffc';
+  @override
+  Future<Session> createSession() => snapshot('demo');
+  @override
+  Future<Session> snapshot(String sid) async => Session(sid,
+      conversationId: sid == otherId ? cid : null,
+      messages: const [ChatMessage('user', 'Check the lab')],
+      selectedProfile: 'local');
+  @override
+  Future<SessionDirectoryPage> listSessions(
+          {int limit = 50, int offset = 0}) async =>
+      SessionDirectoryPage.fromJson({
+        'service_instance_id': 'a' * 32,
+        'sessions': [
+          for (final id in ['demo', otherId])
+            {
+              'id': id,
+              'engine': 'legacy',
+              'selected_profile': 'local',
+              'running': false
+            }
+        ],
+        'next_offset': null
+      });
+}
+
 void main() {
+  testWidgets('live chats have readable labels and saved chats appear once',
+      (t) async {
+    final store = CaptureProjects()..value = ProjectCatalogSnapshot([], 0);
+    await mount(t, suppliedApi: SidebarChatApi(), projectStore: store);
+    final active = find.byKey(const ValueKey('live-chat-demo'));
+    final other =
+        find.byKey(const ValueKey('live-chat-${SidebarChatApi.otherId}'));
+    expect(find.descendant(of: active, matching: find.text('Check the lab')),
+        findsOneWidget);
+    expect(find.descendant(of: other, matching: find.text('Chat')),
+        findsOneWidget);
+    expect(find.text(SidebarChatApi.otherId), findsNothing);
+    await t.tap(other);
+    await t.pumpAndSettle();
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await t.pumpAndSettle();
+    expect(other, findsNothing);
+    expect(find.text('Saved boat'), findsOneWidget);
+    expect(active, findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('saved chat click enters conversation directly without replay',
       (t) async {
     final api = await mount(t);

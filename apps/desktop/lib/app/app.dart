@@ -1708,7 +1708,11 @@ class _OdessyAppState extends State<OdessyApp> {
             contentPadding: const EdgeInsets.symmetric(horizontal: 12),
             visualDensity: const VisualDensity(vertical: -1),
             selected: controller.session?.id == row.id,
-            title: Text(row.id, maxLines: 1, overflow: TextOverflow.ellipsis),
+            key: ValueKey('live-chat-${row.id}'),
+            title: Text(controller.sessionLabel(row.id),
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text(row.selectedProfile,
+                maxLines: 1, overflow: TextOverflow.ellipsis),
             trailing: row.running ? const Icon(Icons.circle, size: 8) : null,
             onTap: row.running ||
                     controller.busy ||
@@ -1742,6 +1746,11 @@ class _OdessyAppState extends State<OdessyApp> {
                                 ? null
                                 : () => _openSavedConversation(chat.id)));
         final saved = basics.conversations.where((r) => !r.archived).toList();
+        final savedIds = basics.conversations.map((chat) => chat.id).toSet();
+        final live = c.filteredSessions
+            .where((row) =>
+                !savedIds.contains(controller.savedConversationFor(row.id)))
+            .toList();
         return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1835,7 +1844,7 @@ class _OdessyAppState extends State<OdessyApp> {
                                         child: const Text(
                                             'Copy label to saved project'))
                                   ])),
-                      for (final row in c.filteredSessions.where((r) =>
+                      for (final row in live.where((r) =>
                           c.matches(project) &&
                           project.sessionIds.contains(r.id)))
                         sessionLink(row),
@@ -1845,10 +1854,10 @@ class _OdessyAppState extends State<OdessyApp> {
                     padding: const EdgeInsets.all(12), child: Text(c.error!)),
               heading('Recent'),
               for (final chat in saved.take(12)) savedLink(chat, nested: false),
-              for (final row in c.filteredSessions.where((r) => !c.records
+              for (final row in live.where((r) => !c.records
                   .any((p) => c.matches(p) && p.sessionIds.contains(r.id))))
                 sessionLink(row),
-              if (saved.isEmpty && c.filteredSessions.isEmpty)
+              if (saved.isEmpty && live.isEmpty)
                 const Padding(
                     padding: EdgeInsets.all(12),
                     child:

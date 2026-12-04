@@ -81,7 +81,25 @@ class DesktopSession extends ChangeNotifier {
   Timer? _retry;
   int get lastEvent =>
       session?.events.fold<int>(0, (n, e) => e.id > n ? e.id : n) ?? 0;
+  final _chatLabels = <String, ({String? conversationId, String title})>{};
+
+  String sessionLabel(String sid) => _chatLabels[sid]?.title ?? 'Chat';
+  String? savedConversationFor(String sid) => _chatLabels[sid]?.conversationId;
+
   void _notify() {
+    final current = session;
+    if (current != null) {
+      final prompts = current.messages.where((m) => m.role == 'user');
+      final text = prompts.isEmpty
+          ? ''
+          : prompts.first.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      _chatLabels[current.id] = (
+        conversationId: current.conversationId,
+        title: text.isEmpty
+            ? 'New chat'
+            : String.fromCharCodes(text.runes.take(80)),
+      );
+    }
     if (!_disposed) notifyListeners();
   }
 
@@ -432,6 +450,7 @@ class DesktopSession extends ChangeNotifier {
       }
     }
     _ownedSessions.clear();
+    _chatLabels.clear();
     previous.close();
     if (_disposed || transition != _epoch) {
       next.close();
