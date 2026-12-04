@@ -361,3 +361,20 @@ still require the keyboard or authenticated UI.
 
 Monitoring continues to describe the latest selected monitoring target. It does
 not enumerate all command grants and is not evidence of their execution status.
+
+## Third-party plugin marketplace
+
+The authenticated local transport exposes read-only `GET /v1/plugins`,
+`GET /v1/plugins/catalog?q=...`, and
+`GET /v1/plugins/details?name=...&version=...`. Catalog responses contain `items`,
+`source`, `source_label`, and the pinned `runtime`. Detail metadata includes
+`installable`, `compatibility`, `required_runtime`, and `license`. Catalog and
+index version selection alone never imply runtime compatibility.
+
+`POST /v1/plugins` takes exactly `name`, `version`, and `action` (`install`,
+`enable`, or `disable`). Only an explicit confirmed controller command calls this
+route. Installation is not retried automatically. The returned inventory is the
+active profile projection, including each managed bundle's enabled state.
+Changes affect newly opened Harness sessions; running sessions retain their
+loaded bundles. Missing capability remains visibly unavailable in demo/offline
+mode. See [Plugins](../plugins.md) for the current supported bundle and limits.

@@ -52,6 +52,14 @@ Stream<SessionEvent> decodeEvents(Stream<String> chunks) async* {
   }
 }
 
+/// Native DSH catalog and explicit profile mutations; never retries writes.
+abstract interface class PluginsApi {
+  Future<Json> pluginCatalog(String query);
+  Future<Json> pluginDetails(String name, String version);
+  Future<Json> pluginInventory();
+  Future<Json> mutatePlugin(String name, String version, String action);
+}
+
 abstract class OdessyApi {
   bool get isDemo;
   String get identity;
@@ -338,6 +346,7 @@ class LocalApi
     implements
         OdessyApi,
         AgentBasicsConnection,
+        PluginsApi,
         SessionDirectoryApi,
         WorkspaceInspectorApi,
         WorkspaceAttachmentApi,
@@ -382,6 +391,22 @@ class LocalApi
     }
     _http.connectionTimeout = const Duration(seconds: 5);
   }
+
+  @override
+  Future<Json> pluginCatalog(String query) =>
+      _json('/v1/plugins/catalog?q=${Uri.encodeQueryComponent(query)}');
+  @override
+  Future<Json> pluginDetails(String name, String version) => _json(
+      '/v1/plugins/details?name=${Uri.encodeQueryComponent(name)}&version=${Uri.encodeQueryComponent(version)}');
+  @override
+  Future<Json> pluginInventory() => _json('/v1/plugins');
+  @override
+  Future<Json> mutatePlugin(String name, String version, String action) =>
+      _json(
+          '/v1/plugins',
+          'POST',
+          {'name': name, 'version': version, 'action': action},
+          const Duration(seconds: 90));
 
   final Uri base;
   final String _token;

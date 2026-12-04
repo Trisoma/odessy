@@ -178,6 +178,8 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
         raise ValueError('Bearer token must be a nonempty string')
     from odessy.monitoring.api import register as register_monitoring
     register_monitoring(app, monitoring)
+    from odessy.runtime_backends.harness.marketplace.api import register as register_marketplace
+    register_marketplace(app)
     app.state.monitoring = monitoring
     from .ssh_connections import register as register_ssh_connections
     register_ssh_connections(app, monitoring)

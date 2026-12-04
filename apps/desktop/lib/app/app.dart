@@ -1,3 +1,4 @@
+import '../features/plugins/presentation/plugins_page.dart';
 import 'voyage_backdrop.dart';
 import 'window_theme.dart';
 import '../features/shell/presentation/app_icon_rail.dart';
@@ -1451,6 +1452,7 @@ class _OdessyAppState extends State<OdessyApp> {
                             Expanded(
                                 child: switch (page) {
                               'Device details' => _devicePage(),
+                              'Plugins' => PluginsPage(api: controller.api),
                               'Jobs' => JobsPage(controller: jobs),
                               'Handoffs' => HandoffPage(controller: handoffs),
                               'Saved conversation' => SavedChatView(
@@ -1760,6 +1762,11 @@ class _OdessyAppState extends State<OdessyApp> {
                     ['Devices', 'Monitor', 'Device details'].contains(page),
                 onTap: () => _navigate('Devices')),
             SidebarDestination(
+                label: 'Plugins',
+                icon: Icons.extension_outlined,
+                selected: page == 'Plugins',
+                onTap: () => _navigate('Plugins')),
+            SidebarDestination(
                 label: 'Jobs',
                 icon: Icons.work_outline,
                 selected: page == 'Jobs',
@@ -1825,6 +1832,11 @@ class _OdessyAppState extends State<OdessyApp> {
                 icon: Icons.insights_outlined,
                 selected: page == 'Activity & usage',
                 onTap: () => _navigate('Activity & usage')),
+            SidebarDestination(
+                label: 'Plugins',
+                icon: Icons.extension_outlined,
+                selected: page == 'Plugins',
+                onTap: () => _navigate('Plugins')),
             SidebarDestination(
                 label: 'Jobs',
                 icon: Icons.work_outline,
