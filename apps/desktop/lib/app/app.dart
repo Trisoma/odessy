@@ -1,6 +1,7 @@
 import 'voyage_backdrop.dart';
 import 'window_theme.dart';
 import '../features/shell/presentation/app_icon_rail.dart';
+import '../features/shell/presentation/sidebar_toggle_icon.dart';
 import '../features/history/controllers/basics_controller.dart';
 import '../features/history/presentation/basics_page.dart';
 import '../features/history/presentation/saved_chat.dart';
@@ -1223,11 +1224,7 @@ class _OdessyAppState extends State<OdessyApp> {
                             onPressed: narrow
                                 ? () => scaffoldKey.currentState?.openDrawer()
                                 : _toggleSidebar,
-                            icon: Icon(
-                                showSidebar
-                                    ? Icons.view_sidebar
-                                    : Icons.view_sidebar_outlined,
-                                size: 18));
+                            icon: const SidebarToggleIcon());
 
                     return Scaffold(
                         key: scaffoldKey,
@@ -1240,8 +1237,7 @@ class _OdessyAppState extends State<OdessyApp> {
                                       tooltip: 'Close navigation menu',
                                       onPressed: () => scaffoldKey.currentState
                                           ?.closeDrawer(),
-                                      icon: const Icon(Icons.view_sidebar,
-                                          size: 18),
+                                      icon: const SidebarToggleIcon(),
                                     )),
                                 Expanded(child: _sidebar(context))
                               ]))
@@ -1745,7 +1741,7 @@ class _OdessyAppState extends State<OdessyApp> {
           destinations: [
             SidebarDestination(
                 label: 'Assistant',
-                icon: Icons.chat_bubble_outline,
+                icon: Icons.sailing_outlined,
                 selected: page == 'Conversation',
                 onTap: () => _navigate('Conversation')),
             SidebarDestination(

@@ -178,7 +178,10 @@ void main() {
     expect(surface.weightOf(OdessyTexture.sea), 0);
     expect(find.descendant(of: button, matching: find.byType(AnimatedSwitcher)),
         findsNothing);
-    expect(find.byIcon(Icons.sailing_outlined), findsOneWidget);
+    expect(
+        find.descendant(
+            of: button, matching: find.byIcon(Icons.sailing_outlined)),
+        findsOneWidget);
   });
 
   testWidgets('header trim uses the reference finish without moving content',
@@ -292,7 +295,10 @@ void main() {
         1);
     expect(tester.widget<IconButton>(button).tooltip, 'Use Odyssey');
     expect(helmet, findsNothing);
-    expect(find.byIcon(Icons.sailing_outlined), findsOneWidget);
+    expect(
+        find.descendant(
+            of: button, matching: find.byIcon(Icons.sailing_outlined)),
+        findsOneWidget);
     expect(Theme.of(tester.element(button)).colorScheme.surface,
         const Color(0xff1a1714));
     await tester.tap(button);
