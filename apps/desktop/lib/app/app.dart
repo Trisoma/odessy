@@ -1256,6 +1256,7 @@ class _OdessyAppState extends State<OdessyApp> {
                                 key: const Key('project-chat-sidebar'),
                                 width: constraints.maxWidth >= 1280 ? 296 : 256,
                                 child: GlassSurface(
+                                    satin: true,
                                     radius: 0,
                                     reduceTransparency:
                                         preferences.value.reduceTransparency,
