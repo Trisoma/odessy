@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/pixel_boat.dart';
 import 'preferences/desktop_preferences.dart';
 import 'theme.dart';
 
@@ -69,7 +70,7 @@ class VoyageIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (theme != DesktopTheme.trojan) {
-      return const Icon(Icons.sailing_outlined, size: 20);
+      return PixelBoat(size: 22, color: IconTheme.of(context).color);
     }
     return CustomPaint(
       size: const Size.square(20),

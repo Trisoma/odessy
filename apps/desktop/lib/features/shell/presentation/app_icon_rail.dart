@@ -52,7 +52,12 @@ class AppIconRail extends StatelessWidget {
                     FocusManager.instance.applyFocusChangesIfNeeded();
                     item.onTap!();
                   },
-            icon: Icon(item.icon, size: 21)));
+            icon: item.label == 'Assistant'
+                ? Builder(
+                    builder: (context) => ExcludeSemantics(
+                        child: PixelBoat(
+                            size: 26, color: IconTheme.of(context).color)))
+                : Icon(item.icon, size: 21)));
   }
 
   @override

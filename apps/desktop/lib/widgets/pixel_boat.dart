@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 
 class PixelBoat extends StatelessWidget {
-  const PixelBoat({super.key, this.size = 22});
+  const PixelBoat({super.key, this.size = 22, this.color});
   final double size;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -11,7 +12,8 @@ class PixelBoat extends StatelessWidget {
       child: SizedBox.square(
           dimension: size,
           child: CustomPaint(
-              painter: _BoatPainter(Theme.of(context).colorScheme.primary))));
+              painter: _BoatPainter(
+                  color ?? Theme.of(context).colorScheme.primary))));
 }
 
 class _BoatPainter extends CustomPainter {

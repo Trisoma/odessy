@@ -1,3 +1,4 @@
+import 'package:odessy_desktop/widgets/pixel_boat.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -69,7 +70,7 @@ void main() {
     expect(
         find.descendant(
             of: find.byKey(const ValueKey('nav-Assistant')),
-            matching: find.byIcon(Icons.sailing_outlined)),
+            matching: find.byType(PixelBoat)),
         findsOneWidget);
     expect(find.byTooltip('Chat'), findsOneWidget);
     expect(find.text('Odessy is online'), findsNothing);
