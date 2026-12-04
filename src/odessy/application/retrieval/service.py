@@ -3,9 +3,10 @@
 Only user-selected relative paths inside the live authorized workspace are indexed.
 Ingest reads through the trusted ``read_context_file`` callback (existing inspector
 hooks, sensitive-path, symlink and authority checks), stores bounded line-aligned
-chunks, and searches them with SQLite FTS5 when available, else a deterministic
-lexical rank. Retrieved text is untrusted data: it carries citations and scores,
-never grants, and nothing here executes or exports a file.
+chunks, and searches them in tiers: every query term, then any term, then a
+full-project substring search served by a trigram index. FTS5 serves every tier when
+available. Retrieved text is untrusted data: it carries citations and scores, never
+grants, and nothing here executes or exports a file.
 """
 from __future__ import annotations
 
@@ -26,6 +27,8 @@ CHUNK_CHARS = 2000
 OVERLAP_CHARS = 200
 MAX_QUERY = 512
 MAX_LIMIT = 10
+MAX_QUERY_TERMS = 16
+MAX_SUBSTRING_TERMS = 32
 
 ALLOWED_SUFFIXES = frozenset({
     '.md', '.markdown', '.txt', '.py', '.dart', '.ts', '.tsx', '.js', '.jsx',
@@ -114,13 +117,148 @@ def _chunks(text):
     return chunks
 
 
-def _terms(query):
-    return [term.casefold() for term in re.split(r'\s+', query) if term][:16]
+#: Words that carry no retrieval signal in a natural-language question. Requiring
+#: them with ``AND`` is what made a question like "where is the token validated"
+#: return nothing: the document has to contain "where" and "the" too.
+QUERY_STOPWORDS = frozenset({
+    'a', 'an', 'and', 'any', 'are', 'as', 'at', 'be', 'by', 'can', 'did', 'do',
+    'does', 'for', 'from', 'has', 'have', 'how', 'i', 'if', 'in', 'into', 'is', 'it',
+    'its', 'me', 'my', 'of', 'on', 'or', 'should', 'so', 'than', 'that', 'the',
+    'their', 'them', 'then', 'there', 'these', 'this', 'to', 'was', 'we', 'were',
+    'what', 'when', 'where', 'which', 'who', 'why', 'will', 'with', 'would', 'you',
+    'your',
+})
+
+_WORD = re.compile(r'[A-Za-z0-9_]+')
+#: Letters and digits in any script that is not already covered above. Cyrillic,
+#: Arabic, Greek and the rest tokenize as ordinary words, but the ASCII pattern
+#: drops them, so a query in those scripts used to search for nothing at all.
+_SCRIPT_WORD = re.compile(r'[^\W_]+')
+#: Contiguous CJK text is one FTS5 token, so a whole sentence quoted as one phrase
+#: can never match, and a bigram only matches tokens it begins. Overlapping
+#: bigrams still carry meaning for the unambiguous character pairs; the trigram
+#: index covers the mid-line case that quoting cannot reach.
+_CJK_RUN = re.compile(r'[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]+')
 
 
-def _fts_match(query):
-    quoted = ['"' + term.replace('"', '""') + '"' for term in _terms(query)]
-    return ' AND '.join(quoted) if quoted else ''
+def _split_identifier(word):
+    """``authorizeBatch`` yields itself plus ``authorize`` and ``batch``.
+
+    The tokenizer keeps ``AgentLoop`` as one token, so a query for ``agent`` only
+    finds it through the prefix marker in :func:`_fts_literal`.
+    """
+    parts = [part for part in re.split(r'_|(?<=[a-z0-9])(?=[A-Z])', word) if part]
+    return [word, *parts] if len(parts) > 1 else [word]
+
+
+def query_terms(query):
+    """Searchable terms from a natural-language question, in priority order.
+
+    Stopwords are dropped, identifiers are split, CJK runs become overlapping
+    bigrams, and words in other scripts are kept as written. A term shorter than
+    two characters is noise unless it is a single ideograph.
+    """
+    terms, seen = [], set()
+
+    def add(candidate):
+        term = candidate.casefold()
+        if term in seen or len(terms) >= MAX_QUERY_TERMS:
+            return
+        if len(term) < 2 and not _CJK_RUN.fullmatch(term):
+            return
+        seen.add(term)
+        terms.append(term)
+
+    for word in _WORD.findall(query):
+        if word.casefold() in QUERY_STOPWORDS:
+            continue
+        for part in _split_identifier(word):
+            if part.casefold() not in QUERY_STOPWORDS:
+                add(part)
+    for word in _SCRIPT_WORD.findall(query):
+        if _CJK_RUN.search(word) or word.casefold() in QUERY_STOPWORDS:
+            continue
+        add(word)
+    for run in _CJK_RUN.findall(query):
+        if len(run) == 1:
+            add(run)
+            continue
+        for index in range(len(run) - 1):
+            add(run[index:index + 2])
+    return terms
+
+
+def _cjk_windows(query):
+    """Three-character windows for the indexed substring tier.
+
+    A question usually continues past the text it asks about ("令牌校验在哪里"
+    versus "令牌校验发生"), so the whole run is not a substring of the document.
+    Overlapping trigrams are the smallest window the trigram index can serve.
+    """
+    windows, seen = [], set()
+    for run in _CJK_RUN.findall(query):
+        if len(run) >= 3:
+            candidates = (run[index:index + 3] for index in range(len(run) - 2))
+        elif len(run) == 2:
+            candidates = (run,)
+        else:
+            continue
+        for window in candidates:
+            if window not in seen:
+                seen.add(window)
+                windows.append(window)
+    return windows
+
+
+def _substring_terms(query, terms):
+    """Literal patterns for the substring tier: CJK windows plus named terms.
+
+    Longer CJK runs become trigram windows. Two-character queries are kept
+    for the fallback scan because the trigram index cannot match them.
+    """
+    patterns = [term for term in terms if not _CJK_RUN.fullmatch(term)]
+    for window in _cjk_windows(query):
+        if window not in patterns:
+            patterns.append(window)
+    return patterns[:MAX_SUBSTRING_TERMS]
+
+
+def _fts_literal(term):
+    """One safe FTS5 token, or ``''``.
+
+    Quoting plus a fixed character set is what makes a hostile query harmless: a
+    term cannot introduce an operator, a quote or a parenthesis. Every term also
+    gets the prefix marker, so ``agent`` matches the single ``agentloop`` token,
+    a Cyrillic word matches its inflected forms, and a CJK bigram matches the
+    tokens it begins.
+    """
+    safe = ''.join(char for char in term.casefold() if char.isalnum() or char == '_')
+    if not safe:
+        return ''
+    return f'"{safe}"*'
+
+
+def _fts_match(terms, *, require_all):
+    literals = [literal for literal in map(_fts_literal, terms) if literal]
+    return (' AND ' if require_all else ' OR ').join(literals)
+
+
+def _merged(tiers, limit):
+    """Chunks from the first tier that has them, then any the later tiers add.
+
+    Scores come from different rankers, so they are only comparable inside one
+    tier; ordering stays tier-first until a single fusion ranker replaces this.
+    """
+    seen, merged = set(), []
+    for tier in tiers:
+        for row, score in tier:
+            if row['id'] in seen:
+                continue
+            seen.add(row['id'])
+            merged.append((row, score))
+            if len(merged) >= limit:
+                return merged
+    return merged
 
 
 class RetrievalService:
@@ -134,6 +272,7 @@ class RetrievalService:
         self.session_conversation = session_conversation
         self.clock = clock
         self._fts = None
+        self._trigram = None
 
     # -- helpers ---------------------------------------------------------
 
@@ -182,9 +321,36 @@ class RetrievalService:
                 self._fts = False
         return self._fts
 
+    def _trigram_available(self, db):
+        """Create and populate the index together, including on database upgrades."""
+        if self._trigram is False:
+            return False
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                      "AND name = 'retrieval_chunks_trigram'").fetchone():
+            self._trigram = True
+            return True
+        try:
+            db.execute("CREATE VIRTUAL TABLE retrieval_chunks_trigram "
+                       "USING fts5(chunk_id UNINDEXED, project_id UNINDEXED, "
+                       "document_id UNINDEXED, text, tokenize='trigram')")
+        except sqlite3.OperationalError as exc:
+            if 'no such module' not in str(exc) and 'no such tokenizer' not in str(exc):
+                raise
+            self._trigram = False
+            return False
+        db.execute('INSERT INTO retrieval_chunks_trigram '
+                   '(chunk_id, project_id, document_id, text) '
+                   'SELECT c.id, d.project_id, c.document_id, c.text '
+                   'FROM retrieval_chunks c JOIN retrieval_documents d ON d.id = c.document_id')
+        self._trigram = True
+        return True
+
     def _drop_index(self, db, document_id):
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='retrieval_chunks_fts'").fetchone():
             db.execute('DELETE FROM retrieval_chunks_fts WHERE document_id = ?',
+                       (document_id,))
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='retrieval_chunks_trigram'").fetchone():
+            db.execute('DELETE FROM retrieval_chunks_trigram WHERE document_id = ?',
                        (document_id,))
 
     # -- documents -------------------------------------------------------
@@ -249,6 +415,7 @@ class RetrievalService:
                         len(chunks), None, size, now,
                         existing['created_at'] if existing else now, now))
             self._fts_available(db)
+            self._trigram_available(db)
             for chunk in chunks:
                 cursor = db.execute(
                     'INSERT INTO retrieval_chunks '
@@ -258,6 +425,10 @@ class RetrievalService:
                      chunk['chars'], source_hash, chunk['text']))
                 if self._fts:
                     db.execute('INSERT INTO retrieval_chunks_fts '
+                               '(chunk_id, project_id, document_id, text) VALUES (?,?,?,?)',
+                               (cursor.lastrowid, project_id, document_id, chunk['text']))
+                if self._trigram:
+                    db.execute('INSERT INTO retrieval_chunks_trigram '
                                '(chunk_id, project_id, document_id, text) VALUES (?,?,?,?)',
                                (cursor.lastrowid, project_id, document_id, chunk['text']))
             return self._wire(db.execute('SELECT * FROM retrieval_documents WHERE id = ?',
@@ -319,6 +490,58 @@ class RetrievalService:
 
     # -- retrieval -------------------------------------------------------
 
+    def _fts_rows(self, db, project_id, terms, *, require_all, limit):
+        """Chunks matching every term, or any of them, best BM25 first."""
+
+        match = _fts_match(terms, require_all=require_all)
+        if not match:
+            return []
+        rows = db.execute(
+            'SELECT c.*, d.path AS path, d.source_hash AS document_hash, '
+            'bm25(retrieval_chunks_fts) AS rank '
+            'FROM retrieval_chunks_fts '
+            'JOIN retrieval_chunks c ON c.id = retrieval_chunks_fts.chunk_id '
+            'JOIN retrieval_documents d ON d.id = c.document_id '
+            "WHERE retrieval_chunks_fts MATCH ? AND d.status = 'ready' "
+            'AND d.project_id = ? ORDER BY rank, d.path, c.start_line LIMIT ?',
+            (match, project_id, limit * 4)).fetchall()
+        return [(row, -float(row['rank'])) for row in rows]
+
+    def _substring_rows(self, db, project_id, patterns, *, limit):
+        """Full-project substring hits, served by the trigram index when present.
+
+        A capped row scan is what hid a Chinese match in a large project. The
+        trigram MATCH query covers every ready chunk; the fallback scan reads the
+        whole project, which ``MAX_PROJECT_BYTES`` bounds, instead of a prefix.
+        """
+        if not patterns:
+            return []
+        if self._trigram and all(len(pattern) >= 3 for pattern in patterns):
+            # MATCH uses the trigram index; quoting keeps each pattern literal.
+            match = ' OR '.join('"' + pattern.replace('"', '""') + '"' for pattern in patterns)
+            rows = db.execute(
+                'SELECT c.*, d.path AS path, d.source_hash AS document_hash '
+                'FROM retrieval_chunks_trigram t '
+                'JOIN retrieval_chunks c ON c.id = t.chunk_id '
+                'JOIN retrieval_documents d ON d.id = c.document_id '
+                "WHERE d.project_id = ? AND d.status = 'ready' AND t.text MATCH ?",
+                (project_id, match)).fetchall()
+        else:
+            rows = db.execute(
+                'SELECT c.*, d.path AS path, d.source_hash AS document_hash '
+                'FROM retrieval_chunks c JOIN retrieval_documents d ON d.id = c.document_id '
+                "WHERE d.project_id = ? AND d.status = 'ready'",
+                (project_id,)).fetchall()
+        needles = [pattern.casefold() for pattern in patterns]
+        found = []
+        for row in rows:
+            lowered = row['text'].casefold()
+            hits = sum(lowered.count(needle) for needle in needles)
+            if hits:
+                found.append((row, float(hits)))
+        found.sort(key=lambda item: (-item[1], item[0]['path'], item[0]['start_line']))
+        return found[:limit * 4]
+
     def retrieve(self, project_id, query, *, limit=5):
         if not isinstance(query, str):
             raise Invalid('query must be a string')
@@ -334,35 +557,22 @@ class RetrievalService:
             stale = [row['id'] for row in db.execute(
                 "SELECT id FROM retrieval_documents WHERE project_id = ? AND status != 'ready'",
                 (project_id,))]
-            if self._fts_available(db):
-                match = _fts_match(query)
-                rows = db.execute(
-                    'SELECT c.*, d.path AS path, d.source_hash AS document_hash, '
-                    'bm25(retrieval_chunks_fts) AS rank '
-                    'FROM retrieval_chunks_fts '
-                    'JOIN retrieval_chunks c ON c.id = retrieval_chunks_fts.chunk_id '
-                    'JOIN retrieval_documents d ON d.id = c.document_id '
-                    "WHERE retrieval_chunks_fts MATCH ? AND d.status = 'ready' "
-                    'AND d.project_id = ? ORDER BY rank, d.path, c.start_line LIMIT ?',
-                    (match, project_id, limit * 4)).fetchall()
-                found = [(row, -float(row['rank'])) for row in rows]
-            else:
-                rows = db.execute(
-                    'SELECT c.*, d.path AS path, d.source_hash AS document_hash '
-                    'FROM retrieval_chunks c JOIN retrieval_documents d ON d.id = c.document_id '
-                    "WHERE d.project_id = ? AND d.status = 'ready' LIMIT 2000",
-                    (project_id,)).fetchall()
-                terms = _terms(query)
-                found = []
-                for row in rows:
-                    lowered = row['text'].casefold()
-                    hits = sum(lowered.count(term) for term in terms)
-                    if hits:
-                        found.append((row, float(hits)))
-                found.sort(key=lambda item: (-item[1], item[0]['path'], item[0]['start_line']))
-                found = found[:limit * 4]
+            terms = query_terms(query)
+            patterns = _substring_terms(query, terms)
+            tiers = []
+            if self._fts_available(db) and terms:
+                # Every term first, so an exact multi-word hit outranks a loose one;
+                # then any term, which is what a question in ordinary prose needs.
+                tiers.append(self._fts_rows(db, project_id, terms, require_all=True,
+                                            limit=limit))
+                tiers.append(self._fts_rows(db, project_id, terms, require_all=False,
+                                            limit=limit))
+            # Then the raw text: the only tier that sees a CJK substring in the
+            # middle of a run, and the whole project rather than a row prefix.
+            tiers.append(self._substring_rows(db, project_id, patterns, limit=limit))
+            found = _merged(tiers, limit)
             citations = []
-            for row, score in found[:limit]:
+            for row, score in found:
                 citations.append({'document_id': row['document_id'], 'path': row['path'],
                                   'start_line': row['start_line'], 'end_line': row['end_line'],
                                   'source_hash': row['source_hash'], 'text': row['text'],
@@ -370,6 +580,14 @@ class RetrievalService:
             return {'citations': citations, 'stale_document_ids': stale}
 
         with self.store.connection() as db:
+            if self._trigram is not False and not db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name = 'retrieval_chunks_trigram'"
+            ).fetchone():
+                with db:
+                    db.execute('BEGIN IMMEDIATE')
+                    self._trigram_available(db)
+            elif self._trigram is None:
+                self._trigram = True
             return work(db)
 
     def forget_conversation(self, conversation_id):
