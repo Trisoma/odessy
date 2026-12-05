@@ -97,6 +97,15 @@ def test_a_different_model_is_not_comparable() -> None:
     assert result["status"] == "pass"
 
 
+def test_a_different_turn_mode_is_not_comparable() -> None:
+    """The baseline stores `mode`; a run's metadata calls it `turn_mode`."""
+
+    base = baseline_from(summary(commands=1.0))
+
+    with pytest.raises(NotComparable, match="turn mode changed"):
+        compare(summary(commands=1.0), {**METADATA, "turn_mode": "text"}, base)
+
+
 def test_a_case_that_always_passed_and_now_always_fails_is_reported() -> None:
     base = baseline_from(summary(commands=1.0))
     base["per_case"] = {"commands": {"commands-git": {"passed": 3, "graded": 3}}}

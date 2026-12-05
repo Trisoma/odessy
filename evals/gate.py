@@ -110,8 +110,13 @@ def compare(
         )
 
     if not allow_model_change:
-        for field, label in (("model", "model"), ("backend", "backend"), ("mode", "mode")):
-            was, now = baseline.get(field), metadata.get(field)
+        # The baseline stores `mode`; a run's metadata calls the same thing `turn_mode`.
+        for stored, current, label in (
+            ("model", "model", "model"),
+            ("backend", "backend", "backend"),
+            ("mode", "turn_mode", "turn mode"),
+        ):
+            was, now = baseline.get(stored), metadata.get(current)
             if was is not None and now is not None and was != now:
                 raise NotComparable(
                     f"the {label} changed ({was!r} → {now!r}); a different model answers a "
