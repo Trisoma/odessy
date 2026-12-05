@@ -1265,6 +1265,18 @@ class OdessyAgent:
             batch_decision = await self._screen(call.request, log, ctx=ctx, call_id=call.call_id)
             if batch_decision.action == "deny":
                 self._audit_decision(call.request, batch_decision, confirmed=None)
+                log.append(
+                    LogEntry(
+                        "policy_denied",
+                        {
+                            "name": call.request.name,
+                            "risk": batch_decision.risk,
+                            "reason": batch_decision.reason,
+                            "batch_id": batch_id,
+                            "call_id": call.call_id,
+                        },
+                    )
+                )
                 reason = "Policy denied request: " + batch_decision.reason
                 if not refusal_leaves_turn_open(call.request.name, batch_decision):
                     failure = reason
@@ -1286,14 +1298,24 @@ class OdessyAgent:
             if run.tool_registry is None:
                 run.tool_registry = await self._collect_tool_registry()
             invalid = None
+            invalid_name = None
             for call in run.action.calls:
                 try:
                     self._validate_tool_request(call.request, run.tool_registry)
                 except (ValueError, TypeError) as exc:
                     invalid = str(exc)
+                    invalid_name = call.request.name
                     break
+                log.append(LogEntry("schema_validated", {"name": call.request.name, "batch_id": batch_id, "call_id": call.call_id}))
             if invalid:
                 run.rejections += 1
+                log.append(
+                    LogEntry(
+                        "schema_rejected",
+                        {"name": invalid_name, "reason": invalid, "attempt": run.rejections,
+                         "batch_id": batch_id},
+                    )
+                )
                 batch_observations = [ToolObservation(c.request, {"status": "rejected", "reason": invalid}, c.call_id) for c in run.action.calls]
                 stopped = None
             elif run.dispatched + len(run.action.calls) > 64:
