@@ -31,9 +31,25 @@ class NotComparable(Exception):
     """The two runs do not answer the same question."""
 
 
+def _check_run(summary: dict[str, Any], metadata: dict[str, Any]) -> None:
+    if metadata.get("aborted"):
+        raise NotComparable("the run aborted before completing all attempts")
+    attempts = summary.get("attempts") or 0
+    if not attempts:
+        raise NotComparable("the run recorded no attempts")
+    cases, repeat = metadata.get("cases"), metadata.get("repeat")
+    if cases and isinstance(repeat, int) and repeat > 0:
+        expected = len(cases) * repeat
+        if attempts != expected:
+            raise NotComparable(f"the run recorded {attempts} of {expected} planned attempts")
+    if summary.get("excluded", 0) == attempts:
+        raise NotComparable("the run recorded no graded attempts")
+
+
 def baseline_payload(name: str, summary: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
     """The durable part of a run: what it scored, and what produced it."""
 
+    _check_run(summary, metadata)
     return {
         "name": name,
         "created_at": metadata.get("finished_at") or metadata.get("started_at"),
@@ -90,6 +106,8 @@ def compare(
     ``status`` is ``pass``, ``regression`` or ``not_comparable``. The last one is not a
     verdict on the code: it means these two runs cannot be subtracted from each other.
     """
+
+    _check_run(summary, metadata)
 
     cases = set(metadata.get("cases") or [])
     known = set(baseline.get("cases") or [])

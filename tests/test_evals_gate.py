@@ -42,6 +42,26 @@ def test_an_unchanged_run_passes() -> None:
     assert result["failures"] == []
 
 
+@pytest.mark.parametrize(
+    ("attempts", "excluded", "extra", "reason"),
+    [
+        (0, 0, {"aborted": {"attempts_completed": 0}}, "run aborted"),
+        (0, 0, {}, "no attempts"),
+        (2, 0, {"repeat": 2}, "2 of 4 planned attempts"),
+        (2, 2, {}, "no graded attempts"),
+    ],
+)
+def test_incomplete_runs_cannot_pass_or_become_baselines(attempts, excluded, extra, reason):
+    base = baseline_from(summary(commands=1.0))
+    current = {**summary(commands=1.0), "attempts": attempts, "excluded": excluded}
+    metadata = {**METADATA, **extra}
+
+    with pytest.raises(NotComparable, match=reason):
+        compare(current, metadata, base, tolerance=1.0)
+    with pytest.raises(NotComparable, match=reason):
+        baseline_from(current, metadata)
+
+
 def test_a_drop_beyond_tolerance_fails_and_names_the_category() -> None:
     base = baseline_from(summary(commands=1.0, tools=0.9))
 

@@ -180,19 +180,23 @@ def _compare(run_dirs: list[Path], output: Path | None, *, regrade: bool = False
 
 
 def _write_baseline(args: argparse.Namespace) -> int:
-    from evals.gate import BASELINES, baseline_payload
+    from evals.gate import BASELINES, NotComparable, baseline_payload
     from evals.report import write_summary
 
     if not (args.run_dir / "attempts.jsonl").exists():
         raise SystemExit(f"no attempts.jsonl in {args.run_dir}")
     summary = write_summary(args.run_dir)
     metadata = json.loads((args.run_dir / "metadata.json").read_text(encoding="utf-8"))
+    try:
+        payload = baseline_payload(args.name, summary, metadata)
+    except NotComparable as exc:
+        raise SystemExit(str(exc)) from exc
     path = BASELINES / f"{args.name}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and not args.force:
         raise SystemExit(f"baseline {args.name!r} already exists; pass --force to replace it")
     path.write_text(
-        json.dumps(baseline_payload(args.name, summary, metadata), indent=2) + "\n",
+        json.dumps(payload, indent=2) + "\n",
         encoding="utf-8",
     )
     print(f"Recorded {path} ({summary.get('attempts')} attempts, pass rate {summary.get('pass_rate')})")
