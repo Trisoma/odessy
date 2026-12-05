@@ -1,3 +1,4 @@
+import 'view_menu_helper.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -102,8 +103,7 @@ void main() {
     ];
     await page.controller.refresh();
     await tester.pumpAndSettle();
-    await tester
-        .tap(find.byKey(const ValueKey('nav-Activity & usage')).hitTestable());
+    await openViewDestination(tester, 'Activity & usage');
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Activity & provenance'));
     await tester.tap(find.text('Activity & provenance'));

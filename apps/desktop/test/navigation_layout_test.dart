@@ -136,7 +136,7 @@ void main() {
         .pumpWidget(OdessyApp(api: DemoApi(), setupBackend: SavedComponents()));
     await tester.pumpAndSettle();
     tester
-        .widget<IconButton>(
+        .widget<TextButton>(
             find.byKey(const ValueKey('nav-Workspaces')).hitTestable())
         .focusNode!
         .requestFocus();

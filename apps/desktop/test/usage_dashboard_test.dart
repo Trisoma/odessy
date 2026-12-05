@@ -1,3 +1,4 @@
+import 'view_menu_helper.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -32,8 +33,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(OdessyApp(api: SingleUsageApi()));
     await tester.pumpAndSettle();
-    await tester
-        .tap(find.byKey(const ValueKey('nav-Activity & usage')).hitTestable());
+    await openViewDestination(tester, 'Activity & usage');
     await tester.pumpAndSettle();
     final now = DateTime.now().toUtc();
     final today = DateTime.utc(now.year, now.month, now.day);
@@ -55,8 +55,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(OdessyApp(api: UsagePreviewApi()));
     await tester.pumpAndSettle();
-    await tester
-        .tap(find.byKey(const ValueKey('nav-Activity & usage')).hitTestable());
+    await openViewDestination(tester, 'Activity & usage');
     await tester.pumpAndSettle();
     expect(find.text('Usage overview'), findsOneWidget);
     expect(find.textContaining('Demo data'), findsWidgets);
@@ -105,8 +104,7 @@ void main() {
     await tester.pumpWidget(
         RepaintBoundary(key: key, child: OdessyApp(api: UsagePreviewApi())));
     await tester.pumpAndSettle();
-    await tester
-        .tap(find.byKey(const ValueKey('nav-Activity & usage')).hitTestable());
+    await openViewDestination(tester, 'Activity & usage');
     await tester.pumpAndSettle();
     Future<void> capture(String name) async {
       final boundary =
@@ -129,12 +127,7 @@ void main() {
     tester.view.physicalSize = const Size(800, 700);
     tester.platformDispatcher.textScaleFactorTestValue = 1.5;
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Open navigation menu'));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('nav-Activity & usage')).hitTestable(),
-        findsWidgets);
-    await tester.tap(
-        find.byKey(const ValueKey('nav-Activity & usage')).hitTestable().last);
+    await openViewDestination(tester, 'Activity & usage');
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('narrow-large-text'));
     expect(find.text('Usage overview'), findsOneWidget);

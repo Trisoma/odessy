@@ -1,3 +1,4 @@
+import 'view_menu_helper.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -260,6 +261,11 @@ void main() {
     }
 
     Future<void> nav(String name) async {
+      if (const {'Activity & usage', 'Jobs', 'Handoffs'}.contains(name)) {
+        await openViewDestination(tester, name);
+        await tester.pumpAndSettle();
+        return;
+      }
       final f = find.byKey(ValueKey('nav-$name'));
       if (f.evaluate().isEmpty || f.hitTestable().evaluate().isEmpty) {
         await tester.scrollUntilVisible(f, -200,
