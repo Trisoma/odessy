@@ -149,8 +149,10 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final backend = DelayedVoiceDiscoveryBackend();
       final controller = SetupController(backend);
-      controller.update({'role': 'combined', 'voice': {'enabled': true}},
-          '/tmp/configuration.json');
+      controller.update({
+        'role': 'combined',
+        'voice': {'enabled': true}
+      }, '/tmp/configuration.json');
       await tester.pumpWidget(MaterialApp(
           home: Scaffold(
               body: SetupWizardPage(controller: controller, initialStep: 3))));

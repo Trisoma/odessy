@@ -328,5 +328,7 @@ class LabelApi extends ResumeApi {
   @override
   Future<Session> snapshot(String sid) async => Session(sid,
       conversationId: prompted ? 'saved-chat' : null,
-      messages: prompted ? const [ChatMessage('user', '  Check\n the lab  ')] : const []);
+      messages: prompted
+          ? const [ChatMessage('user', '  Check\n the lab  ')]
+          : const []);
 }

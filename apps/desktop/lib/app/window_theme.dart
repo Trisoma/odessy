@@ -104,15 +104,15 @@ class WindowCaption extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     Widget control(String tooltip, IconData icon, String action) => SizedBox(
-      width: 46,
-      height: 38,
-      child: IconButton(
-        tooltip: tooltip,
-        iconSize: 15,
-        onPressed: () => _command(action),
-        icon: Icon(icon),
-      ),
-    );
+          width: 46,
+          height: 38,
+          child: IconButton(
+            tooltip: tooltip,
+            iconSize: 15,
+            onPressed: () => _command(action),
+            icon: Icon(icon),
+          ),
+        );
     return Material(
       color: scheme.surfaceContainerLow,
       child: Row(
@@ -120,10 +120,9 @@ class WindowCaption extends StatelessWidget implements PreferredSizeWidget {
           SizedBox(width: 52, child: Center(child: sidebarButton)),
           ConstrainedBox(
             constraints: BoxConstraints(
-              maxWidth:
-                  (MediaQuery.sizeOf(context).width -
-                          (nativeControls ? 206 : 52))
-                      .clamp(0.0, double.infinity),
+              maxWidth: (MediaQuery.sizeOf(context).width -
+                      (nativeControls ? 206 : 52))
+                  .clamp(0.0, double.infinity),
             ),
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,

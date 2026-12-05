@@ -10,20 +10,31 @@ void main() {
         'time': time,
         'data': {'role': role, 'text': text}
       };
-  test('HTTP snapshot preserves service event time with authenticated transport', () async {
+  test(
+      'HTTP snapshot preserves service event time with authenticated transport',
+      () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final api = LocalApi(Uri.parse('http://127.0.0.1:${server.port}'), 'timestamp-fixture');
+    final api = LocalApi(
+        Uri.parse('http://127.0.0.1:${server.port}'), 'timestamp-fixture');
     server.listen((request) async {
-      expect(request.headers.value('authorization'), 'Bearer timestamp-fixture');
+      expect(
+          request.headers.value('authorization'), 'Bearer timestamp-fixture');
       request.response.headers.contentType = ContentType.json;
-      request.response.write(jsonEncode({'id':'a','selected_profile':'auto',
-        'events':[event(1,'user','hello',1700000000)]}));
+      request.response.write(jsonEncode({
+        'id': 'a',
+        'selected_profile': 'auto',
+        'events': [event(1, 'user', 'hello', 1700000000)]
+      }));
       await request.response.close();
     });
     try {
       final session = await api.snapshot('a');
-      expect(session.messages.single.sentAt, DateTime.fromMillisecondsSinceEpoch(1700000000000,isUtc:true));
-    } finally { api.close(); await server.close(force:true); }
+      expect(session.messages.single.sentAt,
+          DateTime.fromMillisecondsSinceEpoch(1700000000000, isUtc: true));
+    } finally {
+      api.close();
+      await server.close(force: true);
+    }
   });
   test('recorded times survive parsing, snapshot refresh and reopening', () {
     final input = <String, dynamic>{

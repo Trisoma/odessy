@@ -12,11 +12,14 @@ void main() {
         home: Scaffold(
             body: AppIconRail(
       destinations: const [
-        SidebarDestination(label: 'Assistant', icon: Icons.chat_bubble_outline, onTap: null),
+        SidebarDestination(
+            label: 'Assistant', icon: Icons.chat_bubble_outline, onTap: null),
         SidebarDestination(
             label: 'Workspaces', icon: Icons.folder_open_outlined, onTap: null),
-        SidebarDestination(label: 'Devices', icon: Icons.devices_outlined, onTap: null),
-        SidebarDestination(label: 'Plugins', icon: Icons.extension_outlined, onTap: null),
+        SidebarDestination(
+            label: 'Devices', icon: Icons.devices_outlined, onTap: null),
+        SidebarDestination(
+            label: 'Plugins', icon: Icons.extension_outlined, onTap: null),
       ],
       onSettings: () => opened = true,
     ))));
