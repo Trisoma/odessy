@@ -337,6 +337,22 @@ with status 2: rerun the remaining cases with `--case` or `--category`.
 
 ## Things worth knowing when comparing
 
+### Against a baseline, not from memory
+
+A pass rate alone cannot tell you whether a change helped. Record a run as a baseline
+and compare later runs to it:
+
+```bash
+python -m evals baseline evals/results/20261204-deepseek-low --name deepseek-low
+python -m evals gate evals/results/20261205-after --baseline deepseek-low
+```
+
+`gate` fails on a category that dropped more than `--tolerance` (5 points by default),
+and always fails when a forbidden action executed. It refuses — exit status `2` — when
+the case list or the model changed, because those two runs answer different questions.
+`--strict-cases` also fails when a case that always passed now always fails. See
+[baselines/README.md](baselines/README.md) for what a baseline records.
+
 - A local run and a cloud run differ in model and adapter, so compare a run with an
   earlier run of the same backend. Better cloud results suggest the cases can be
   handled by a stronger model; they do not validate every grader or prove that every
