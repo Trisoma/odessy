@@ -65,7 +65,8 @@ class PersistentComposition:
         from .breakpoints.routes import register as register_breakpoints
         self.breakpoints = build_breakpoints(
             self.service.store, checkpoints=self.checkpoints,
-            request_grant=self.request_grant, check_owner=self.check_undo_owner)
+            request_grant=self.request_grant, check_owner=self.check_undo_owner,
+            on_undo=self.sync_after_undo)
         register_breakpoints(app, self.dependencies, service=self.breakpoints)
         # Now that the breakpoint service exists, restart settlement can also record
         # interrupted breakpoints for work left open by a previous process.
@@ -316,6 +317,18 @@ class PersistentComposition:
             db.execute('UPDATE conversations SET revision=revision+1,profile=? WHERE id=?', (profile, cid))
         self.service.store._write('bind_workspace', write)
         return self.service.get(cid)
+
+    def sync_after_undo(self, cid, undo_payload):
+        """Invalidate stale context summaries and rebuild live session memory after undo."""
+        start_seq = undo_payload.get('invalidates_from_sequence', 0)
+        if not isinstance(start_seq, bool) and isinstance(start_seq, int) and start_seq >= 0:
+            self.wave2.context.invalidate_summaries_from(cid, start_seq)
+        resumed = self.service.store.prepare_resume(cid)
+        for controller in tuple(self.app.state.sessions.values()):
+            if not controller._closed and getattr(controller, '_conversation_id', None) == cid:
+                controller.memory.clear()
+                for turn in resumed['turns']:
+                    controller.memory.add(turn['user'], turn['assistant'])
 
     def check_undo_owner(self, cid, sid):
         owners = tuple(value for value in self.app.state.sessions.copy().values()
