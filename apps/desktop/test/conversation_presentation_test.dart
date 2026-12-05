@@ -419,7 +419,7 @@ void main() {
     ('Trojan', Brightness.dark, true),
     ('Marble', Brightness.light, false),
   ]) {
-    testWidgets('$name assistant articles use the reference text hierarchy',
+    testWidgets('$name assistant headings use restrained body typography',
         (tester) async {
       const source = '# Voyage report\n## Conditions\nOrdinary prose.\n'
           '### Checklist\n1. Inspect the deck.\n'
@@ -450,12 +450,19 @@ void main() {
       TextStyle? styleFor(String label) =>
           spans.singleWhere((span) => span.text == label).style;
       final theme = Theme.of(tester.element(articleFinder));
-      expect(styleFor('Voyage report'), theme.textTheme.titleLarge);
-      expect(styleFor('Conditions'), theme.voyageSubtitle);
-      expect(styleFor('Checklist')?.color, theme.voyageHighlight);
-      expect(styleFor('1.')?.fontFamily, 'OdessyMono');
-      expect(styleFor('1.')?.color, theme.voyagePrimaryText);
-      expect(article.style, theme.textTheme.bodyMedium);
+      for (final heading in ['Voyage report', 'Conditions', 'Checklist']) {
+        expect(styleFor(heading)?.fontFamily,
+            theme.textTheme.bodyMedium?.fontFamily);
+        expect(styleFor(heading)?.fontStyle, FontStyle.normal);
+        expect(styleFor(heading)?.fontWeight, FontWeight.w600);
+        expect(styleFor(heading)?.letterSpacing, 0);
+      }
+      expect(styleFor('Voyage report')?.fontSize, 16);
+      expect(styleFor('Conditions')?.fontSize, 16);
+      expect(styleFor('Checklist')?.fontSize, 16);
+      expect(
+          styleFor('1.')?.fontFamily, theme.textTheme.bodyMedium?.fontFamily);
+      expect(article.style, theme.textTheme.bodyMedium?.copyWith(fontSize: 16, height: 1.55));
       expect(find.text('# Literal heading in code\n'), findsOneWidget);
       await tester.tap(find.byTooltip('Copy message'));
       expect(copied, source);
@@ -689,7 +696,8 @@ void main() {
       expect(
           find.descendant(
               of: bubbles, matching: find.byTooltip('Copy message')),
-          findsNWidgets(2));
+          findsNothing);
+      expect(find.byTooltip('Copy message'), findsAtLeastNWidgets(2));
       expect(tester.takeException(), isNull);
     });
   }

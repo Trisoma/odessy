@@ -11,6 +11,7 @@ import '../../../widgets/pixel_boat.dart';
 import '../controllers/voice_controller.dart';
 import 'interaction_card.dart';
 import 'message_content.dart';
+import 'message_time.dart';
 import 'composer_context_bar.dart';
 import 'conversation_activity_wave.dart';
 import '../../workspaces/controllers/workspace_inspector_controller.dart';
@@ -338,8 +339,7 @@ class _ConversationPageState extends State<ConversationPage> {
       else if (!c.connected || c.error.isNotEmpty)
         _connectionNotice(context),
       if (_showWelcome) _welcome(context, height),
-      for (final message in s?.messages ?? [])
-        _content(_message(context, message.role, message.text)),
+      ..._messageEntries(context),
       for (final entry in s?.pending ?? [])
         _content(InteractionCard(
             key: ValueKey(entry['id']),
@@ -360,6 +360,24 @@ class _ConversationPageState extends State<ConversationPage> {
                       style: Theme.of(context).textTheme.bodySmall)),
             ]))),
     ];
+  }
+
+  List<Widget> _messageEntries(BuildContext context) {
+    final entries = <Widget>[];
+    DateTime? previous;
+    for (final message in widget.controller.session?.messages ?? []) {
+      final time = message.sentAt?.toLocal();
+      if (time != null &&
+          (previous == null ||
+              !DateUtils.isSameDay(time, previous) ||
+              time.difference(previous) >= const Duration(minutes: 30))) {
+        entries.add(_content(ConversationDateMarker(time: time)));
+      }
+      entries
+          .add(_content(_message(context, message.role, message.text, time)));
+      if (time != null) previous = time;
+    }
+    return entries;
   }
 
   void _newLine() {
@@ -418,7 +436,8 @@ class _ConversationPageState extends State<ConversationPage> {
         child: Semantics(label: 'Message model', child: model));
   }
 
-  Widget _message(BuildContext context, String role, String text) {
+  Widget _message(
+      BuildContext context, String role, String text, DateTime? time) {
     final user = role == 'user';
     final label = switch (role) {
       'user' => 'You',
@@ -438,10 +457,11 @@ class _ConversationPageState extends State<ConversationPage> {
                 .showSnackBar(const SnackBar(content: Text('Message copied')));
           }
         });
+    final footer = MessageFooter(time: time, copyAction: copy, user: user);
     final theme = Theme.of(context);
     final color = switch (role) {
       'user' => theme.colorScheme.primary,
-      'assistant' => theme.voyageSuccess,
+      'assistant' => theme.colorScheme.onSurfaceVariant,
       'tool' => theme.voyageHighlight,
       _ => theme.colorScheme.onSurfaceVariant,
     };
@@ -449,38 +469,30 @@ class _ConversationPageState extends State<ConversationPage> {
 
     if (user) {
       return LayoutBuilder(builder: (context, bounds) {
-        final maxWidth = bounds.maxWidth * .78;
         return Padding(
-            padding: const EdgeInsets.only(bottom: 24),
-            child: Align(
-                alignment: Alignment.centerRight,
-                child: ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: maxWidth),
-                    child: IntrinsicWidth(
-                        child: Container(
-                            key: const Key('user-message-bubble'),
-                            padding: const EdgeInsets.fromLTRB(16, 8, 8, 14),
-                            decoration: BoxDecoration(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(18)),
-                            child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(label, style: labelStyle),
-                                        const SizedBox(width: 8),
-                                        copy,
-                                      ]),
-                                  Padding(
-                                      padding: const EdgeInsets.only(right: 8),
-                                      child: Text(text,
-                                          style: const TextStyle(height: 1.6))),
-                                ]))))));
+          padding: const EdgeInsets.only(bottom: 24),
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: bounds.maxWidth * .78),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Container(
+                      key: const Key('user-message-bubble'),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 12),
+                      decoration: BoxDecoration(
+                          color: theme.colorScheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(18)),
+                      child: Text(text, style: const TextStyle(fontSize: 16, height: 1.55))),
+                  footer,
+                ],
+              ),
+            ),
+          ),
+        );
       });
     }
 
@@ -498,14 +510,13 @@ class _ConversationPageState extends State<ConversationPage> {
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                Row(children: [
-                  Expanded(child: Text(label, style: labelStyle)),
-                  copy,
-                ]),
+                Text(label, style: labelStyle),
+                const SizedBox(height: 8),
                 if (role == 'assistant')
                   MessageContent(text: text)
                 else
-                  Text(text, style: const TextStyle(height: 1.6)),
+                  Text(text, style: const TextStyle(fontSize: 16, height: 1.55)),
+                footer,
               ])),
         ]));
   }
@@ -816,7 +827,8 @@ class _ConversationPageState extends State<ConversationPage> {
         Text(c.status,
             style: theme.textTheme.bodySmall?.copyWith(
               color: switch (c.status) {
-                'Ready' || 'Reconnected' when c.connected && c.error.isEmpty =>
+                'Ready' ||
+                'Reconnected' when c.connected && c.error.isEmpty =>
                   theme.voyageSuccess,
                 'Working' => theme.voyagePrimaryText,
                 'Waiting for you' => theme.voyageHighlight,

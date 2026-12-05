@@ -1557,7 +1557,7 @@ class DemoApi implements OdessyApi, RuntimeSelectionApi {
     _running = true;
     _active = _selected;
     final generation = ++_generation;
-    _messages.add(ChatMessage('user', text));
+    _messages.add(ChatMessage('user', text, sentAt: DateTime.now().toUtc()));
     _emit('transcript', {'role': 'user', 'text': text});
     _emit('selection', {
       'profile': _active,
@@ -1595,7 +1595,8 @@ class DemoApi implements OdessyApi, RuntimeSelectionApi {
   }
 
   void _finish(String text) {
-    _messages.add(ChatMessage('assistant', text));
+    _messages
+        .add(ChatMessage('assistant', text, sentAt: DateTime.now().toUtc()));
     _emit('transcript', {'role': 'assistant', 'text': text});
     _running = false;
     _active = null;

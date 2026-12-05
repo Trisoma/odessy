@@ -1,8 +1,9 @@
 typedef Json = Map<String, dynamic>;
 
 class ChatMessage {
-  const ChatMessage(this.role, this.text);
+  const ChatMessage(this.role, this.text, {this.sentAt});
   final String role, text;
+  final DateTime? sentAt;
 }
 
 class Session {
@@ -61,13 +62,31 @@ class Session {
     // Events include the in-flight user message that isn't in bounded memory yet.
     final transcripts = events.where((e) => e.type == 'transcript').toList();
     if (messages.isEmpty) {
-      messages.addAll(transcripts.map((e) =>
-          ChatMessage(e.data['role'] as String, e.data['text'] as String)));
+      messages.addAll(transcripts.map((e) => ChatMessage(
+          e.data['role'] as String, e.data['text'] as String,
+          sentAt: e.occurredAt)));
     } else if (json['running'] == true &&
         transcripts.isNotEmpty &&
         transcripts.last.data['role'] == 'user') {
-      messages
-          .add(ChatMessage('user', transcripts.last.data['text'] as String));
+      messages.add(ChatMessage('user', transcripts.last.data['text'] as String,
+          sentAt: transcripts.last.occurredAt));
+    }
+    // Match backwards: history and event windows can have different bounds, and
+    // repeated prompts must retain the most recent matching occurrence.
+    var eventIndex = transcripts.length - 1;
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final message = messages[i];
+
+      for (var j = eventIndex; j >= 0; j--) {
+        final event = transcripts[j];
+        if (event.data['role'] == message.role &&
+            event.data['text'] == message.text) {
+          messages[i] =
+              ChatMessage(message.role, message.text, sentAt: event.occurredAt);
+          eventIndex = j - 1;
+          break;
+        }
+      }
     }
     final targets = json['ssh_command_targets'];
     if (targets != null &&
@@ -113,14 +132,17 @@ class Session {
 }
 
 class SessionEvent {
-  SessionEvent(this.id, this.type, Json data) : data = freezeJson(data);
+  SessionEvent(this.id, this.type, Json data, {this.occurredAt})
+      : data = freezeJson(data);
+  final DateTime? occurredAt;
   final int id;
   final String type;
   final Json data;
   factory SessionEvent.fromJson(Json value) => SessionEvent(
       value['id'] as int,
       value['type'] as String,
-      Map<String, dynamic>.from(value['data'] as Map? ?? {}));
+      Map<String, dynamic>.from(value['data'] as Map? ?? {}),
+      occurredAt: _eventTime(value['time']));
 }
 
 /// Which backend runs a session, and what it can actually do (prompt 12).
@@ -204,4 +226,13 @@ Session reduceSessionSnapshot(Session? current, Session incoming) {
       pending: incoming.pending,
       engine: incoming.engine,
       events: events);
+}
+
+// The service uses Unix seconds. Missing or malformed legacy metadata must not
+// turn into a fabricated current time or prevent the message from rendering.
+DateTime? _eventTime(Object? value) {
+  if (value is! num || !value.isFinite || value <= 0 || value > 253402300799)
+    return null;
+  return DateTime.fromMillisecondsSinceEpoch((value * 1000).round(),
+      isUtc: true);
 }

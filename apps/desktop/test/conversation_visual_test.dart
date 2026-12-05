@@ -44,8 +44,9 @@ void main() {
     final key = GlobalKey();
     final api = ConversationFixtureApi()
       ..messages = [
-        const ChatMessage('user', 'Check the repository status.'),
-        const ChatMessage(
+        ChatMessage('user', 'Check the repository status.',
+            sentAt: DateTime(2026, 12, 5, 12, 27)),
+        ChatMessage(
           'assistant',
           '# Repository review\n'
               '## Before I start\n'
@@ -53,6 +54,7 @@ void main() {
               '### Checklist\n'
               '1. Review the proposed command.\n'
               '\x60\x60\x60sh\ngit status --short\n\x60\x60\x60',
+          sentAt: DateTime(2026, 12, 5, 12, 28),
         ),
       ];
     Future<void> capture(String name) async {
@@ -83,8 +85,8 @@ void main() {
     await tester.runAsync(() => capture('approval-dark'));
     api.pending = [];
     api.messages = [
-      const ChatMessage('user', 'Show an example of a tool activity report.'),
-      const ChatMessage(
+      ChatMessage('user', 'Show an example of a tool activity report.'),
+      ChatMessage(
         'assistant',
         'This is an illustrative report. No command was executed.',
       ),

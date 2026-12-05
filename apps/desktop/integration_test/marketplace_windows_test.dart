@@ -149,6 +149,8 @@ void main() {
       await tap(find.text('Start new session'));
       await tap(find.byKey(const ValueKey('nav-Assistant')));
       await chat('Use the native calculator to evaluate 137 times 29.', '3973');
+      expect(find.byKey(const Key('message-timestamp')), findsNWidgets(2));
+      expect(find.byKey(const Key('conversation-date-marker')), findsOneWidget);
       await capture('03-calculator-result');
       final previousSession = tester
           .widget<ConversationPage>(find.byType(ConversationPage))
