@@ -323,7 +323,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Close workspace panel'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Activity & usage'), findsOneWidget);
+    expect(find.widgetWithText(SubmenuButton, 'View'), findsOneWidget);
     await tester.enterText(
         find.byKey(const Key('composer')), 'My retained draft');
     await tester.ensureVisible(find.byTooltip('Voice options'));

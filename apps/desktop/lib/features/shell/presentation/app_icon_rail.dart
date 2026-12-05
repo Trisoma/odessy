@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../app/theme.dart';
+import '../../../widgets/pixel_boat.dart';
 import 'device_sidebar.dart';
 
 /// The five labeled entry points beside the chat and workspace sidebar.
@@ -40,29 +41,28 @@ class AppIconRail extends StatelessWidget {
         child: TextButton(
           key: ValueKey('nav-${item.label}'),
           focusNode: focus,
-          style:
-              (selectedStyle ??
-                      TextButton.styleFrom(
-                        foregroundColor: item.selected
-                            ? theme.colorScheme.onSecondaryContainer
-                            : theme.colorScheme.onSurfaceVariant,
-                        backgroundColor: item.selected
-                            ? theme.colorScheme.secondaryContainer
-                            : null,
-                      ))
-                  .copyWith(
-                    shape: WidgetStatePropertyAll(
-                      RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    padding: const WidgetStatePropertyAll(
-                      EdgeInsets.symmetric(vertical: 6, horizontal: 1),
-                    ),
-                    minimumSize: const WidgetStatePropertyAll(
-                      Size(double.infinity, 52),
-                    ),
-                  ),
+          style: (selectedStyle ??
+                  TextButton.styleFrom(
+                    foregroundColor: item.selected
+                        ? theme.colorScheme.onSecondaryContainer
+                        : theme.colorScheme.onSurfaceVariant,
+                    backgroundColor: item.selected
+                        ? theme.colorScheme.secondaryContainer
+                        : null,
+                  ))
+              .copyWith(
+            shape: WidgetStatePropertyAll(
+              RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            padding: const WidgetStatePropertyAll(
+              EdgeInsets.symmetric(vertical: 6, horizontal: 1),
+            ),
+            minimumSize: const WidgetStatePropertyAll(
+              Size(double.infinity, 52),
+            ),
+          ),
           onPressed: item.onTap == null
               ? null
               : () {
@@ -73,7 +73,17 @@ class AppIconRail extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(item.icon, size: 20),
+              if (item.label == 'Assistant')
+                Builder(
+                  builder: (context) => ExcludeSemantics(
+                    child: PixelBoat(
+                      size: 20,
+                      color: IconTheme.of(context).color,
+                    ),
+                  ),
+                )
+              else
+                Icon(item.icon, size: 20),
               const SizedBox(height: 3),
               Text(
                 label,
@@ -89,37 +99,37 @@ class AppIconRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    key: const Key('app-icon-rail'),
-    width: 80,
-    child: Material(
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
-      child: SafeArea(
-        child: Column(
-          children: [
-            if (sidebarButton != null) sidebarButton!,
-            const SizedBox(height: 6),
-            Expanded(
-              child: SingleChildScrollView(
-                child: Column(
-                  children: [
-                    for (final item in destinations) _button(context, item),
-                  ],
+        key: const Key('app-icon-rail'),
+        width: 80,
+        child: Material(
+          color: Theme.of(context).colorScheme.surfaceContainerLow,
+          child: SafeArea(
+            child: Column(
+              children: [
+                if (sidebarButton != null) sidebarButton!,
+                const SizedBox(height: 6),
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      children: [
+                        for (final item in destinations) _button(context, item),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
+                _button(
+                  context,
+                  SidebarDestination(
+                    label: 'Settings',
+                    icon: Icons.settings_outlined,
+                    selected: settingsSelected,
+                    onTap: onSettings,
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
             ),
-            _button(
-              context,
-              SidebarDestination(
-                label: 'Settings',
-                icon: Icons.settings_outlined,
-                selected: settingsSelected,
-                onTap: onSettings,
-              ),
-            ),
-            const SizedBox(height: 8),
-          ],
+          ),
         ),
-      ),
-    ),
-  );
+      );
 }

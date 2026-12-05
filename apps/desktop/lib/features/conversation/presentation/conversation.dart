@@ -381,13 +381,7 @@ class _ConversationPageState extends State<ConversationPage> {
   }
 
   void _newLine() {
-    final c = widget.controller;
-    if (!c.connected ||
-        c.busy ||
-        c.stopping ||
-        submitting ||
-        c.session?.running == true ||
-        (input.value.composing.isValid && !input.value.composing.isCollapsed)) {
+    if (input.value.composing.isValid && !input.value.composing.isCollapsed) {
       return;
     }
     final value = input.value;
@@ -531,13 +525,16 @@ class _ConversationPageState extends State<ConversationPage> {
     final scheme = theme.colorScheme;
     final action = theme.extension<VoyageActions>();
     const prompt = 'What would you like Odessy to do?';
-    const inputPadding = EdgeInsets.symmetric(horizontal: 14, vertical: 12);
-    final inputEnabled = c.connected &&
-        !running &&
-        !c.busy &&
-        !c.stopping &&
-        !c.promptBlocked &&
-        !submitting;
+
+    final inputStyle = theme.textTheme.bodyLarge;
+    final metrics = TextPainter(
+      text: TextSpan(style: inputStyle),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    );
+    final inputPadding = EdgeInsets.symmetric(
+        horizontal: 14, vertical: 12 + metrics.preferredLineHeight / 2);
+    metrics.dispose();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -574,51 +571,29 @@ class _ConversationPageState extends State<ConversationPage> {
                   const SingleActivator(LogicalKeyboardKey.numpadEnter): () =>
                       unawaited(send()),
                 },
-                child: Stack(children: [
-                  Semantics(
-                    hint: prompt,
-                    child: TextField(
-                      key: const Key('composer'),
-                      controller: input,
-                      focusNode: inputFocus,
-                      minLines: 2,
-                      maxLines: narrow ? 3 : 5,
-                      textInputAction: TextInputAction.newline,
-                      enabled: inputEnabled,
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        contentPadding: inputPadding,
-                        filled: false,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                      ),
-                    ),
+                child: TextField(
+                  key: const Key('composer'),
+                  controller: input,
+                  focusNode: inputFocus,
+                  style: inputStyle,
+                  minLines: 1,
+                  maxLines: narrow ? 3 : 5,
+                  textAlignVertical: TextAlignVertical.center,
+                  textInputAction: TextInputAction.newline,
+                  decoration: InputDecoration(
+                    hintText: prompt,
+                    hintMaxLines: 1,
+                    hintStyle:
+                        inputStyle?.copyWith(color: scheme.onSurfaceVariant),
+                    maintainHintSize: false,
+                    hintFadeDuration: Duration.zero,
+                    isDense: true,
+                    contentPadding: inputPadding,
+                    filled: false,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
                   ),
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: ExcludeSemantics(
-                        child: ValueListenableBuilder<TextEditingValue>(
-                          valueListenable: input,
-                          builder: (context, value, child) => value.text.isEmpty
-                              ? child!
-                              : const SizedBox.shrink(),
-                          child: Padding(
-                            padding: inputPadding,
-                            child: Align(
-                              alignment: AlignmentDirectional.centerStart,
-                              child: Text(prompt,
-                                  style: theme.textTheme.bodyLarge?.copyWith(
-                                      color: inputEnabled
-                                          ? scheme.onSurfaceVariant
-                                          : scheme.onSurface
-                                              .withValues(alpha: .38))),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ])),
+                )),
             Container(
                 key: const Key('composer-toolbar'),
                 constraints: const BoxConstraints(minHeight: 40),

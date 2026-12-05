@@ -126,10 +126,16 @@ void main() {
       await tester.tapAt(tester.getCenter(hint));
       await tester.pump();
       expect(tester.widget<EditableText>(editable).focusNode.hasFocus, isTrue);
+      final renderEditable =
+          tester.state<EditableTextState>(editable).renderEditable;
+      final caret =
+          renderEditable.getLocalRectForCaret(const TextPosition(offset: 0));
+      expect(renderEditable.localToGlobal(caret.center).dy,
+          closeTo(tester.getCenter(hint).dy, 3));
       await tester.enterText(field, 'My draft');
       await tester.pumpAndSettle();
       expect(tester.widget<EditableText>(editable).textAlign, TextAlign.start);
-      expect(hint, findsNothing);
+      expect(find.text('My draft'), findsOneWidget);
       expect(tester.getRect(field), bounds);
       await tester.enterText(field, '');
       await tester.pumpAndSettle();
@@ -200,7 +206,7 @@ void main() {
                     28) *
                 .9,
             .01));
-    expect(tester.widget<TextField>(field).minLines, 2);
+    expect(tester.widget<TextField>(field).minLines, 1);
     await tester.enterText(field, 'First line\nSecond line\nThird line');
     await tester.pumpAndSettle();
     expect(tester.getSize(field).height, greaterThan(initialHeight));
@@ -247,6 +253,16 @@ void main() {
     expect(find.text('Next-turn model'), findsNothing);
     expect(find.byTooltip('Choose model for the next message'), findsOneWidget);
     expect(find.byTooltip('Stop current turn'), findsOneWidget);
+    final composer = find.byKey(const Key('composer'));
+    expect(tester.widget<TextField>(composer).enabled, isNot(false));
+    await tester.enterText(composer, 'Next draft');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(api.sends, 0);
+    expect(tester.widget<TextField>(composer).controller!.text, 'Next draft\n');
   });
 
   for (final (name, brightness, trojan) in [

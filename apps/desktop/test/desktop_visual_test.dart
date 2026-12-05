@@ -84,7 +84,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Settings').first);
+    await tester.tap(find.byKey(const ValueKey('nav-Settings')).hitTestable());
     await tester.pumpAndSettle();
     await tester
         .tap(find.byKey(const ValueKey('settings-section-Installation')));

@@ -1,3 +1,4 @@
+import 'package:odessy_desktop/widgets/pixel_boat.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -66,6 +67,12 @@ void main() {
     final sidebar = find.byKey(const Key('sidebar-toggle'));
     expect(tester.widget<Text>(title).data, 'New chat');
     expect(tester.getCenter(sidebar).dx, lessThan(56));
+    expect(
+        find.descendant(
+            of: find.byKey(const ValueKey('nav-Assistant')),
+            matching: find.byType(PixelBoat)),
+        findsOneWidget);
+    expect(find.text('Chat'), findsOneWidget);
     expect(find.text('Odessy is online'), findsNothing);
     expect(find.byTooltip('Chat options'), findsOneWidget);
 
@@ -98,6 +105,11 @@ void main() {
         await tester.tap(openDrawer);
         await tester.pumpAndSettle();
         expect(find.byTooltip('Search chats'), findsOneWidget);
+        await tester.tap(find.byTooltip('Close navigation menu'));
+        await tester.pumpAndSettle();
+        expect(sidebar, findsNothing);
+        await tester.tap(openDrawer);
+        await tester.pumpAndSettle();
       }
       await nav(tester, 'Settings');
       expect(find.text('Preferences'), findsOneWidget);

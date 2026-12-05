@@ -84,3 +84,6 @@ evals/results/
 /.verification/
 # Deepseek Harness plugin
 .dsh-meow/
+
+# Local Git worktrees
+/.worktrees/

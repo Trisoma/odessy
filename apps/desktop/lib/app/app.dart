@@ -3,6 +3,7 @@ import 'voyage_backdrop.dart';
 import 'window_theme.dart';
 import '../features/shell/presentation/app_icon_rail.dart';
 import '../features/shell/presentation/desktop_menu_bar.dart';
+import '../features/shell/presentation/sidebar_toggle_icon.dart';
 import '../features/history/controllers/basics_controller.dart';
 import '../features/history/presentation/basics_page.dart';
 import '../features/history/presentation/saved_chat.dart';
@@ -1216,55 +1217,52 @@ class _OdessyAppState extends State<OdessyApp> {
                     final sidebarLabel = narrow
                         ? 'Open navigation menu'
                         : sidebarCollapsed
-                        ? 'Expand sidebar'
-                        : 'Collapse sidebar';
+                            ? 'Expand sidebar'
+                            : 'Collapse sidebar';
                     final VoidCallback? onSidebar = inSettings
                         ? null
                         : narrow
-                        ? () => scaffoldKey.currentState?.openDrawer()
-                        : _toggleSidebar;
+                            ? () => scaffoldKey.currentState?.openDrawer()
+                            : _toggleSidebar;
                     final sidebarButton = IconButton(
                       key: const Key('sidebar-toggle'),
                       tooltip: sidebarLabel,
                       onPressed: onSidebar,
-                      icon: Icon(
-                        showSidebar ? Icons.view_sidebar : Icons.view_sidebar_outlined,
-                        size: 18,
-                      ),
+                      icon: const SidebarToggleIcon(),
                     );
 
                     return Scaffold(
-                      key: scaffoldKey,
-                      drawer: showDrawer
-                          ? Drawer(
-                              child: Row(
-                                children: [
-                                  _iconRail(
-                                    context,
-                                    drawer: true,
-                                    sidebarButton: IconButton(
-                                      tooltip: 'Close navigation menu',
-                                      onPressed: () =>
-                                          scaffoldKey.currentState?.closeDrawer(),
-                                      icon: const Icon(Icons.view_sidebar, size: 18),
+                        key: scaffoldKey,
+                        drawer: showDrawer
+                            ? Drawer(
+                                child: Row(
+                                  children: [
+                                    _iconRail(
+                                      context,
+                                      drawer: true,
+                                      sidebarButton: IconButton(
+                                        tooltip: 'Close navigation menu',
+                                        onPressed: () => scaffoldKey
+                                            .currentState
+                                            ?.closeDrawer(),
+                                        icon: const SidebarToggleIcon(),
+                                      ),
                                     ),
-                                  ),
-                                  Expanded(child: _sidebar(context)),
-                                ],
-                              ),
-                            )
-                          : null,
-                      appBar: WindowCaption(
+                                    Expanded(child: _sidebar(context)),
+                                  ],
+                                ),
+                              )
+                            : null,
+                        appBar: WindowCaption(
                           sidebarButton: inSettings ? null : sidebarButton,
-                        nativeControls: customCaption,
-                        menu: DesktopMenuBar(
-                          onSidebar: onSidebar,
-                          sidebarLabel: sidebarLabel,
-                          onNavigate: _navigate,
+                          nativeControls: customCaption,
+                          menu: DesktopMenuBar(
+                            onSidebar: onSidebar,
+                            sidebarLabel: sidebarLabel,
+                            onNavigate: _navigate,
+                          ),
                         ),
-                      ),
-                      body: Row(
-                        children: [
+                        body: Row(children: [
                           _iconRail(context),
                           const VerticalDivider(width: 1),
                           if (showSidebar)
@@ -1272,6 +1270,7 @@ class _OdessyAppState extends State<OdessyApp> {
                                 key: const Key('project-chat-sidebar'),
                                 width: constraints.maxWidth >= 1280 ? 296 : 256,
                                 child: GlassSurface(
+                                    satin: true,
                                     radius: 0,
                                     reduceTransparency:
                                         preferences.value.reduceTransparency,
@@ -1749,38 +1748,39 @@ class _OdessyAppState extends State<OdessyApp> {
     BuildContext context, {
     bool drawer = false,
     Widget? sidebarButton,
-  }) => AppIconRail(
-    sidebarButton: sidebarButton,
-    navigationFocus: drawer ? drawerNavigationFocus : navigationFocus,
-    settingsSelected: DesktopNavigation.parent(page) == 'Settings',
-    onSettings: _openSettings,
-    destinations: [
-      SidebarDestination(
-        label: 'Assistant',
-        icon: Icons.chat_bubble_outline,
-        selected: page == 'Conversation',
-        onTap: () => _navigate('Conversation'),
-      ),
-      SidebarDestination(
-        label: 'Workspaces',
-        icon: Icons.folder_open_outlined,
-        selected: page == 'Workspaces',
-        onTap: () => _navigate('Workspaces'),
-      ),
-      SidebarDestination(
-        label: 'Devices',
-        icon: Icons.devices_outlined,
-        selected: DesktopNavigation.parent(page) == 'Devices',
-        onTap: () => _navigate('Devices'),
-      ),
-      SidebarDestination(
-        label: 'Plugins',
-        icon: Icons.extension_outlined,
-        selected: page == 'Plugins',
-        onTap: () => _navigate('Plugins'),
-      ),
-    ],
-  );
+  }) =>
+      AppIconRail(
+        sidebarButton: sidebarButton,
+        navigationFocus: drawer ? drawerNavigationFocus : navigationFocus,
+        settingsSelected: DesktopNavigation.parent(page) == 'Settings',
+        onSettings: _openSettings,
+        destinations: [
+          SidebarDestination(
+            label: 'Assistant',
+            icon: Icons.chat_bubble_outline,
+            selected: page == 'Conversation',
+            onTap: () => _navigate('Conversation'),
+          ),
+          SidebarDestination(
+            label: 'Workspaces',
+            icon: Icons.folder_open_outlined,
+            selected: page == 'Workspaces',
+            onTap: () => _navigate('Workspaces'),
+          ),
+          SidebarDestination(
+            label: 'Devices',
+            icon: Icons.devices_outlined,
+            selected: DesktopNavigation.parent(page) == 'Devices',
+            onTap: () => _navigate('Devices'),
+          ),
+          SidebarDestination(
+            label: 'Plugins',
+            icon: Icons.extension_outlined,
+            selected: page == 'Plugins',
+            onTap: () => _navigate('Plugins'),
+          ),
+        ],
+      );
 
   Widget _sidebar(BuildContext context) => DeviceSidebar(
           projectOnly: true,
