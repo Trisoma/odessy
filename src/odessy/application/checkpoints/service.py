@@ -153,6 +153,8 @@ class CheckpointService:
         self._clock = clock or time.monotonic
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
+        # (workspace_key, rel_path) -> (mtime_ns, size, sha256, byte_len)
+        self._stat_cache: dict[tuple[str, str], tuple[int, int, str, int]] = {}
 
     # ------------------------------------------------------------------ state
     def _binding(self, sid: Any):
@@ -359,6 +361,60 @@ class CheckpointService:
             return captured, unsupported, hashes, total, data_by_path
         return captured, unsupported, hashes, total
 
+    def _collect_hashes_cached(self, binding, root: Path):
+        """Collect file hashes using a (mtime_ns, size) cache to skip re-reading unchanged files."""
+        policy = binding.policy
+        ws_key = str(self._workspace_dir(binding))
+        captured: list[str] = []
+        unsupported: list[str] = []
+        hashes: dict[str, str] = {}
+        total = 0
+        for path in self._candidate_paths(root):
+            if len(captured) >= MAX_FILES:
+                unsupported.append('*: entry limit reached')
+                break
+            candidate = root / path
+            try:
+                info = candidate.lstat()
+                if candidate.is_symlink():
+                    unsupported.append(path)
+                    continue
+                if not candidate.is_file():
+                    continue
+                resolved = policy.authority.resolve_path(path, must_exist=True)
+                if resolved.sensitive:
+                    unsupported.append(path)
+                    continue
+                if info.st_size > MAX_FILE_BYTES or total + info.st_size > MAX_TOTAL_BYTES:
+                    unsupported.append(path)
+                    continue
+                cache_key = (ws_key, path)
+                cached = self._stat_cache.get(cache_key)
+                if cached is not None and cached[0] == info.st_mtime_ns and cached[1] == info.st_size:
+                    digest, byte_len = cached[2], cached[3]
+                else:
+                    data = candidate.read_bytes()
+                    if b'\x00' in data:
+                        self._stat_cache.pop(cache_key, None)
+                        unsupported.append(path)
+                        continue
+                    try:
+                        data.decode('utf-8')
+                    except UnicodeDecodeError:
+                        self._stat_cache.pop(cache_key, None)
+                        unsupported.append(path)
+                        continue
+                    digest = _hash_bytes(data)
+                    byte_len = len(data)
+                    self._stat_cache[cache_key] = (info.st_mtime_ns, info.st_size, digest, byte_len)
+            except (OSError, ValueError, Exception):
+                unsupported.append(path)
+                continue
+            captured.append(path)
+            hashes[path] = digest
+            total += byte_len
+        return captured, unsupported, hashes, total
+
     def _snapshot(self, binding, label: str, *, kind: str, pinned: str | None = None,
                   collected=None) -> Checkpoint:
         """Persist a snapshot.
@@ -466,12 +522,23 @@ class CheckpointService:
             self._write_metadata(binding, data)
         return checkpoint
 
+    @staticmethod
+    def _prune_priority(entry: Mapping[str, Any]) -> int:
+        """Lower number is evicted first: intermediate auto/step < task-start < manual/safety."""
+        kind = entry.get('kind')
+        label = str((entry.get('checkpoint') or {}).get('label') or '').strip().lower()
+        if kind == 'task-start' or (kind in ('auto', 'breakpoint') and label == 'task start'):
+            return 1
+        if kind in ('auto', 'breakpoint'):
+            return 0
+        return 2
+
     def _prune(self, binding, data: dict[str, Any], *, pinned=None) -> None:
         entries = data['checkpoints']
         if len(entries) <= RETENTION:
             return
         candidates = sorted((e for e in entries if e['checkpoint']['id'] != pinned),
-                            key=lambda e: e.get('kind') not in ('auto', 'breakpoint'))
+                            key=self._prune_priority)
         drop = candidates[:len(entries) - RETENTION]
         keep = [e for e in entries if e not in drop]
         for entry in drop:
@@ -695,13 +762,12 @@ class CheckpointService:
         try:
             binding = self._binding(sid)
             root = self._repository_root(binding)
-            collected = self._collect(binding, root, with_data=True)
-            hashes = collected[2]
-            if not hashes:
-                # Nothing snapshottable (empty or screened workspace): nothing
-                # to roll back to, and no ref to bind.
-                return None
             with self._lock(binding):
+                _, _, hashes, _ = self._collect_hashes_cached(binding, root)
+                if not hashes:
+                    # Nothing snapshottable (empty or screened workspace): nothing
+                    # to roll back to, and no ref to bind.
+                    return None
                 data = self._read_metadata(binding)
                 entries = data.get('checkpoints') or []
                 # Search the whole retention window, not just entries[-1]: a
@@ -711,7 +777,7 @@ class CheckpointService:
                 # content. Safety snapshots are never reused as anchors.
                 for entry in reversed(entries):
                     entry_hashes = self._resolve_entry_hashes(entry, data)
-                    if (entry.get('kind') in ('auto', 'breakpoint', 'manual')
+                    if (entry.get('kind') in ('auto', 'breakpoint', 'task-start', 'manual')
                             and entry_hashes == hashes):
                         checkpoint_id = entry['checkpoint']['id']
                         return {
@@ -722,8 +788,10 @@ class CheckpointService:
                             'files_sha256': dict(hashes),
                         }
                 if len(entries) >= RETENTION and not any(
-                        e.get('kind') in ('auto', 'breakpoint') for e in entries):
+                        e.get('kind') in ('auto', 'breakpoint', 'task-start') for e in entries):
                     return None  # Skip a new automatic snapshot rather than evict user history.
+                collected = self._collect(binding, root, with_data=True)
+                hashes = collected[2]
                 safe_reason = _validate_label(f'{reason}'[:MAX_LABEL])
                 checkpoint = self._snapshot(binding, safe_reason, kind=kind, collected=collected)
             return {
