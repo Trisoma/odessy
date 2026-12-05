@@ -168,3 +168,35 @@ offline resolution. The test skips without its opt-in endpoint define.
 - After adding the native integration test: Flutter analysis reported no issues;
   affected widget/setup regression checks passed 23 tests, with the separately
   opted-in connected widget test skipped. Desktop contracts still validate 112.
+
+## Completion audit — December 5, 2026
+
+The native plugin marketplace milestone is complete in the feature worktree;
+integration into the existing installed application remains on hold at the
+owner's request. This is not an installer or installed-release qualification.
+
+- Final backend rerun: 56 passed (marketplace and Harness streaming); one
+  third-party AnyIO deprecation warning.
+- Final Plugins widget rerun: 8 passed. Latest reply typography/action tests:
+  61 passed across the focused conversation suites. Flutter analysis: no issues.
+- Final complete client suite: 90 passed, 2 opt-in integration checks skipped.
+- Desktop contract validator: 112 settings validated.
+- The committed native Windows captures and provider roster above demonstrate
+  real catalog browsing, explicit calculator installation, normal composer use,
+  `3973`, explicit disabling, and absence of `calculate` in a distinct new chat.
+  The built-in bridge remains present. The model is the deterministic local
+  fixture, not a paid external provider.
+- Reply headings and list markers now inherit ordinary body typography; copy
+  and device-local timestamps remain below each message. The latest fixture
+  render is [the chat preview](message-times/conversation-dark.png).
+- The earlier full-suite PATH failure and skipped checks remain disclosed above;
+  focused passes do not replace that historical full-suite result.
+- Task-owned acceptance/demo services and their runtime children were stopped
+  during this completion audit; the preview is not claimed to remain open.
+
+Upstream reuse and licensing remain as recorded above: profile reconciliation
+from the supplied DSH archive, an adapted MIT community marketplace flow and
+format-1 projection, and a Flutter recreation of the official marketplace flow.
+No upstream React frontend is claimed to run in Odessy. Only the reviewed
+`@qqiqiq/dsh-calculator@1.2.0` bundle is installable against DSH 0.2.1-rc.2;
+other catalog entries are not compatibility endorsements.
