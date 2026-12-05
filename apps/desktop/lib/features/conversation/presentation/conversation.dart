@@ -486,7 +486,9 @@ class _ConversationPageState extends State<ConversationPage> {
                       decoration: BoxDecoration(
                           color: theme.colorScheme.surfaceContainerHighest,
                           borderRadius: BorderRadius.circular(18)),
-                      child: Text(text, style: const TextStyle(fontSize: 16, height: 1.55))),
+                      child: Text(text,
+                          style: const TextStyle(
+                              fontSize: 16, height: 1.7, letterSpacing: .2))),
                   footer,
                 ],
               ),
@@ -515,7 +517,9 @@ class _ConversationPageState extends State<ConversationPage> {
                 if (role == 'assistant')
                   MessageContent(text: text)
                 else
-                  Text(text, style: const TextStyle(fontSize: 16, height: 1.55)),
+                  Text(text,
+                      style: const TextStyle(
+                          fontSize: 16, height: 1.7, letterSpacing: .2)),
                 footer,
               ])),
         ]));

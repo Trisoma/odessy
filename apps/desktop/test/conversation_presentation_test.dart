@@ -455,14 +455,17 @@ void main() {
             theme.textTheme.bodyMedium?.fontFamily);
         expect(styleFor(heading)?.fontStyle, FontStyle.normal);
         expect(styleFor(heading)?.fontWeight, FontWeight.w600);
-        expect(styleFor(heading)?.letterSpacing, 0);
+        expect(styleFor(heading)?.letterSpacing, .2);
       }
       expect(styleFor('Voyage report')?.fontSize, 16);
       expect(styleFor('Conditions')?.fontSize, 16);
       expect(styleFor('Checklist')?.fontSize, 16);
       expect(
           styleFor('1.')?.fontFamily, theme.textTheme.bodyMedium?.fontFamily);
-      expect(article.style, theme.textTheme.bodyMedium?.copyWith(fontSize: 16, height: 1.55));
+      expect(
+          article.style,
+          theme.textTheme.bodyMedium
+              ?.copyWith(fontSize: 16, height: 1.7, letterSpacing: .2));
       expect(find.text('# Literal heading in code\n'), findsOneWidget);
       await tester.tap(find.byTooltip('Copy message'));
       expect(copied, source);
