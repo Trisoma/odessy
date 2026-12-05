@@ -20,6 +20,7 @@ import uuid
 from ..agent_basics import PreparedContext
 from ..conversations.store import (Conflict, ConversationStore, Invalid, NotFound,
                                    _check_id, _check_int, utc_now)
+from ..conversations.undo_filter import filter_undone_events
 from ...runtime.types import ConversationTurn
 
 SUMMARY_CHARS = 2000
@@ -37,9 +38,9 @@ def _sha(text):
 
 
 def _turns_from_events(events):
-    """Completed exchanges in order, with the sequence that settled each answer."""
+    """Completed exchanges in order, excluding turns invalidated by undo events."""
     turns, pending = [], None
-    for event in events:
+    for event in filter_undone_events(events):
         payload = event['payload'] if isinstance(event.get('payload'), dict) else {}
         text = payload.get('text')
         if event['kind'] == 'user':
@@ -291,6 +292,21 @@ class ContextService:
                 'citations': json.loads(used['citations_json']),
                 'chars_used': used['chars_used'],
                 'budget_chars': used['budget_chars'], 'method': used['method']}
+
+    def invalidate_summaries_from(self, conversation_id, from_sequence):
+        """Drop persisted summaries covering sequences invalidated by an undo."""
+        _check_id(conversation_id)
+        from_sequence = _check_int(from_sequence, 'from_sequence', 0)
+
+        def work(db):
+            summaries = db.execute(
+                'DELETE FROM context_summaries WHERE conversation_id = ? AND through_sequence >= ?',
+                (conversation_id, from_sequence)).rowcount
+            db.execute('DELETE FROM context_usage WHERE conversation_id = ?', (conversation_id,))
+            return summaries
+
+        with self.store.connection() as db, db:
+            return work(db)
 
     def forget_conversation(self, conversation_id):
         _check_id(conversation_id)
