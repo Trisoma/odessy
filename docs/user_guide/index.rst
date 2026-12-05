@@ -24,6 +24,7 @@ first approved command.
    ../setup/execution-host-recovery
    ../setup/jetson-voice-preview
    ../setup/jetson-windows-lan-execution
+   ../plugins
 
 .. toctree::
    :maxdepth: 1

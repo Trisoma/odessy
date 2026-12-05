@@ -95,3 +95,5 @@ build-backend = "setuptools.build_meta"
   "bundle/odessy-stream-bridge/cordis.patch.yml",
   "bundle/odessy-stream-bridge/lib/index.js",
 ]
+
+"odessy.runtime_backends.harness.marketplace" = ["LICENSE.deepseek.txt", "LICENSE.marketplace.txt"]

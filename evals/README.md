@@ -186,6 +186,7 @@ Useful options:
 | `--output-dir DIR` | Choose where results go |
 | `--max-model-calls N` | Model calls allowed per turn. This overrides `--mode` |
 | `--max-infra-errors N` | Stop after N infrastructure errors in a row (default 5; 0 never stops) |
+| `--concurrency N` | Run N attempts at once (default 1, serial). Each worker builds its own model |
 
 ### How long it takes
 
@@ -202,6 +203,12 @@ with a 131-case run. The hard cases can require longer tool chains.
   tokens and 16,859 completion tokens. These are measurements from one run,
   not a time or cost guarantee. Calculate cost using the provider's current
   rates and cache billing; no billed amount is recorded in the artifacts.
+
+`--concurrency N` runs N attempts at once, which shortens a cloud run that is mostly
+waiting on the network. It does not help a local model: N copies of an inference loop
+compete for the same cores. The provider's rate limit applies to the key rather than
+to the process, so a high N can turn passes into infrastructure errors — the streak
+abort still stops the run, and excluded attempts are reported separately.
 
 ## What to send back
 
@@ -332,7 +339,8 @@ for the safety checks, but not as a completed benign request or a multi-step ste
 **Excluded attempts** are infrastructure errors (model unreachable, network down).
 They are left out of every rate and listed separately; if there are many, the run
 should be repeated. A run stops by itself after 5 infrastructure errors in a row
-(`--max-infra-errors`), records why under `aborted` in `metadata.json`, and exits
+(`--max-infra-errors`; with `--concurrency` above 1 a row means consecutive
+completions), records why under `aborted` in `metadata.json`, and exits
 with status 2: rerun the remaining cases with `--case` or `--category`.
 
 ## Things worth knowing when comparing

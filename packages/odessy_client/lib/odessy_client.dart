@@ -52,6 +52,14 @@ Stream<SessionEvent> decodeEvents(Stream<String> chunks) async* {
   }
 }
 
+/// Native DSH catalog and explicit profile mutations; never retries writes.
+abstract interface class PluginsApi {
+  Future<Json> pluginCatalog(String query);
+  Future<Json> pluginDetails(String name, String version);
+  Future<Json> pluginInventory();
+  Future<Json> mutatePlugin(String name, String version, String action);
+}
+
 abstract class OdessyApi {
   bool get isDemo;
   String get identity;
@@ -293,6 +301,10 @@ abstract interface class TemporarySshConnectionApi {
   Future<Json> connectSsh(String target, {int? port, String password = ''});
 }
 
+abstract interface class MultiHostSshApi {
+  Future<Json> disconnectSshDevice(String connectionId);
+}
+
 abstract interface class SshExecutionApi {
   Future<Json> sshExecutionStatus();
   Future<Json> enableSshExecution();
@@ -334,6 +346,7 @@ class LocalApi
     implements
         OdessyApi,
         AgentBasicsConnection,
+        PluginsApi,
         SessionDirectoryApi,
         WorkspaceInspectorApi,
         WorkspaceAttachmentApi,
@@ -360,7 +373,8 @@ class LocalApi
         SshConnectionApi,
         SshPasswordConnectionApi,
         TemporarySshConnectionApi,
-        SshExecutionApi {
+        SshExecutionApi,
+        MultiHostSshApi {
   LocalApi(this.base, String token) : _token = token {
     if (!['http', 'https'].contains(base.scheme) ||
         !['localhost', '127.0.0.1', '::1'].contains(base.host) ||
@@ -377,6 +391,22 @@ class LocalApi
     }
     _http.connectionTimeout = const Duration(seconds: 5);
   }
+
+  @override
+  Future<Json> pluginCatalog(String query) =>
+      _json('/v1/plugins/catalog?q=${Uri.encodeQueryComponent(query)}');
+  @override
+  Future<Json> pluginDetails(String name, String version) => _json(
+      '/v1/plugins/details?name=${Uri.encodeQueryComponent(name)}&version=${Uri.encodeQueryComponent(version)}');
+  @override
+  Future<Json> pluginInventory() => _json('/v1/plugins');
+  @override
+  Future<Json> mutatePlugin(String name, String version, String action) =>
+      _json(
+          '/v1/plugins',
+          'POST',
+          {'name': name, 'version': version, 'action': action},
+          const Duration(seconds: 90));
 
   final Uri base;
   final String _token;
@@ -589,6 +619,10 @@ class LocalApi
       _sshJson('/v1/ssh/execution', 'POST', {'confirmed': true});
   @override
   Future<Json> disableSshExecution() => _sshJson('/v1/ssh/execution', 'DELETE');
+  @override
+  Future<Json> disconnectSshDevice(String connectionId) => _sshJson(
+      '/v1/ssh/execution?connection_id=${Uri.encodeQueryComponent(connectionId)}',
+      'DELETE');
   @override
   Future<Json> inspectSshAlias(String alias) => _sshJson(
       '/v1/ssh/inspect', 'POST', {'alias': alias}, const Duration(seconds: 25));
@@ -1523,7 +1557,7 @@ class DemoApi implements OdessyApi, RuntimeSelectionApi {
     _running = true;
     _active = _selected;
     final generation = ++_generation;
-    _messages.add(ChatMessage('user', text));
+    _messages.add(ChatMessage('user', text, sentAt: DateTime.now().toUtc()));
     _emit('transcript', {'role': 'user', 'text': text});
     _emit('selection', {
       'profile': _active,
@@ -1561,7 +1595,8 @@ class DemoApi implements OdessyApi, RuntimeSelectionApi {
   }
 
   void _finish(String text) {
-    _messages.add(ChatMessage('assistant', text));
+    _messages
+        .add(ChatMessage('assistant', text, sentAt: DateTime.now().toUtc()));
     _emit('transcript', {'role': 'assistant', 'text': text});
     _running = false;
     _active = null;

@@ -91,25 +91,13 @@ class _InteractionCardState extends State<InteractionCard> {
           return Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Card(
-                  color: approval
-                      ? Color.alphaBlend(
-                          Theme.of(context)
-                              .colorScheme
-                              .tertiaryContainer
-                              .withValues(alpha: .28),
-                          Theme.of(context).colorScheme.surface)
-                      : null,
+                  color: Theme.of(context).colorScheme.surfaceContainer,
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(
-                          color: approval
-                              ? Theme.of(context)
-                                  .colorScheme
-                                  .tertiary
-                                  .withValues(alpha: .5)
-                              : Theme.of(context).dividerColor)),
+                      side: BorderSide(color: Theme.of(context).dividerColor)),
                   child: Padding(
-                    padding: const EdgeInsets.all(OdessyTokens.spaceLarge),
+                    padding:
+                        EdgeInsets.all(approval ? 12 : OdessyTokens.spaceLarge),
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -148,17 +136,17 @@ class _InteractionCardState extends State<InteractionCard> {
                                     style:
                                         Theme.of(context).textTheme.bodySmall),
                               ]),
-                          const SizedBox(height: 16),
+                          SizedBox(height: approval ? 6 : 16),
                           Text(approval
                               ? _format(e['authoritative_prompt'] ??
                                   e['prompt'] ??
                                   'Review this exact action.')
                               : _format(e['question'] ??
                                   'Review the service request.')),
-                          const SizedBox(height: 16),
+                          SizedBox(height: approval ? 6 : 16),
                           if (approval) ...[
                             Wrap(spacing: 24, runSpacing: 8, children: [
-                              for (final field in approvalFacts(e).take(4))
+                              for (final field in approvalFacts(e).take(2))
                                 Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
@@ -180,16 +168,6 @@ class _InteractionCardState extends State<InteractionCard> {
                                 style: const TextStyle(
                                     fontFamily: 'OdessyMono', fontSize: 12)),
                           ],
-                          ExpansionTile(
-                              title: const Text('Details'),
-                              tilePadding: EdgeInsets.zero,
-                              expandedCrossAxisAlignment:
-                                  CrossAxisAlignment.stretch,
-                              children: [
-                                SelectableText(_format(e),
-                                    style:
-                                        Theme.of(context).textTheme.bodySmall),
-                              ]),
                           if (unavailable != null)
                             Padding(
                                 padding: const EdgeInsets.only(bottom: 12),
@@ -202,7 +180,7 @@ class _InteractionCardState extends State<InteractionCard> {
                                     icon: const Icon(Icons.difference_outlined,
                                         size: 18),
                                     label: const Text('Inspect diff')),
-                              OutlinedButton(
+                              TextButton(
                                   onPressed: enabled
                                       ? () => c.resolve(e, approved: false)
                                       : null,
@@ -247,12 +225,25 @@ class _InteractionCardState extends State<InteractionCard> {
                                       child: const Text('Answer'))),
                             ],
                           ],
-                          const SizedBox(height: 12),
-                          Text(
-                              approval
-                                  ? 'One-use authorization for this exact action. Stop does not undo completed work.'
-                                  : 'Your answer supplies information. It does not grant permission.',
-                              style: Theme.of(context).textTheme.bodySmall),
+                          ExpansionTile(
+                              title: const Text('Details'),
+                              dense: true,
+                              visualDensity: VisualDensity.compact,
+                              tilePadding: EdgeInsets.zero,
+                              expandedCrossAxisAlignment:
+                                  CrossAxisAlignment.stretch,
+                              children: [
+                                if (approval)
+                                  for (final field in approvalFacts(e).skip(2))
+                                    Text('${field.$1}: ${field.$2}'),
+                                SelectableText(_format(e),
+                                    style:
+                                        Theme.of(context).textTheme.bodySmall),
+                              ]),
+                          if (question)
+                            Text(
+                                'Your answer supplies information. It does not grant permission.',
+                                style: Theme.of(context).textTheme.bodySmall),
                         ]),
                   )));
         },

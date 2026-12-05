@@ -1,4 +1,9 @@
+import '../features/plugins/presentation/plugins_page.dart';
+import 'voyage_backdrop.dart';
+import 'window_theme.dart';
 import '../features/shell/presentation/app_icon_rail.dart';
+import '../features/shell/presentation/desktop_menu_bar.dart';
+import '../features/shell/presentation/sidebar_toggle_icon.dart';
 import '../features/history/controllers/basics_controller.dart';
 import '../features/history/presentation/basics_page.dart';
 import '../features/history/presentation/saved_chat.dart';
@@ -45,6 +50,7 @@ import '../features/conversation/presentation/usage_history_dashboard.dart';
 import '../features/settings/presentation/settings.dart';
 import 'session_controller.dart';
 import 'theme.dart';
+import 'theme_switch_button.dart';
 import 'connections/connection_dialog.dart';
 import '../widgets/glass_surface.dart';
 import '../features/setup/controllers/setup_controller.dart';
@@ -115,6 +121,22 @@ class _OdessyAppState extends State<OdessyApp> {
   ProjectCatalogController? projects;
   WorkspaceInspectorController? inspector;
   bool inspectorOpen = false, sidebarCollapsed = false;
+  bool customCaption = false;
+
+  String get _chatTitle {
+    final current = controller.session;
+    if (current == null) return 'New chat';
+    final saved = basics.liveConversation;
+    return saved != null && saved.id == current.conversationId
+        ? saved.title
+        : controller.sessionLabel(current.id);
+  }
+
+  Future<void> _enableCustomCaption() async {
+    final enabled = await WindowCaption.enable();
+    if (mounted && enabled) setState(() => customCaption = true);
+  }
+
   double inspectorWidth = 390;
   late ShellLayoutStore shellLayoutStore;
   int shellLayoutRevision = 0;
@@ -203,11 +225,11 @@ class _OdessyAppState extends State<OdessyApp> {
   ThemeMode get preferenceMode => switch (preferences.value.theme) {
         DesktopTheme.system => ThemeMode.system,
         DesktopTheme.light => ThemeMode.light,
-        DesktopTheme.dark => ThemeMode.dark,
+        DesktopTheme.dark || DesktopTheme.trojan => ThemeMode.dark,
       };
   void _toggleTheme() {
     unawaited(preferences.saveTheme(
-      preferenceMode == ThemeMode.dark ? DesktopTheme.light : DesktopTheme.dark,
+      preferences.value.theme.alternateVoyage,
     ));
   }
 
@@ -405,21 +427,302 @@ class _OdessyAppState extends State<OdessyApp> {
       sshConnections?.dispose();
       sshConnections =
           SshConnectionController(sshApi, beforeExecutionChange: (enabled) {
-        if (controller.busy || controller.session?.running == true) {
+        if (controller.busy ||
+            controller.session?.running == true ||
+            controller.session?.pending.isNotEmpty == true) {
           throw StateError(
               'Stop the active turn before changing SSH execution.');
         }
-        final engine = controller.newSessionRuntime ?? controller.engineDefault;
-        if (enabled && engine != 'custom' && engine != 'legacy') {
+        final engine = controller.session?.engine?.name ??
+            controller.newSessionRuntime ??
+            controller.engineDefault;
+        if (enabled &&
+            controller.session?.sshCommandTargets == null &&
+            engine != 'custom' &&
+            engine != 'legacy') {
           throw StateError(
               'Select Custom for new chats before enabling SSH commands.');
         }
       }, onExecutionChanged: () async {
-        await controller.reloadExecutionTarget();
+        if (controller.session?.sshCommandTargets != null) {
+          await controller.refresh();
+        } else {
+          await controller.reloadExecutionTarget();
+        }
         if (!controller.connected) throw StateError(controller.error);
       });
     }
     return sshConnections!;
+  }
+
+  bool _chatTargetFailed = false;
+
+  bool get _canSwitchCommandTarget =>
+      controller.connected &&
+      !controller.busy &&
+      !controller.stopping &&
+      !controller.switchingSshTarget &&
+      controller.session?.running == false &&
+      controller.session?.pending.isEmpty == true &&
+      !voice.busy &&
+      !voice.hasCapture &&
+      !voice.preparing &&
+      !voice.transcribing &&
+      !voice.wakeMode;
+
+  Widget? _chatCommandTarget(BuildContext context) {
+    final api = controller.api;
+    if (api is! TemporarySshConnectionApi ||
+        api is! SshExecutionApi ||
+        api is! SessionDirectoryApi ||
+        controller.session?.reportsSshCommandTarget != true) {
+      return null;
+    }
+    final ssh = _sshConnectionController();
+    return ListenableBuilder(
+      listenable: ssh,
+      builder: (context, _) {
+        final attached = controller.session?.sshCommandTarget;
+        final target = attached?['name'] ?? attached?['target'];
+        final fleet = controller.session?.sshCommandTargets;
+        final label = fleet != null
+            ? (fleet.isEmpty ? 'This computer' : '${fleet.length} SSH devices')
+            : controller.switchingSshTarget
+                ? 'Switching target…'
+                : controller.promptBlocked
+                    ? 'Chat target changed'
+                    : target?.toString() ?? 'This laptop';
+        return TextButton.icon(
+          onPressed: _canSwitchCommandTarget && !ssh.busy
+              ? () => _chooseChatTarget(context, ssh)
+              : null,
+          icon: const Icon(Icons.computer_outlined, size: 16),
+          label: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 140),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Flexible(
+                  child: Text(label,
+                      maxLines: 1, overflow: TextOverflow.ellipsis)),
+              const SizedBox(width: 4),
+              const Icon(Icons.expand_more, size: 14),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _chooseChatTarget(
+      BuildContext context, SshConnectionController ssh) async {
+    if (controller.session?.sshCommandTargets != null) {
+      await _manageChatDevices(context, ssh);
+      return;
+    }
+    final api = controller.api;
+    await ssh.refreshAliases();
+    if (!context.mounted ||
+        !identical(api, controller.api) ||
+        !_canSwitchCommandTarget) {
+      return;
+    }
+    final grant = ssh.execution;
+    final choice = await showDialog<({String? alias, bool start})>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Chat command target'),
+        children: [
+          if (controller.promptBlocked &&
+              !_chatTargetFailed &&
+              ssh.error.isEmpty)
+            SimpleDialogOption(
+              onPressed: () =>
+                  Navigator.pop(context, (alias: null, start: true)),
+              child: Text(grant == null
+                  ? 'Start a new chat on this laptop'
+                  : 'Start a new chat on ${grant['name'] ?? grant['target']}'),
+            ),
+          SimpleDialogOption(
+            onPressed: () =>
+                Navigator.pop(context, (alias: null, start: false)),
+            child: const Text('This laptop · disconnect SSH commands'),
+          ),
+          for (final alias in ssh.aliases)
+            SimpleDialogOption(
+              onPressed: () =>
+                  Navigator.pop(context, (alias: alias, start: false)),
+              child: Text('Connect to $alias'),
+            ),
+          if (ssh.aliases.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: Text(
+                  'No OpenSSH aliases found. Use Devices to connect by address.'),
+            ),
+        ],
+      ),
+    );
+    if (choice == null ||
+        !context.mounted ||
+        !identical(api, controller.api) ||
+        !_canSwitchCommandTarget ||
+        ssh.busy) {
+      return;
+    }
+    if (!choice.start) {
+      _chatTargetFailed = true;
+      controller.beginSshTargetChange();
+      try {
+        if (choice.alias != null) {
+          await ssh.connect(choice.alias!, reloadSession: false);
+          if (ssh.error.isEmpty && identical(api, controller.api)) {
+            {
+              await ssh.setExecution(true, reloadSession: false);
+            }
+          }
+        } else {
+          await ssh.setExecution(false, reloadSession: false);
+        }
+      } finally {
+        controller.endSshTargetChange();
+      }
+      if (!context.mounted || !identical(api, controller.api)) return;
+      if (ssh.error.isNotEmpty ||
+          (choice.alias != null &&
+              (ssh.execution?['execution'] != true ||
+                  ssh.execution?['target'] != choice.alias)) ||
+          (choice.alias == null && ssh.execution != null)) {
+        final message = ssh.execution == null
+            ? 'SSH command access could not be confirmed. Reconnect before continuing.'
+            : 'The requested target could not be selected.';
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Target switch failed'),
+            content: Text('$message\n\n${ssh.error}'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Close'))
+            ],
+          ),
+        );
+        return;
+      }
+    }
+    _chatTargetFailed = false;
+    if (!context.mounted) return;
+    final target = ssh.execution?['name'] ?? ssh.execution?['target'];
+    final start = choice.start ||
+        await showDialog<bool>(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: Text(target == null
+                    ? 'Start a new chat on this laptop?'
+                    : 'Start a new chat on $target?'),
+                content: const Text('The current chat stays in history.'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('Later')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(context, true),
+                      child: const Text('Start new chat')),
+                ],
+              ),
+            ) ==
+            true;
+    if (start &&
+        context.mounted &&
+        identical(api, controller.api) &&
+        _canSwitchCommandTarget) {
+      final expected = ssh.execution?['connection_id'];
+      await _startNewChat(retainCurrent: true);
+      final attached = controller.session?.sshCommandTarget;
+      if (attached?['connection_id'] != expected ||
+          (target != null &&
+              (expected == null || attached?['execution'] != true))) {
+        controller.beginSshTargetChange();
+        controller.endSshTargetChange();
+        _chatTargetFailed = true;
+      }
+    }
+  }
+
+  Future<void> _manageChatDevices(
+      BuildContext context, SshConnectionController ssh) async {
+    final api = controller.api;
+    await ssh.load();
+    if (!context.mounted ||
+        !identical(api, controller.api) ||
+        !_canSwitchCommandTarget) {
+      return;
+    }
+    final choice = await showDialog<({String? alias, String? disconnect})>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Devices available in this chat'),
+        children: [
+          const Padding(
+              padding: EdgeInsets.fromLTRB(24, 8, 24, 16),
+              child: Text(
+                  'Name a device in your message or voice request. This laptop is also available. Each SSH command needs approval.')),
+          for (final device in ssh.connections)
+            ListTile(
+                title: Text('${device['name'] ?? device['target']}'),
+                subtitle: Text('${device['target']} · Commands enabled'),
+                trailing: TextButton(
+                    onPressed: () => Navigator.pop(context, (
+                          alias: null,
+                          disconnect: device['connection_id'] as String
+                        )),
+                    child: const Text('Disconnect'))),
+          for (final alias in ssh.aliases.where(
+              (alias) => !ssh.connections.any((c) => c['target'] == alias)))
+            SimpleDialogOption(
+                onPressed: () =>
+                    Navigator.pop(context, (alias: alias, disconnect: null)),
+                child: Text('Connect $alias')),
+          const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: Text(
+                  'To connect by address or verify a new host, open Devices.')),
+        ],
+      ),
+    );
+    if (choice == null ||
+        !context.mounted ||
+        !identical(api, controller.api) ||
+        !_canSwitchCommandTarget) {
+      return;
+    }
+    controller.beginSshTargetChange();
+    try {
+      if (choice.disconnect != null) {
+        await ssh.disconnectDevice(choice.disconnect!);
+      } else if (choice.alias != null) {
+        await ssh.connect(choice.alias!, reloadSession: false);
+        if (ssh.error.isEmpty && identical(api, controller.api)) {
+          await ssh.setExecution(true, reloadSession: false);
+        }
+      }
+      if (identical(api, controller.api)) await controller.refresh();
+    } finally {
+      controller.endSshTargetChange();
+    }
+    if (context.mounted &&
+        ssh.error.isNotEmpty &&
+        identical(api, controller.api)) {
+      await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+                  title: const Text('SSH device unavailable'),
+                  content: Text(ssh.error),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Close'))
+                  ]));
+    }
   }
 
   void _observeConnection() {
@@ -722,6 +1025,7 @@ class _OdessyAppState extends State<OdessyApp> {
   void initState() {
     super.initState();
     controller = DesktopSession(widget.api ?? DisconnectedApi());
+    if (Platform.isWindows) unawaited(_enableCustomCaption());
     basics = BasicsController(controller);
     shellLayoutStore = widget.shellLayoutStore ??
         (controller.api.isDemo
@@ -869,7 +1173,14 @@ class _OdessyAppState extends State<OdessyApp> {
           title: 'Odessy',
           debugShowCheckedModeBanner: false,
           theme: odessyTheme(Brightness.light),
-          darkTheme: odessyTheme(Brightness.dark),
+          darkTheme: odessyTheme(Brightness.dark,
+              trojan: preferences.value.theme == DesktopTheme.trojan),
+          themeAnimationStyle:
+              MediaQuery.maybeDisableAnimationsOf(context) == true
+                  ? AnimationStyle.noAnimation
+                  : const AnimationStyle(
+                      duration: Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic),
           themeMode: preferenceMode,
           builder: (context, child) {
             final media = MediaQuery.of(context),
@@ -878,7 +1189,10 @@ class _OdessyAppState extends State<OdessyApp> {
               data: media.copyWith(
                 textScaler: _PreferenceTextScaler(media.textScaler, scale),
               ),
-              child: child!,
+              child: WindowTheme(
+                opaqueSurfaces: preferences.value.reduceTransparency,
+                child: child!,
+              ),
             );
           },
           home: ListenableBuilder(
@@ -895,51 +1209,79 @@ class _OdessyAppState extends State<OdessyApp> {
                   LayoutBuilder(builder: (context, constraints) {
                     final narrow = constraints.maxWidth < 900 ||
                         (inspectorOpen && constraints.maxWidth < 1100);
-                    final sidebar = _sidebar(context);
+                    final inSettings =
+                        DesktopNavigation.parent(page) == 'Settings';
+                    final showSidebar =
+                        !inSettings && !narrow && !sidebarCollapsed;
+                    final showDrawer = !inSettings && narrow;
+                    final sidebarLabel = narrow
+                        ? 'Open navigation menu'
+                        : sidebarCollapsed
+                            ? 'Expand sidebar'
+                            : 'Collapse sidebar';
+                    final VoidCallback? onSidebar = inSettings
+                        ? null
+                        : narrow
+                            ? () => scaffoldKey.currentState?.openDrawer()
+                            : _toggleSidebar;
+                    final sidebarButton = IconButton(
+                      key: const Key('sidebar-toggle'),
+                      tooltip: sidebarLabel,
+                      onPressed: onSidebar,
+                      icon: const SidebarToggleIcon(),
+                    );
 
                     return Scaffold(
                         key: scaffoldKey,
-                        drawer: narrow
+                        drawer: showDrawer
                             ? Drawer(
-                                child: Row(children: [
-                                _iconRail(context, drawer: true),
-                                Expanded(child: sidebar)
-                              ]))
+                                child: Row(
+                                  children: [
+                                    _iconRail(
+                                      context,
+                                      drawer: true,
+                                      sidebarButton: IconButton(
+                                        tooltip: 'Close navigation menu',
+                                        onPressed: () => scaffoldKey
+                                            .currentState
+                                            ?.closeDrawer(),
+                                        icon: const SidebarToggleIcon(),
+                                      ),
+                                    ),
+                                    Expanded(child: _sidebar(context)),
+                                  ],
+                                ),
+                              )
                             : null,
-                        appBar: null,
+                        appBar: WindowCaption(
+                          sidebarButton: inSettings ? null : sidebarButton,
+                          nativeControls: customCaption,
+                          menu: DesktopMenuBar(
+                            onSidebar: onSidebar,
+                            sidebarLabel: sidebarLabel,
+                            onNavigate: _navigate,
+                          ),
+                        ),
                         body: Row(children: [
                           _iconRail(context),
                           const VerticalDivider(width: 1),
-                          if (!narrow && !sidebarCollapsed)
+                          if (showSidebar)
                             SizedBox(
                                 key: const Key('project-chat-sidebar'),
-                                width: 280,
+                                width: constraints.maxWidth >= 1280 ? 296 : 256,
                                 child: GlassSurface(
+                                    satin: true,
                                     radius: 0,
                                     reduceTransparency:
                                         preferences.value.reduceTransparency,
-                                    child: sidebar)),
-                          if (!narrow && !sidebarCollapsed)
-                            const VerticalDivider(width: 1),
+                                    child: _sidebar(context))),
+                          if (showSidebar) const VerticalDivider(width: 1),
                           Expanded(
                               child: Column(children: [
                             Padding(
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 16, vertical: 10),
                                 child: Row(children: [
-                                  IconButton(
-                                      tooltip: narrow
-                                          ? 'Open navigation menu'
-                                          : sidebarCollapsed
-                                              ? 'Expand sidebar'
-                                              : 'Collapse sidebar',
-                                      onPressed: narrow
-                                          ? () => scaffoldKey.currentState
-                                              ?.openDrawer()
-                                          : _toggleSidebar,
-                                      icon: Icon(sidebarCollapsed
-                                          ? Icons.menu
-                                          : Icons.menu_open)),
                                   if (DesktopNavigation.parent(page) != page)
                                     IconButton(
                                         tooltip:
@@ -952,7 +1294,11 @@ class _OdessyAppState extends State<OdessyApp> {
                                       child: Semantics(
                                           header: true,
                                           child: Text(
-                                              DesktopNavigation.title(page),
+                                              page == 'Conversation'
+                                                  ? _chatTitle
+                                                  : DesktopNavigation.title(
+                                                      page),
+                                              key: const Key('workspace-title'),
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               style: Theme.of(context)
@@ -973,10 +1319,12 @@ class _OdessyAppState extends State<OdessyApp> {
                                                     ? 'CONNECTED'
                                                     : 'DISCONNECTED',
                                         controller.api.isDemo
-                                            ? Colors.amber
+                                            ? Theme.of(context).voyageHighlight
                                             : controller.connected
-                                                ? Colors.green
-                                                : Colors.grey),
+                                                ? Theme.of(context)
+                                                    .voyageSuccess
+                                                : Theme.of(context)
+                                                    .voyageCaution),
                                   const SizedBox(width: 10),
                                   if (constraints.maxWidth >= 600 &&
                                       (widget.localDesktop ||
@@ -1006,14 +1354,12 @@ class _OdessyAppState extends State<OdessyApp> {
                                             : () => _connect(context),
                                   ),
                                   if (constraints.maxWidth >= 600)
-                                    IconButton(
-                                        tooltip: 'Toggle light / dark theme',
-                                        icon: Icon(
-                                            preferenceMode == ThemeMode.dark
-                                                ? Icons.light_mode_outlined
-                                                : Icons.dark_mode_outlined,
-                                            size: 20),
+                                    ThemeSwitchButton(
+                                        theme: preferences.value.theme,
                                         onPressed: _toggleTheme),
+                                  if (page == 'Conversation')
+                                    ConversationSessionMenu(
+                                        controller: controller),
                                   if (page == 'Conversation')
                                     IconButton(
                                         tooltip: inspectorOpen
@@ -1034,7 +1380,7 @@ class _OdessyAppState extends State<OdessyApp> {
                                                 : Icons.vertical_split_outlined,
                                             size: 20)),
                                 ])),
-                            const Divider(height: 1),
+                            const VoyageHeaderTrim(),
                             if (shellLayoutError != null)
                               Text(shellLayoutError!,
                                   style: TextStyle(
@@ -1116,6 +1462,7 @@ class _OdessyAppState extends State<OdessyApp> {
                             Expanded(
                                 child: switch (page) {
                               'Device details' => _devicePage(),
+                              'Plugins' => PluginsPage(api: controller.api),
                               'Jobs' => JobsPage(controller: jobs),
                               'Handoffs' => HandoffPage(controller: handoffs),
                               'Saved conversation' => SavedChatView(
@@ -1236,7 +1583,7 @@ class _OdessyAppState extends State<OdessyApp> {
                                               null),
                                   voiceEnabled: (widget.installed?['voice_enabled'] == true ||
                                       ((setup.activeSelection ?? (setup.saved ? setup.selection : const {}))['voice'] as Map?)?['enabled'] == true),
-                                  themeMode: preferenceMode,
+                                  theme: preferences.value.theme,
                                   onToggleTheme: _toggleTheme,
                                   onOpenDevices: () => _navigate('Devices'),
                                   onOpenPairingTools: () => _navigate('Local pairing'),
@@ -1279,6 +1626,8 @@ class _OdessyAppState extends State<OdessyApp> {
                                               unawaited(basics.setMode(value))
                                           : null,
                                       draftController: conversationDraft,
+                                      commandTarget:
+                                          _chatCommandTarget(context),
                                       voice: voice,
                                       inspector: inspector,
                                       controller: controller,
@@ -1395,43 +1744,43 @@ class _OdessyAppState extends State<OdessyApp> {
     scaffoldKey.currentState?.closeDrawer();
   }
 
-  Widget _iconRail(BuildContext context, {bool drawer = false}) => AppIconRail(
-          navigationFocus: drawer ? drawerNavigationFocus : navigationFocus,
-          settingsSelected: page == 'Settings',
-          onSettings: _openSettings,
-          destinations: [
-            SidebarDestination(
-                label: 'Assistant',
-                icon: Icons.chat_bubble_outline,
-                selected: page == 'Conversation',
-                onTap: () => _navigate('Conversation')),
-            SidebarDestination(
-                label: 'Activity & usage',
-                icon: Icons.insights_outlined,
-                selected: page == 'Activity & usage',
-                onTap: () => _navigate('Activity & usage')),
-            SidebarDestination(
-                label: 'Devices',
-                icon: Icons.devices_outlined,
-                selected:
-                    ['Devices', 'Monitor', 'Device details'].contains(page),
-                onTap: () => _navigate('Devices')),
-            SidebarDestination(
-                label: 'Jobs',
-                icon: Icons.work_outline,
-                selected: page == 'Jobs',
-                onTap: () => _navigate('Jobs')),
-            SidebarDestination(
-                label: 'Handoffs',
-                icon: Icons.swap_horiz,
-                selected: page == 'Handoffs',
-                onTap: () => _navigate('Handoffs')),
-            SidebarDestination(
-                label: 'Workspaces',
-                icon: Icons.folder_open_outlined,
-                selected: page == 'Workspaces',
-                onTap: () => _navigate('Workspaces')),
-          ]);
+  Widget _iconRail(
+    BuildContext context, {
+    bool drawer = false,
+    Widget? sidebarButton,
+  }) =>
+      AppIconRail(
+        sidebarButton: sidebarButton,
+        navigationFocus: drawer ? drawerNavigationFocus : navigationFocus,
+        settingsSelected: DesktopNavigation.parent(page) == 'Settings',
+        onSettings: _openSettings,
+        destinations: [
+          SidebarDestination(
+            label: 'Assistant',
+            icon: Icons.chat_bubble_outline,
+            selected: page == 'Conversation',
+            onTap: () => _navigate('Conversation'),
+          ),
+          SidebarDestination(
+            label: 'Workspaces',
+            icon: Icons.folder_open_outlined,
+            selected: page == 'Workspaces',
+            onTap: () => _navigate('Workspaces'),
+          ),
+          SidebarDestination(
+            label: 'Devices',
+            icon: Icons.devices_outlined,
+            selected: DesktopNavigation.parent(page) == 'Devices',
+            onTap: () => _navigate('Devices'),
+          ),
+          SidebarDestination(
+            label: 'Plugins',
+            icon: Icons.extension_outlined,
+            selected: page == 'Plugins',
+            onTap: () => _navigate('Plugins'),
+          ),
+        ],
+      );
 
   Widget _sidebar(BuildContext context) => DeviceSidebar(
           projectOnly: true,
@@ -1483,6 +1832,11 @@ class _OdessyAppState extends State<OdessyApp> {
                 selected: page == 'Activity & usage',
                 onTap: () => _navigate('Activity & usage')),
             SidebarDestination(
+                label: 'Plugins',
+                icon: Icons.extension_outlined,
+                selected: page == 'Plugins',
+                onTap: () => _navigate('Plugins')),
+            SidebarDestination(
                 label: 'Jobs',
                 icon: Icons.work_outline,
                 selected: page == 'Jobs',
@@ -1505,13 +1859,7 @@ class _OdessyAppState extends State<OdessyApp> {
                     child: Semantics(
                         header: true,
                         child: Text(label,
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelMedium
-                                ?.copyWith(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant)))),
+                            style: Theme.of(context).voyageEyebrow))),
                 if (action != null)
                   SizedBox(width: 32, height: 32, child: action),
               ])));
@@ -1527,7 +1875,11 @@ class _OdessyAppState extends State<OdessyApp> {
             contentPadding: const EdgeInsets.symmetric(horizontal: 12),
             visualDensity: const VisualDensity(vertical: -1),
             selected: controller.session?.id == row.id,
-            title: Text(row.id, maxLines: 1, overflow: TextOverflow.ellipsis),
+            key: ValueKey('live-chat-${row.id}'),
+            title: Text(controller.sessionLabel(row.id),
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text(row.selectedProfile,
+                maxLines: 1, overflow: TextOverflow.ellipsis),
             trailing: row.running ? const Icon(Icons.circle, size: 8) : null,
             onTap: row.running ||
                     controller.busy ||
@@ -1561,6 +1913,11 @@ class _OdessyAppState extends State<OdessyApp> {
                                 ? null
                                 : () => _openSavedConversation(chat.id)));
         final saved = basics.conversations.where((r) => !r.archived).toList();
+        final savedIds = basics.conversations.map((chat) => chat.id).toSet();
+        final live = c.filteredSessions
+            .where((row) =>
+                !savedIds.contains(controller.savedConversationFor(row.id)))
+            .toList();
         return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1654,7 +2011,7 @@ class _OdessyAppState extends State<OdessyApp> {
                                         child: const Text(
                                             'Copy label to saved project'))
                                   ])),
-                      for (final row in c.filteredSessions.where((r) =>
+                      for (final row in live.where((r) =>
                           c.matches(project) &&
                           project.sessionIds.contains(r.id)))
                         sessionLink(row),
@@ -1664,10 +2021,10 @@ class _OdessyAppState extends State<OdessyApp> {
                     padding: const EdgeInsets.all(12), child: Text(c.error!)),
               heading('Recent'),
               for (final chat in saved.take(12)) savedLink(chat, nested: false),
-              for (final row in c.filteredSessions.where((r) => !c.records
+              for (final row in live.where((r) => !c.records
                   .any((p) => c.matches(p) && p.sessionIds.contains(r.id))))
                 sessionLink(row),
-              if (saved.isEmpty && c.filteredSessions.isEmpty)
+              if (saved.isEmpty && live.isEmpty)
                 const Padding(
                     padding: EdgeInsets.all(12),
                     child:
@@ -1720,22 +2077,46 @@ class _OdessyAppState extends State<OdessyApp> {
           ],
         ),
       );
-  Widget _badge(BuildContext context, String text, Color color) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(6),
-          color: color.withValues(alpha: .1),
+  Widget _badge(BuildContext context, String text, Color color) {
+    final surface = Theme.of(context).extension<OdessySurfaceStyle>();
+    final bronze = text == 'DEMO' &&
+            !preferences.value.reduceTransparency &&
+            !MediaQuery.highContrastOf(context)
+        ? surface?.weightOf(OdessyTexture.stone) ?? 0.0
+        : 0.0;
+    final rim = color.withValues(alpha: .62);
+    final fill = color.withValues(alpha: .08);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+            color: Color.lerp(rim, const Color(0xff8a7f72), bronze)!),
+        color: fill,
+        gradient: bronze == 0
+            ? null
+            : LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                stops: const [0, .55, 1],
+                colors: [
+                  Color.lerp(fill, const Color(0xff4a3723), bronze)!,
+                  Color.lerp(fill, const Color(0xff343027), bronze)!,
+                  Color.lerp(fill, const Color(0xff5c4328), bronze)!,
+                ],
+              ),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: Color.lerp(color, const Color(0xffe8dcc4), bronze),
+          fontSize: 9,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 1,
         ),
-        child: Text(
-          text,
-          style: TextStyle(
-            color: color,
-            fontSize: 9,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 1,
-          ),
-        ),
-      );
+      ),
+    );
+  }
 
   Future<void> _newSession(BuildContext context) async {
     if (basics.busy) return;
@@ -1759,16 +2140,18 @@ class _OdessyAppState extends State<OdessyApp> {
         mounted &&
         !basics.busy &&
         await _discardApprovedSettings()) {
-      await voice.release();
-      inspector?.invalidate();
-      final old = controller.session?.id;
-      if (old != null) sessionDrafts[old] = conversationDraft.text;
-      await controller.newSession(
-        retainCurrent: controller.api is SessionDirectoryApi,
-      );
-      if (controller.session?.id != old) conversationDraft.clear();
-      await projects?.refresh();
+      await _startNewChat(retainCurrent: controller.api is SessionDirectoryApi);
     }
+  }
+
+  Future<void> _startNewChat({required bool retainCurrent}) async {
+    await voice.release();
+    inspector?.invalidate();
+    final old = controller.session?.id;
+    if (old != null) sessionDrafts[old] = conversationDraft.text;
+    await controller.newSession(retainCurrent: retainCurrent);
+    if (controller.session?.id != old) conversationDraft.clear();
+    await projects?.refresh();
   }
 
   Future<void> _connectConfigured(Json spec) async {

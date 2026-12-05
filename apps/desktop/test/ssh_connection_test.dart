@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odessy_client/odessy_client.dart';
 import 'package:odessy_desktop/app/app.dart';
+import 'package:odessy_desktop/app/session_controller.dart';
 import 'package:odessy_desktop/app/execution_hosts_controller.dart';
 import 'package:odessy_desktop/app/ssh_connection_controller.dart';
 import 'package:odessy_desktop/features/devices/presentation/execution_hosts_page.dart';
@@ -197,6 +199,130 @@ class _SshRuntimeApi extends DemoApi
 }
 
 void main() {
+  test(
+      'enabling from Devices refreshes fleet state and revokes only that device',
+      () async {
+    final api = _FleetChatApi();
+    final controller = SshConnectionController(api);
+    addTearDown(controller.dispose);
+    await controller.connect('jetson');
+    await controller.setSelectedExecution(true);
+    expect(controller.multiHost, isTrue);
+    expect(controller.selectedExecution?['target'], 'jetson');
+    await controller.connect('other');
+    expect(controller.selectedExecution, isNull);
+    await controller.setSelectedExecution(true);
+    expect(controller.connections, hasLength(2));
+    await controller.setSelectedExecution(false);
+    expect(controller.connections.single['target'], 'jetson');
+    expect(controller.selectedExecution, isNull);
+  });
+
+  for (final width in [420.0, 1200.0]) {
+    testWidgets('fleet devices retain the same chat and history at $width',
+        (tester) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final api = _FleetChatApi();
+      await tester.pumpWidget(OdessyApp(api: api));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('This computer').hitTestable().last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Connect jetson'));
+      await tester.pumpAndSettle();
+      expect(api.grants.map((g) => g['target']), ['jetson']);
+      expect(api.creates, 1);
+      expect(api.deletes, 0);
+      expect(find.text('Kept conversation'), findsOneWidget);
+      await tester.tap(find.text('1 SSH devices'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Connect other'));
+      await tester.pumpAndSettle();
+      expect(api.grants, hasLength(2));
+      expect(api.creates, 1);
+      expect(find.text('2 SSH devices'), findsOneWidget);
+      await tester.tap(find.text('2 SSH devices'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Disconnect').first);
+      await tester.pumpAndSettle();
+      expect(api.grants.single['target'], 'other');
+      expect(api.creates, 1);
+      expect(api.deletes, 0);
+      expect(find.text('Kept conversation'), findsOneWidget);
+      api.failConnect = true;
+      await tester.tap(find.text('1 SSH devices'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Connect jetson'));
+      await tester.pumpAndSettle();
+      expect(api.grants.single['target'], 'other');
+      expect(find.text('SSH device unavailable'), findsOneWidget);
+      expect(api.creates, 1);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  test('A new chat captures the new SSH grant and retains the old chat',
+      () async {
+    final api = _ChatSshApi();
+    final desktop = DesktopSession(api);
+    addTearDown(desktop.dispose);
+    await desktop.start();
+    final oldId = desktop.session!.id;
+    await desktop.refresh();
+    expect(desktop.session!.reportsSshCommandTarget, isTrue);
+    expect(desktop.session!.sshCommandTarget, isNull);
+    desktop.beginSshTargetChange();
+    await api.connectSsh('other');
+    await api.enableSshExecution();
+    desktop.endSshTargetChange();
+    expect(desktop.promptBlocked, isTrue);
+    expect(await desktop.send('Do not replay this on a different target'),
+        isFalse);
+    await desktop.newSession(retainCurrent: true);
+    expect(desktop.session!.id, isNot(oldId));
+    await desktop.refresh();
+    expect(desktop.session!.reportsSshCommandTarget, isTrue);
+    expect(desktop.session!.sshCommandTarget?['target'], 'other');
+    expect(desktop.promptBlocked, isFalse);
+    expect(api.deletes, 0);
+    expect(await desktop.resumeSession(oldId), isTrue);
+    expect(desktop.promptBlocked, isTrue);
+  });
+  for (final width in [420.0, 1200.0]) {
+    testWidgets('Chat switches SSH target and preserves the old chat at $width',
+        (tester) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final api = _ChatSshApi();
+      await tester.pumpWidget(OdessyApp(api: api));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('This laptop'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Connect to other'));
+      await tester.pumpAndSettle();
+      expect(find.text('Start a new chat on other?'), findsOneWidget);
+      await tester.tap(find.text('Later'));
+      await tester.pumpAndSettle();
+      expect(find.text('Chat target changed'), findsOneWidget);
+      expect(api.creates, 1);
+      expect(api.deletes, 0);
+
+      api.failConnect = true;
+      await tester.tap(find.text('Chat target changed'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Connect to jetson'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Host key changed'), findsOneWidget);
+      expect(find.text('Chat target changed'), findsOneWidget);
+      expect(api.grant, isNull);
+      expect(api.deletes, 0);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
   for (final engine in ['custom', 'legacy', 'harness']) {
     testWidgets('SSH command selection with service default $engine',
         (tester) async {
@@ -565,6 +691,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('SSH sign-in succeeded · metrics unavailable'),
           findsOneWidget);
+      expect(find.text('SSH sign-in'), findsOneWidget);
+      expect(find.text('Succeeded'), findsOneWidget);
       expect(find.textContaining('Monitoring unavailable (HTTP 503).'),
           findsOneWidget);
       expect(find.textContaining('Signing in again is not required'),
@@ -695,4 +823,106 @@ class _GitOnlySsh extends FakeSsh {
           'message': 'Git only, no shell for monitoring.'
         }
       };
+}
+
+class _ChatSshApi extends _SshRuntimeApi
+    implements TemporarySshConnectionApi, SessionDirectoryApi {
+  _ChatSshApi() : super('custom');
+
+  @override
+  Future<List<String>> profiles() => SynchronousFuture(['auto']);
+
+  @override
+  Future<Json> runtimeEngines() => SynchronousFuture({
+        'default': 'custom',
+        'engines': ['custom']
+      });
+
+  bool failConnect = false;
+  Json? grant;
+  int creates = 0, deletes = 0;
+  final snapshots = <String, Session>{};
+
+  @override
+  Future<Session> snapshot(String sid) async => snapshots[sid]!;
+
+  @override
+  Future<Json> connectSsh(String target,
+      {int? port, String password = ''}) async {
+    grant = null;
+    _ssh.changed = failConnect;
+    _ssh.computerError = SshConnectionFailure(503, 'Metrics unavailable');
+    return _ssh.connectSsh(target, port: port, password: password);
+  }
+
+  @override
+  Future<Json> sshExecutionStatus() async => {'execution': grant};
+
+  @override
+  Future<Json> enableSshExecution() async {
+    final alias = _ssh.receivedTarget!;
+    grant = {'target': alias, 'connection_id': alias, 'execution': true};
+    return {'execution': grant};
+  }
+
+  @override
+  Future<Session> createSessionOn({String? runtime}) => createSession();
+
+  @override
+  Future<Session> createSession() {
+    final id = 'chat-${++creates}';
+    return SynchronousFuture(snapshots[id] =
+        Session(id, sshCommandTarget: grant, reportsSshCommandTarget: true));
+  }
+
+  @override
+  Future<void> deleteSession(String sid) async {
+    deletes++;
+  }
+
+  @override
+  Future<SessionDirectoryPage> listSessions(
+          {int limit = 50, int offset = 0}) async =>
+      SessionDirectoryPage.fromJson(
+          {'service_instance_id': 'test', 'sessions': []});
+}
+
+class _FleetChatApi extends _ChatSshApi implements MultiHostSshApi {
+  final grants = <Json>[];
+  @override
+  Future<Json> sshExecutionStatus() async => {
+        'execution': grants.lastOrNull,
+        'connections': grants,
+        'multi_host': true
+      };
+  @override
+  Future<Json> enableSshExecution() async {
+    final alias = _ssh.receivedTarget!;
+    grants.add({
+      'target': alias,
+      'name': alias,
+      'connection_id': alias,
+      'execution': true
+    });
+    return sshExecutionStatus();
+  }
+
+  @override
+  Future<Json> disconnectSshDevice(String connectionId) async {
+    grants.removeWhere((g) => g['connection_id'] == connectionId);
+    return sshExecutionStatus();
+  }
+
+  @override
+  Future<Session> createSession() {
+    final id = 'chat-${++creates}';
+    return SynchronousFuture(snapshots[id] =
+        Session(id, sshCommandTargets: [], reportsSshCommandTarget: true));
+  }
+
+  @override
+  Future<Session> snapshot(String sid) async => Session(sid,
+      sshCommandTargets: grants,
+      reportsSshCommandTarget: true,
+      messages: const [ChatMessage('assistant', 'Kept conversation')]);
 }

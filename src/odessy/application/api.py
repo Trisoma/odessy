@@ -178,6 +178,8 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
         raise ValueError('Bearer token must be a nonempty string')
     from odessy.monitoring.api import register as register_monitoring
     register_monitoring(app, monitoring)
+    from odessy.runtime_backends.harness.marketplace.api import register as register_marketplace
+    register_marketplace(app)
     app.state.monitoring = monitoring
     from .ssh_connections import register as register_ssh_connections
     register_ssh_connections(app, monitoring)
@@ -1174,6 +1176,9 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
         return admit_turn(controller,data)
 
     def admit_turn(controller,data,spoken=False,timing=None):
+        ssh_connection = getattr(controller, '_ssh_command_connection', None)
+        if ssh_connection is not None and ssh_connection.revoked:
+            raise HTTPException(409, 'SSH command access changed. Start a new chat on the intended target.')
         sid=controller.id
         admission_open()
         if not isinstance(data.get('text'), str) or not data['text'].strip():

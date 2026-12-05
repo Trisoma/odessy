@@ -20,48 +20,67 @@ class TastecodeDemo extends StatelessWidget {
   const TastecodeDemo({super.key});
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-        title: 'Odessy · workspace design demo',
-        debugShowCheckedModeBanner: false,
-        theme: odessyTheme(Brightness.dark).copyWith(
-          scaffoldBackgroundColor: DemoColors.background,
-          colorScheme: const ColorScheme.dark(
-              primary: DemoColors.mint,
-              onPrimary: DemoColors.background,
-              secondary: DemoColors.blue,
-              surface: DemoColors.surface,
-              onSurface: DemoColors.ink),
-          dividerColor: DemoColors.line,
-          inputDecorationTheme: InputDecorationTheme(
-              filled: true,
-              fillColor: DemoColors.background,
-              hintStyle: const TextStyle(color: DemoColors.muted, fontSize: 12),
-              border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide.none),
-              focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide:
-                      const BorderSide(color: DemoColors.mint, width: 2))),
-          textButtonTheme: TextButtonThemeData(
-              style: TextButton.styleFrom(
-                  foregroundColor: DemoColors.muted,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(7)))),
-          filledButtonTheme: FilledButtonThemeData(
-              style: FilledButton.styleFrom(
-                  backgroundColor: DemoColors.mint,
-                  foregroundColor: DemoColors.background,
-                  minimumSize: const Size(44, 42),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8)))),
-          iconButtonTheme: IconButtonThemeData(
-              style: IconButton.styleFrom(
-                  foregroundColor: DemoColors.muted,
-                  minimumSize: const Size(40, 40))),
-        ),
-        home: const DemoWorkspace(),
-      );
+  Widget build(BuildContext context) {
+    // The standalone fixture keeps its own type scale so its review snapshots
+    // do not change with the native app's appearance settings.
+    final base = ThemeData(brightness: Brightness.dark).textTheme;
+    final fixtureTypography = base
+        .copyWith(
+      bodyMedium: base.bodyMedium?.copyWith(fontSize: 14, height: 1.5),
+      bodySmall: base.bodySmall?.copyWith(fontSize: 12, height: 1.45),
+      titleLarge: base.titleLarge?.copyWith(
+          fontSize: 28, fontWeight: FontWeight.w600, letterSpacing: -.6),
+      titleMedium:
+          base.titleMedium?.copyWith(fontSize: 15, fontWeight: FontWeight.w700),
+      labelLarge: base.labelLarge?.copyWith(fontSize: 13),
+      labelMedium: base.labelMedium?.copyWith(fontSize: 12),
+    )
+        .apply(
+            fontFamily: 'OdessySans', fontFamilyFallback: const ['OdessySans']);
+    return MaterialApp(
+      title: 'Odessy · workspace design demo',
+      debugShowCheckedModeBanner: false,
+      theme: odessyTheme(Brightness.dark).copyWith(
+        textTheme: fixtureTypography,
+        scaffoldBackgroundColor: DemoColors.background,
+        colorScheme: const ColorScheme.dark(
+            primary: DemoColors.mint,
+            onPrimary: DemoColors.background,
+            secondary: DemoColors.blue,
+            surface: DemoColors.surface,
+            onSurface: DemoColors.ink),
+        dividerColor: DemoColors.line,
+        inputDecorationTheme: InputDecorationTheme(
+            filled: true,
+            fillColor: DemoColors.background,
+            hintStyle: const TextStyle(color: DemoColors.muted, fontSize: 12),
+            border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: BorderSide.none),
+            focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide:
+                    const BorderSide(color: DemoColors.mint, width: 2))),
+        textButtonTheme: TextButtonThemeData(
+            style: TextButton.styleFrom(
+                foregroundColor: DemoColors.muted,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(7)))),
+        filledButtonTheme: FilledButtonThemeData(
+            style: FilledButton.styleFrom(
+                backgroundColor: DemoColors.mint,
+                foregroundColor: DemoColors.background,
+                minimumSize: const Size(44, 42),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8)))),
+        iconButtonTheme: IconButtonThemeData(
+            style: IconButton.styleFrom(
+                foregroundColor: DemoColors.muted,
+                minimumSize: const Size(40, 40))),
+      ),
+      home: const DemoWorkspace(),
+    );
+  }
 }
 
 class DemoWorkspace extends StatefulWidget {

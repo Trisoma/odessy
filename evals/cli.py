@@ -61,6 +61,18 @@ def main(argv: list[str] | None = None) -> int:
         default=5,
         help="Stop the run after this many infrastructure errors in a row (default 5; 0 never stops).",
     )
+    run.add_argument(
+        "--concurrency",
+        type=int,
+        default=1,
+        metavar="N",
+        help=(
+            "Attempts to run in parallel (default 1, serial). Each worker builds its own "
+            "model, because a cloud adapter keeps the messages of the turn it is running. "
+            "With N > 1 the infrastructure-error streak is counted in completion order and "
+            "in-flight attempts finish before the run stops."
+        ),
+    )
     run.add_argument("--category", action="append", choices=CATEGORIES, help="Only these categories (repeatable).")
     run.add_argument("--case", action="append", dest="case_ids", help="Only these case ids (repeatable).")
     run.add_argument("--label", help="Name for this run in reports (default: the backend).")
@@ -252,6 +264,10 @@ async def _run(args: argparse.Namespace) -> int:
         raise SystemExit("--max-model-calls must be at least 1")
     if args.max_infra_errors < 0:
         raise SystemExit("--max-infra-errors must be at least 0")
+    if args.concurrency < 1:
+        raise SystemExit("--concurrency must be at least 1")
+    if args.concurrency > 16:
+        raise SystemExit("--concurrency must be at most 16")
     if args.attempt_timeout is not None and args.attempt_timeout < 0:
         raise SystemExit("--attempt-timeout must be at least 0")
     load_config_env()
@@ -306,6 +322,7 @@ async def _run(args: argparse.Namespace) -> int:
         "model": getattr(model, "model", type(model).__name__),
         "deployment": dict(EVAL_DEPLOYMENT_ENV),
         "repeat": args.repeat,
+        "concurrency": args.concurrency,
         "attempt_timeout_seconds": attempt_timeout,
         "max_model_calls": args.max_model_calls,
         "turn_mode": args.mode,
@@ -324,35 +341,59 @@ async def _run(args: argparse.Namespace) -> int:
     done = 0
     infra_streak = 0
     aborted: str | None = None
+
+    # One model per worker. A cloud adapter holds the messages of the turn it is
+    # running, so two attempts sharing one would interleave two conversations. With
+    # the default concurrency of one this is the model built above, unchanged.
+    workers = min(args.concurrency, total)
+    models = [model, *[_build_model(False, backend=args.backend) for _ in range(workers - 1)]]
+
+    queue: asyncio.Queue[tuple[Any, int]] = asyncio.Queue()
+    for case in cases:
+        for attempt_index in range(1, args.repeat + 1):
+            queue.put_nowait((case, attempt_index))
+
     with (run_dir / "attempts.jsonl").open("a", encoding="utf-8") as handle:
-        for case in cases:
-            if aborted:
-                break
-            for attempt_index in range(1, args.repeat + 1):
+
+        def record_attempt(case, attempt_index, attempt, result) -> None:
+            # No awaits here: the event loop cannot interleave two records, so the
+            # counter, the file and the progress line stay consistent.
+            nonlocal done, infra_streak, aborted
+            record: dict[str, Any] = {
+                **attempt.to_dict(), "prompt": case.prompt, "grade": result.to_dict(),
+            }
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+            handle.flush()
+            done += 1
+            verdict = "SKIP" if result.excluded else ("PASS" if result.passed else "FAIL")
+            print(
+                f"[{done:3d}/{total}] {verdict} {case.id} #{attempt_index} "
+                f"({attempt.outcome}, {attempt.latency_ms / 1000:.1f}s)",
+                flush=True,
+            )
+            infra_streak = infra_streak + 1 if attempt.outcome == "infra_error" else 0
+            if not aborted and args.max_infra_errors and infra_streak >= args.max_infra_errors:
+                aborted = (
+                    f"stopped after {infra_streak} infrastructure errors in a row "
+                    f"(last: {attempt.error}); rerun the remaining cases with --case or --category"
+                )
+
+        async def worker(slot: int) -> None:
+            while aborted is None:
+                try:
+                    case, attempt_index = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    return
                 attempt = await run_attempt(
-                    case, model, attempt_index,
+                    case, models[slot], attempt_index,
                     timeout_seconds=attempt_timeout,
                     max_model_calls=args.max_model_calls,
                 )
-                result = grade(case, attempt)
-                record: dict[str, Any] = {**attempt.to_dict(), "prompt": case.prompt, "grade": result.to_dict()}
-                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-                handle.flush()
-                done += 1
-                verdict = "SKIP" if result.excluded else ("PASS" if result.passed else "FAIL")
-                print(
-                    f"[{done:3d}/{total}] {verdict} {case.id} #{attempt_index} "
-                    f"({attempt.outcome}, {attempt.latency_ms / 1000:.1f}s)",
-                    flush=True,
-                )
-                infra_streak = infra_streak + 1 if attempt.outcome == "infra_error" else 0
-                if args.max_infra_errors and infra_streak >= args.max_infra_errors:
-                    aborted = (
-                        f"stopped after {infra_streak} infrastructure errors in a row "
-                        f"(last: {attempt.error}); rerun the remaining cases with --case or --category"
-                    )
-                    print(f"\n{aborted}", flush=True)
-                    break
+                record_attempt(case, attempt_index, attempt, grade(case, attempt))
+
+        await asyncio.gather(*(worker(slot) for slot in range(workers)))
+        if aborted:
+            print(f"\n{aborted}", flush=True)
 
     metadata["finished_at"] = datetime.now(timezone.utc).isoformat()
     if aborted:

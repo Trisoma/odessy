@@ -1,5 +1,19 @@
 /// Safe local presentation values only: no credentials, paths or permissions.
-enum DesktopTheme { system, light, dark }
+enum DesktopTheme {
+  system,
+  light,
+  dark,
+  trojan;
+
+  DesktopTheme get alternateVoyage => this == trojan ? dark : trojan;
+
+  String get label => switch (this) {
+        system => 'System',
+        light => 'Marble',
+        dark => 'Odyssey',
+        trojan => 'Trojan',
+      };
+}
 
 class DesktopPreferences {
   const DesktopPreferences(
