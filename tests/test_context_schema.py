@@ -106,6 +106,10 @@ def test_upgrade_from_v1_adds_the_column_and_keeps_rows(tmp_path):
             if table == 'retrieval_chunks':
                 for row in actual:
                     assert row.pop('symbol_name') is None
+            elif table == 'memory_facts':
+                for row in actual:
+                    assert row.pop('kind') == 'fact'
+                    assert row.pop('conversation_id') is None
             assert actual == expected
     service = RetrievalService(reopened, project_workspace=None, read_file=None,
                                session_conversation=None)

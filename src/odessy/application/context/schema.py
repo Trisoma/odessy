@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import sqlite3
 
-EXTENSION_VERSION = 2
+EXTENSION_VERSION = 3
 TABLES = ('context', 'memory', 'retrieval')
 
 #: Columns added to a table that may already exist, as literal statements. Each one
@@ -23,6 +23,10 @@ TABLES = ('context', 'memory', 'retrieval')
 ADDED_COLUMNS = (
     ('retrieval_chunks', 'symbol_name',
      'ALTER TABLE retrieval_chunks ADD COLUMN symbol_name TEXT'),
+    ('memory_facts', 'kind',
+     "ALTER TABLE memory_facts ADD COLUMN kind TEXT NOT NULL DEFAULT 'fact'"),
+    ('memory_facts', 'conversation_id',
+     'ALTER TABLE memory_facts ADD COLUMN conversation_id TEXT'),
 )
 
 SCHEMA = '''
@@ -54,6 +58,8 @@ SCHEMA = '''
         enabled INTEGER NOT NULL DEFAULT 1,
         revision INTEGER NOT NULL DEFAULT 0,
         source TEXT NOT NULL DEFAULT 'user',
+        kind TEXT NOT NULL DEFAULT 'fact',
+        conversation_id TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS memory_facts_project
