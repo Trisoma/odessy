@@ -842,26 +842,14 @@ class OdessyAgent:
                     },
                 )
                 run.observations.append(observation)
-                next_action = await self._resume(
-                    user_text,
-                    observation,
-                    log=log,
-                    status_callback=status_callback,
+                ended = await self._ask_after_refusal(
+                    run, observation, log=log, metrics=metrics,
+                    status_callback=status_callback, user_text=user_text,
+                    turn_started=turn_started,
                     message="Continuing after a refused read",
                 )
-                run.model_calls += 1
-                if isinstance(next_action, FinalResponse):
-                    log.append(LogEntry("model_final_response", {"text": next_action.text}))
-                    return _finish_turn_result(
-                        final_text=next_action.text,
-                        log=log,
-                        metrics=metrics,
-                        turn_started=turn_started,
-                        tool_request=run.last_request,
-                        tool_result=run.last_result,
-                        tool_observations=run.observations,
-                    )
-                run.action = next_action
+                if ended is not None:
+                    return ended
                 continue
 
             # Rejections are recoverable; other authority outcomes above are not.
@@ -898,8 +886,8 @@ class OdessyAgent:
                         tool_result=run.last_result,
                         tool_observations=run.observations,
                     )
-                next_action = await self._resume(
-                    user_text,
+                ended = await self._ask_after_refusal(
+                    run,
                     ToolObservation(
                         request=run.action,
                         result={
@@ -909,25 +897,13 @@ class OdessyAgent:
                             **self._drain_reminders(run.pending_reminders),
                         },
                     ),
-                    log=log,
-                    status_callback=status_callback,
+                    log=log, metrics=metrics,
+                    status_callback=status_callback, user_text=user_text,
+                    turn_started=turn_started,
                     message="Correcting rejected tool call",
                 )
-                run.model_calls += 1
-                if isinstance(next_action, FinalResponse):
-                    log.append(
-                        LogEntry("model_final_response", {"text": next_action.text})
-                    )
-                    return _finish_turn_result(
-                        final_text=next_action.text,
-                        log=log,
-                        metrics=metrics,
-                        turn_started=turn_started,
-                        tool_request=run.last_request,
-                        tool_result=run.last_result,
-                        tool_observations=run.observations,
-                    )
-                run.action = next_action
+                if ended is not None:
+                    return ended
                 continue
 
             log.append(LogEntry("schema_validated", {"name": run.action.name}))
@@ -948,26 +924,14 @@ class OdessyAgent:
                     },
                 )
                 run.observations.append(observation)
-                next_action = await self._resume(
-                    user_text,
-                    observation,
-                    log=log,
-                    status_callback=status_callback,
+                ended = await self._ask_after_refusal(
+                    run, observation, log=log, metrics=metrics,
+                    status_callback=status_callback, user_text=user_text,
+                    turn_started=turn_started,
                     message="Continuing after a declined command",
                 )
-                run.model_calls += 1
-                if isinstance(next_action, FinalResponse):
-                    log.append(LogEntry("model_final_response", {"text": next_action.text}))
-                    return _finish_turn_result(
-                        final_text=next_action.text,
-                        log=log,
-                        metrics=metrics,
-                        turn_started=turn_started,
-                        tool_request=run.last_request,
-                        tool_result=run.last_result,
-                        tool_observations=run.observations,
-                    )
-                run.action = next_action
+                if ended is not None:
+                    return ended
                 continue
             if stop_event is not None and stop_event.is_set():
                 return _finish_turn_result(final_text="Stopped. No further tools were dispatched.", log=log, metrics=metrics, turn_started=turn_started, tool_observations=run.observations)
@@ -1081,6 +1045,52 @@ class OdessyAgent:
                     tool_observations=run.observations,
                 )
             run.action = next_action
+
+    async def _ask_after_refusal(
+        self,
+        run: _TurnRun,
+        observation: ToolObservation,
+        *,
+        log: list[LogEntry],
+        metrics: AgentTurnMetrics,
+        status_callback: Callable[[str], None] | None,
+        user_text: str,
+        turn_started: float,
+        message: str,
+    ) -> AgentTurnResult | None:
+        """Hand a refusal to the model; the turn ends only if the model answers.
+
+        Three arms in the loop refuse a call and then do exactly this: tell the model
+        why, since a refusal is recoverable, and let it correct, replace or abandon the
+        request. What differs between them is the observation and the progress message,
+        which the caller owns; whether the observation is recorded is the caller's
+        decision too, because a schema rejection is not a tool result and must not be
+        reported as one.
+
+        Returning ``None`` leaves the next action in ``run.action``.
+        """
+
+        next_action = await self._resume(
+            user_text,
+            observation,
+            log=log,
+            status_callback=status_callback,
+            message=message,
+        )
+        run.model_calls += 1
+        if isinstance(next_action, FinalResponse):
+            log.append(LogEntry("model_final_response", {"text": next_action.text}))
+            return _finish_turn_result(
+                final_text=next_action.text,
+                log=log,
+                metrics=metrics,
+                turn_started=turn_started,
+                tool_request=run.last_request,
+                tool_result=run.last_result,
+                tool_observations=run.observations,
+            )
+        run.action = next_action
+        return None
 
     async def _run_batch(
         self,
