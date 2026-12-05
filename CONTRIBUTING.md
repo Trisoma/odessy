@@ -183,8 +183,10 @@ python -m odessy doctor --voice
 
 `doctor` names each failed or optional step with one fix next to it, for example a
 model endpoint that is not answering, an unbuilt `services/tool-server/` directory, or the
-optional speech/wake assets. Piper and custom provider checks are incomplete;
-use their controlled provider tests as well. A `[FAIL]` for the model endpoint is
+optional speech/wake assets. `piper` gets named checks: a missing engine command,
+`.onnx` voice model or `.onnx.json` companion is reported separately, and finding
+the files still does not verify synthesis. Custom `module:factory` providers stay
+unverified; use their controlled provider tests as well. A `[FAIL]` for the model endpoint is
 expected before Ollama (or another endpoint) runs and does not block the fake-model
 checks above. It does not download assets or perform a cloud inference, but it can
 probe configured endpoints and list third-party tools. It is not a complete replica

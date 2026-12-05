@@ -8,15 +8,10 @@ A visual guide to the recorded production Flutter interface for developers. Clic
 
 ## Latest affected-screen captures
 
-See [the shared design refresh](design-refresh-20261203/README.md) for the
-December 3 source preview of the window chrome and the conversation: one type
-ramp, one radius scale, semantic status color and a visible keyboard focus ring.
-
 See [SSH setup, direct saved-chat navigation and the compact inspector](ssh-history-inspector/README.md)
 for the November 17 source preview. Those images are production-widget renders
 with deterministic test APIs; their manifest explicitly distinguishes them from
-the earlier connected-service gallery below. Use them for the changed states not
-covered by the December refresh.
+the earlier connected-service gallery below. Use them for the changed states.
 
 ## Main page
 

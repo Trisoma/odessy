@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:odessy_client/odessy_client.dart';
 
+import '../../../app/theme.dart';
+
 /// One labelled metric value with an explicit unit.
 class MetricFact {
   const MetricFact(this.label, this.value, {this.unit = ''});
@@ -382,15 +384,14 @@ class _FactTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
     return Semantics(
       label: '${fact.label}: ${fact.display}',
       excludeSemantics: true,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(fact.label, style: TextStyle(fontSize: 10, color: muted)),
-        Text(fact.display,
-            style: TextStyle(
-                fontSize: compact ? 12 : 15, fontWeight: FontWeight.w600)),
+        Text(fact.display, style: theme.voyageNumber(size: compact ? 12 : 15)),
       ]),
     );
   }

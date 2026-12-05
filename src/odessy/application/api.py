@@ -178,6 +178,8 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
         raise ValueError('Bearer token must be a nonempty string')
     from odessy.monitoring.api import register as register_monitoring
     register_monitoring(app, monitoring)
+    from odessy.runtime_backends.harness.marketplace.api import register as register_marketplace
+    register_marketplace(app)
     app.state.monitoring = monitoring
     from .ssh_connections import register as register_ssh_connections
     register_ssh_connections(app, monitoring)
@@ -249,7 +251,7 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
 
     @app.get('/v1/capabilities')
     async def capabilities():
-        from odessy.runtime_backends.contracts import DEFAULT_ENGINE, ENGINES
+        from odessy.runtime_backends.contracts import DEFAULT_ENGINE, ENGINES, public_engine_name
         from odessy.runtime_backends.selection import available_engines, resolve_selection
 
         # The default a session actually gets — the environment override is part of it.
@@ -263,8 +265,11 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
             # reachable by any local client. The configured value is reported by the
             # administrator-facing record, not echoed here.
             configuration_error = 'runtime selection is invalid'
-        runtime = {'default': effective, 'engines': list(available_engines()),
-                   'known': list(ENGINES)}
+        # Show the public engine names: the built-in runtime is "custom" to
+        # clients even though its stored/internal name remains "legacy".
+        runtime = {'default': public_engine_name(effective),
+                   'engines': [public_engine_name(e) for e in available_engines()],
+                   'known': [public_engine_name(e) for e in ENGINES]}
         if configuration_error:
             runtime['error'] = configuration_error
         return {'schema_version':1,'service_instance_id':app.state.service_instance_id,
@@ -1171,6 +1176,9 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
         return admit_turn(controller,data)
 
     def admit_turn(controller,data,spoken=False,timing=None):
+        ssh_connection = getattr(controller, '_ssh_command_connection', None)
+        if ssh_connection is not None and ssh_connection.revoked:
+            raise HTTPException(409, 'SSH command access changed. Start a new chat on the intended target.')
         sid=controller.id
         admission_open()
         if not isinstance(data.get('text'), str) or not data['text'].strip():

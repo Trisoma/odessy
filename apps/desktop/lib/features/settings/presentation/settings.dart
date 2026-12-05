@@ -4,6 +4,8 @@ import 'package:odessy_client/odessy_client.dart';
 import '../../../app/setup/native_picker.dart';
 import '../controllers/component_settings_controller.dart';
 import '../controllers/desktop_preferences_controller.dart';
+import '../../../app/preferences/desktop_preferences.dart';
+import '../../../app/theme_switch_button.dart';
 import 'appearance_preferences.dart';
 import 'component_settings_pane.dart';
 import 'settings_navigation.dart';
@@ -69,7 +71,7 @@ class SettingsPage extends StatefulWidget {
     this.installed = false,
     this.modelConfigured = false,
     this.voiceEnabled = false,
-    this.themeMode = ThemeMode.dark,
+    this.theme = DesktopTheme.dark,
     this.onToggleTheme,
     this.preferencesController,
   });
@@ -90,7 +92,7 @@ class SettingsPage extends StatefulWidget {
   final bool maintenanceBlocked;
   final VoidCallback? onConnectSaved;
   final bool installed, modelConfigured, voiceEnabled;
-  final ThemeMode themeMode;
+  final DesktopTheme theme;
   final VoidCallback? onToggleTheme;
 
   @override
@@ -401,8 +403,8 @@ class _SettingsPageState extends State<SettingsPage> {
     Scrollable.ensureVisible(element,
         duration: MediaQuery.disableAnimationsOf(context)
             ? Duration.zero
-            : OdessyTokens.motionSlow,
-        curve: OdessyTokens.curveStandard);
+            : const Duration(milliseconds: 250),
+        curve: Curves.easeOut);
   }
 
   Widget _content(BuildContext context) =>
@@ -425,7 +427,12 @@ class _SettingsPageState extends State<SettingsPage> {
                     ? 'Demo (not installed)'
                     : widget.controller.connected
                         ? 'Connected'
-                        : 'Not connected'),
+                        : 'Not connected',
+                ink: widget.controller.api.isDemo
+                    ? Theme.of(context).voyageHighlight
+                    : widget.controller.connected
+                        ? Theme.of(context).voyageSuccess
+                        : Theme.of(context).colorScheme.onSurfaceVariant),
             _row('State', widget.controller.status),
             _row(
                 'Installation',
@@ -437,10 +444,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   alignment: Alignment.centerLeft,
                   child: OutlinedButton.icon(
                       onPressed: widget.onToggleTheme,
-                      icon: const Icon(Icons.contrast, size: 18),
-                      label: Text(widget.themeMode == ThemeMode.dark
-                          ? 'Use light theme'
-                          : 'Use dark theme'))),
+                      icon: VoyageIcon(theme: widget.theme.alternateVoyage),
+                      label:
+                          Text('Use ${widget.theme.alternateVoyage.label}'))),
           ]),
           if (widget.preferencesController != null)
             AppearancePreferences(controller: widget.preferencesController!),
@@ -627,8 +633,10 @@ class _SettingsPageState extends State<SettingsPage> {
             const SizedBox(height: OdessyTokens.spaceCompact),
             Text(
                 'Read-only here: provider keys, MCP servers, usage limits, sandbox modes, service definitions.',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(fontSize: 11)),
           ]),
         if (section == SettingsSections.installation)
           _card(context, 'Installation', [
@@ -674,19 +682,26 @@ class _SettingsPageState extends State<SettingsPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(title,
-                            style: const TextStyle(
-                                fontSize: 15, fontWeight: FontWeight.w600)),
+                            style: Theme.of(context).textTheme.titleMedium),
                         const SizedBox(height: OdessyTokens.spaceMedium),
                         ...children,
                       ]))));
 
-  Widget _row(String label, String value) => Padding(
+  Widget _row(String label, String value, {Color? ink}) => Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         SizedBox(
             width: 120,
             child: Text(label, style: const TextStyle(fontSize: 12))),
-        Expanded(child: Text(value, style: const TextStyle(fontSize: 12))),
+        Expanded(
+            child: Text(value,
+                style: TextStyle(
+                    fontSize: 12,
+                    color: ink,
+                    fontWeight: ink == null ? null : FontWeight.w600,
+                    fontVariations: ink == null
+                        ? null
+                        : const [FontVariation.weight(600)]))),
       ]));
 
   Widget _collaborationForm(BuildContext context) =>
@@ -698,8 +713,8 @@ class _SettingsPageState extends State<SettingsPage> {
         const SizedBox(height: 8),
         Text(
             'Choose how often Odessy may consult another configured model. This limit does not enable collaboration by itself.',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant)),
+            style:
+                Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 11)),
         const SizedBox(height: 20),
         SizedBox(
             width: 240,
@@ -735,7 +750,7 @@ class _SettingsPageState extends State<SettingsPage> {
         const SizedBox(height: 16),
         Text(
             'Applies to new conversations. Current tasks keep their existing settings.',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant)),
+            style:
+                Theme.of(context).textTheme.bodySmall?.copyWith(fontSize: 11)),
       ]);
 }

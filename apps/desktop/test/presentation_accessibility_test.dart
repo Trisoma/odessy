@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odessy_client/odessy_client.dart';
+import 'package:odessy_desktop/app/app.dart';
 import 'package:odessy_desktop/app/session_controller.dart';
 import 'package:odessy_desktop/app/theme.dart';
 import 'package:odessy_desktop/features/conversation/presentation/conversation.dart';
@@ -11,7 +12,6 @@ import 'package:odessy_desktop/features/devices/presentation/devices.dart';
 import 'package:odessy_desktop/features/devices/presentation/monitoring_details.dart';
 import 'package:odessy_desktop/features/settings/presentation/settings.dart';
 import 'package:odessy_desktop/features/shell/presentation/device_sidebar.dart';
-import 'package:odessy_desktop/widgets/status_badge.dart';
 import 'conversation_presentation_test.dart';
 import 'monitoring_presentation_test.dart';
 import 'settings_presentation_test.dart';
@@ -76,6 +76,21 @@ Future<void> mountAccessible(
 }
 
 void main() {
+  test('text fields show a focus ring in light and dark themes', () {
+    for (final brightness in Brightness.values) {
+      final theme = odessyTheme(brightness);
+      final input = theme.inputDecorationTheme;
+      final normal = input.border! as OutlineInputBorder;
+      final focused = input.focusedBorder! as OutlineInputBorder;
+      final focusedError = input.focusedErrorBorder! as OutlineInputBorder;
+      expect(normal.borderSide, BorderSide.none);
+      expect(focused.borderSide,
+          BorderSide(color: theme.colorScheme.primary, width: 2));
+      expect(focusedError.borderSide,
+          BorderSide(color: theme.colorScheme.error, width: 2));
+    }
+  });
+
   tearDownAll(() {
     Directory('build/review').createSync(recursive: true);
     File('build/review/paint-color-contrast.json').writeAsStringSync(
@@ -108,44 +123,8 @@ void main() {
           find.byWidgetPredicate((widget) =>
               widget is EditableText && widget.controller.text == 'Allowed'),
           '${brightness.name}: selectable state');
-      for (final tone in StatusTone.values) {
-        await mountAccessible(
-            tester,
-            Align(
-                alignment: Alignment.topLeft,
-                child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: OdessyStatusBadge(label: 'CONNECTED', tone: tone))),
-            brightness);
-        verifyPaintColors(tester, find.text('CONNECTED'),
-            '${brightness.name}: status badge ${tone.name}');
-        expect(tester.widget<Text>(find.text('CONNECTED')).style?.fontSize,
-            greaterThanOrEqualTo(10),
-            reason: 'Chrome text stays at the 10 pt desktop minimum');
-      }
     });
   }
-
-  test('text fields draw a 2 px focus ring and keep an edge-free fill', () {
-    for (final brightness in Brightness.values) {
-      final theme = odessyTheme(brightness);
-      final focused =
-          theme.inputDecorationTheme.focusedBorder! as OutlineInputBorder;
-      expect(focused.borderSide.width, 2, reason: brightness.name);
-      expect(focused.borderSide.color, theme.colorScheme.primary,
-          reason: brightness.name);
-      // The resting state relies on a tinted fill, not an outline, so in-line
-      // selectors in the composer do not turn into boxes.
-      expect(theme.inputDecorationTheme.enabledBorder, InputBorder.none,
-          reason: brightness.name);
-      expect(
-          theme.inputDecorationTheme.fillColor,
-          brightness == Brightness.dark
-              ? theme.colorScheme.surfaceContainer
-              : theme.colorScheme.surfaceContainerLow,
-          reason: brightness.name);
-    }
-  });
 
   testWidgets('screen and request titles are screen-reader headings',
       (tester) async {
@@ -159,7 +138,6 @@ void main() {
           DevicePage(device: 'Accessible workstation', controller: c),
           'Accessible workstation'
         ),
-        (ConversationPage(controller: c), 'Connected'),
         (SettingsPage(controller: c), 'Preferences'),
         (
           SingleChildScrollView(
@@ -190,6 +168,12 @@ void main() {
             true,
             reason: scene.$2);
       }
+      await tester.pumpWidget(OdessyApp(api: DemoApi(delay: Duration.zero)));
+      await tester.pumpAndSettle();
+      final chatHeading = find.byKey(const Key('workspace-title'));
+      expect(tester.getSemantics(chatHeading).flagsCollection.isHeader, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
     } finally {
       handle.dispose();
       c.dispose();

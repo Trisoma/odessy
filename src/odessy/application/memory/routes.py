@@ -44,6 +44,33 @@ def register(app, dependencies, *, service: MemoryService) -> None:
             raise HTTPException(400, {'code': 'invalid', 'message': 'text is required'})
         return await call(service.create, project_id, data['text'])
 
+    @app.get('/v1/projects/{project_id}/memory/candidates')
+    async def list_candidates(project_id: str, status: str | None = None):
+        items = await call(service.candidates, project_id, status=status)
+        return {'version': 1, 'items': items}
+
+    @app.post('/v1/projects/{project_id}/memory/candidates', status_code=201)
+    async def propose_candidate(project_id: str, request: Request):
+        data = await json_body(request)
+        try:
+            only(data, {'text', 'kind', 'confidence', 'conversation_id'})
+        except Invalid as exc:
+            raise fail(exc) from None
+        if 'text' not in data:
+            raise HTTPException(400, {'code': 'invalid', 'message': 'text is required'})
+        return await call(service.propose, project_id, data['text'],
+                          kind=data.get('kind', 'fact'),
+                          confidence=data.get('confidence', 0.7),
+                          conversation_id=data.get('conversation_id'))
+
+    @app.post('/v1/projects/{project_id}/memory/candidates/{candidate_id}/approve')
+    async def approve_candidate(project_id: str, candidate_id: str):
+        return await call(service.approve, project_id, candidate_id)
+
+    @app.post('/v1/projects/{project_id}/memory/candidates/{candidate_id}/reject')
+    async def reject_candidate(project_id: str, candidate_id: str):
+        return await call(service.reject, project_id, candidate_id)
+
     @app.patch('/v1/projects/{project_id}/memory/{memory_id}')
     async def patch_memory(project_id: str, memory_id: str, request: Request):
         data = await json_body(request)

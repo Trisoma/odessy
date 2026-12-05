@@ -16,6 +16,11 @@ Keep the matching `<model>.onnx.json` beside the ONNX file. Detect existing
 components also checks the persistent Odessy Voice directory's `piper` folder.
 Detection observes files; it does not run engines or silently save selections.
 
+`python -m odessy doctor` reports which of the three pieces is missing — the engine
+command, the `.onnx` model, or its `.onnx.json` companion — instead of calling the
+selection a custom provider. It only looks for files, so passing checks do not
+mean synthesis works; run the speech-output test for that.
+
 Save, then run the explicit speech-output test. Idle main-panel audio receives
 the saved selection through the existing configuration-refresh owner. Active
 recording, playback and wake listening retain their protection; stop them before

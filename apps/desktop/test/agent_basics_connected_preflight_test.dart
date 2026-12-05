@@ -387,7 +387,7 @@ void main() {
           }
           await capture('04-${name.toLowerCase()}-dark-wide');
         }
-        await tester.tap(find.byTooltip('Toggle light / dark theme'));
+        await tester.tap(find.byKey(const Key('workspace-theme-switch')));
         await settleNetwork();
         await capture('05-checkpoints-light-wide');
         tester.view.physicalSize = const Size(420, 850);
@@ -405,7 +405,7 @@ void main() {
         await capture('08-chat-light-narrow');
         tester.view.physicalSize = const Size(1200, 850);
         await tester.pump();
-        await tester.tap(find.byTooltip('Toggle light / dark theme'));
+        await tester.tap(find.byKey(const Key('workspace-theme-switch')));
         await settleNetwork();
         tester.view.physicalSize = const Size(420, 850);
         await tester.pump();

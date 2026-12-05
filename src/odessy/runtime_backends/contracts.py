@@ -25,6 +25,32 @@ EngineName = Literal["legacy", "harness"]
 ENGINES: tuple[str, ...] = ("legacy", "harness")
 DEFAULT_ENGINE: str = "legacy"
 
+#: The built-in engine is the primary runtime, but its internal name predates that
+#: decision. ``custom`` is the public name: it is accepted wherever an engine name
+#: is read and displayed to clients, then normalized to the internal ``legacy``.
+#: Keeping one internal name means existing sessions, approval bindings and stored
+#: records stay valid; a rename of the internal name is a separate migration.
+PUBLIC_ENGINE_NAMES: Mapping[str, str] = {"legacy": "custom"}
+
+
+def public_engine_name(name: str) -> str:
+    """The name to show a client for an internal engine name."""
+
+    return PUBLIC_ENGINE_NAMES.get(name, name)
+
+
+def normalize_public_engine_name(name: str) -> str:
+    """Map a public engine name back to its internal name.
+
+    Unknown names are returned unchanged so the existing validation in
+    ``normalize_engine`` stays the single place that reports a bad name.
+    """
+
+    for internal, public in PUBLIC_ENGINE_NAMES.items():
+        if name == public:
+            return internal
+    return name
+
 
 class RuntimeSelectionFailure(RuntimeError):
     """Base class for runtime-selection failures. Never raised directly."""

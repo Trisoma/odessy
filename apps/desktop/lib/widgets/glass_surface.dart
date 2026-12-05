@@ -13,12 +13,14 @@ class GlassSurface extends StatelessWidget {
     this.padding = EdgeInsets.zero,
     this.radius = OdessyTokens.radiusLarge,
     this.reduceTransparency = false,
+    this.satin = false,
   });
 
   final Widget child;
   final EdgeInsetsGeometry padding;
   final double radius;
   final bool reduceTransparency;
+  final bool satin;
 
   @override
   Widget build(BuildContext context) {
@@ -26,15 +28,37 @@ class GlassSurface extends StatelessWidget {
     final opaque = reduceTransparency ||
         (media?.highContrast ?? false) ||
         (media?.disableAnimations ?? false);
-    // Semantic surfaces, so the chrome follows the scheme instead of a second
-    // hand-maintained palette that drifts from it.
     final scheme = Theme.of(context).colorScheme;
-    final base = scheme.surfaceContainerLow;
+    final base = scheme.surfaceContainer;
     final panel = DecoratedBox(
       decoration: BoxDecoration(
-        color: base.withValues(alpha: opaque ? 1 : .86),
+        color: base.withValues(
+            alpha: opaque
+                ? 1
+                : satin
+                    ? .18
+                    : .86),
+        gradient: satin && !opaque
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                    scheme.onSurface.withValues(alpha: .075),
+                    Colors.transparent,
+                    scheme.primary.withValues(alpha: .04),
+                  ],
+                stops: const [
+                    0,
+                    .45,
+                    1
+                  ])
+            : null,
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: scheme.outlineVariant),
+        border: Border.all(
+          color: satin && !opaque
+              ? scheme.onSurface.withValues(alpha: .18)
+              : scheme.outlineVariant,
+        ),
       ),
       child: Material(
           type: MaterialType.transparency,
@@ -45,7 +69,8 @@ class GlassSurface extends StatelessWidget {
       child: opaque
           ? panel
           : BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+              filter: ImageFilter.blur(
+                  sigmaX: satin ? 3 : 10, sigmaY: satin ? 3 : 10),
               child: panel,
             ),
     );

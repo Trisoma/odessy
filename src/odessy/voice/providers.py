@@ -34,6 +34,11 @@ def validate_selector(value: str) -> str:
     return value
 _REGISTRY: dict[str, dict] = {'stt': {}, 'tts': {}}
 
+#: Providers Odessy ships and documents. The names are reserved so a third-party
+#: factory cannot shadow a built-in selection, and the doctor reads the same set
+#: to know which selectors are first-class rather than custom trusted code.
+BUILTIN_PROVIDER_NAMES = frozenset({'whisper.cpp', 'kokoro', 'piper'})
+
 def register_stt(name, factory):
     _register('stt', name, factory)
 
@@ -42,7 +47,7 @@ def register_tts(name, factory):
 
 def _register(kind, name, factory):
     validate_selector(name)
-    if ':' in name or name in ('whisper.cpp', 'kokoro', 'piper') or name in _REGISTRY[kind] or (not callable(factory)):
+    if ':' in name or name in BUILTIN_PROVIDER_NAMES or name in _REGISTRY[kind] or (not callable(factory)):
         raise ValueError('provider name is reserved/registered, or factory is not callable')
     _REGISTRY[kind][name] = factory
 

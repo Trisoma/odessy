@@ -545,6 +545,16 @@ class ConversationStore:
             sequence = db.execute(
                 'SELECT COALESCE(MAX(sequence), 0) + 1 FROM conversation_events '
                 'WHERE conversation_id = ?', (conversation_id,)).fetchone()[0]
+            if kind == 'user' and conversation['title'] in ('New chat', 'New conversation'):
+                first_prompt = db.execute(
+                    "SELECT 1 FROM conversation_events WHERE conversation_id = ? "
+                    "AND kind = 'user' LIMIT 1", (conversation_id,)).fetchone() is None
+                if first_prompt and isinstance(payload.get('text'), str):
+                    from odessy.authority.redaction import redact_text
+                    title = ' '.join(redact_text(payload['text']).split())[:80]
+                    if title:
+                        db.execute('UPDATE conversations SET title = ? WHERE id = ?',
+                                   (title, conversation_id))
             db.execute('''INSERT INTO conversation_events
                 (conversation_id,sequence,event_id,kind,payload_json,created_at)
                 VALUES (?,?,?,?,?,?)''',

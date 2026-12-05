@@ -27,7 +27,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
-from .estimator import estimate_cloud_input, estimate_messages, estimate_tokens
+from .estimator import count_tokens, estimate_cloud_input, estimate_messages
 from .registry import BudgetRegistry
 
 
@@ -75,7 +75,9 @@ class ContextBudgetLedger:
         """Record a numeric character count through the shared ratio.
 
         ``chars`` must be a number (or numeric string); a non-numeric value is
-        ignored. To record the size of a piece of text, use :meth:`record_text`.
+        ignored. A bare count carries no text to classify, so this stays a plain
+        ratio in every counting mode; pass the text to :meth:`record_text` when an
+        estimate for CJK content matters.
         """
 
         if not self.enabled:
@@ -91,15 +93,22 @@ class ContextBudgetLedger:
 
         if not self.enabled:
             return
-        self.record(source, estimate_tokens(text, chars_per_token=self.registry.chars_per_token))
+        self.record(source, self._count(text))
 
     def record_messages(self, source: str, messages: Iterable[Any]) -> None:
         """Record the estimated size of a prepared message list."""
 
         if not self.enabled:
             return
-        tokens = estimate_messages(messages, chars_per_token=self.registry.chars_per_token)
+        tokens = estimate_messages(messages, chars_per_token=self.registry.chars_per_token,
+                                   counting=self.registry.counting)
         self.record(source, tokens)
+
+    def _count(self, text: Any) -> int:
+        """Estimated tokens for one text, in the registry's counting mode."""
+
+        return count_tokens(text, chars_per_token=self.registry.chars_per_token,
+                            counting=self.registry.counting)
 
     def snapshot(self) -> dict[str, int]:
         """A copy of the current per-turn contributors (counts only, no text)."""
@@ -132,13 +141,15 @@ class ContextBudgetLedger:
     def check_messages(self, messages: Iterable[Any]) -> None:
         """Check an estimate of messages alone."""
         if self.enabled and self.registry.window_tokens > 0:
-            total = estimate_messages(messages, chars_per_token=self.registry.chars_per_token)
+            total = estimate_messages(messages, chars_per_token=self.registry.chars_per_token,
+                                      counting=self.registry.counting)
             self._guard(total, {})
 
     def check_cloud_input(self, payload: Mapping[str, Any]) -> None:
         """Check the final input after the cloud adapter has built the request."""
         if self.enabled and self.registry.window_tokens > 0:
-            total = estimate_cloud_input(payload, chars_per_token=self.registry.chars_per_token)
+            total = estimate_cloud_input(payload, chars_per_token=self.registry.chars_per_token,
+                                         counting=self.registry.counting)
             self._guard(total, {})
 
     def _guard(self, total: int, breakdown: Mapping[str, int]) -> None:

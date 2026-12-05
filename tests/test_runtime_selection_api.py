@@ -169,10 +169,11 @@ def test_capabilities_names_the_engines_this_build_can_inject():
         app = create_app(factory, token="secret")
         async with client(app) as api:
             data = (await api.get("/v1/capabilities")).json()
-            assert data["runtime"]["default"] == "legacy"
-            assert "legacy" in data["runtime"]["engines"]
+            # The built-in engine is shown by its public name; "harness" has no alias.
+            assert data["runtime"]["default"] == "custom"
+            assert "custom" in data["runtime"]["engines"]
             assert "harness" in data["runtime"]["engines"]
-            assert data["runtime"]["known"] == ["legacy", "harness"]
+            assert data["runtime"]["known"] == ["custom", "harness"]
 
     run(flow())
 
@@ -286,7 +287,7 @@ def test_an_invalid_environment_default_is_reported_not_flattened(monkeypatch):
         app = create_app(factory, token="secret")
         async with client(app) as api:
             data = (await api.get("/v1/capabilities")).json()
-            assert data["runtime"]["default"] == "legacy"
+            assert data["runtime"]["default"] == "custom"
             assert data["runtime"]["error"] == "runtime selection is invalid"
 
     run(flow())

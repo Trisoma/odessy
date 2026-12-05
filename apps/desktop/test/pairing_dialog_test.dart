@@ -44,7 +44,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.text('Incoming connection request'), findsNothing);
-    expect(find.text('Assistant'), findsWidgets);
+    expect(tester.widget<Text>(find.byKey(const Key('workspace-title'))).data,
+        'New chat');
     await tester.pumpWidget(const SizedBox());
   });
 

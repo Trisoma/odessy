@@ -39,6 +39,13 @@ def test_engine_metadata_and_continuation_classification(tmp_path):
         'continuation'] == 'continuable'
 
 
+def test_public_engine_alias_keeps_stored_identity_and_continuation(tmp_path):
+    service = new_service(tmp_path, engine='custom', continuation=lambda _: None)
+    row = service.create(project_id=project(service)['id'])
+    assert row['engine'] == service.store.get(row['id'])['engine'] == 'legacy'
+    assert row['continuation'] == 'continuable'
+
+
 def test_stable_ids_survive_service_recreation(tmp_path):
     service = new_service(tmp_path)
     work = project(service)

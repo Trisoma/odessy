@@ -72,6 +72,22 @@ def test_ingest_chunks_and_retrieve_citations(tmp_path):
     store.close()
 
 
+def test_a_citation_names_the_function_it_came_from(tmp_path):
+    """Chunks follow definitions, so a hit returns the whole function, not a slice."""
+
+    text = ('def alpha():\n    return 1\n\n\n'
+            'def beta():\n    """Returns the needle."""\n    return "needle"\n')
+    store, project, conversation, workspace, service = setup(tmp_path, {'code.py': text})
+    ingest(service, project['id'], 'code.py')
+
+    citation = service.retrieve(project['id'], 'needle', limit=3)['citations'][0]
+
+    assert citation['symbol_name'] == 'beta'
+    assert citation['text'].startswith('def beta():')
+    assert 'return "needle"' in citation['text']
+    store.close()
+
+
 def test_ranking_is_deterministic_and_lexical_fallback_works(tmp_path):
     files = {'a.md': 'compactor compactor compactor\ncontext',
              'b.md': 'compactor appears once here'}
@@ -174,4 +190,18 @@ def test_refresh_same_path_is_idempotent(tmp_path):
     assert again['id'] == first['id'] and again['revision'] == first['revision'] + 1
     assert again['chunks'] == first['chunks']
     assert len(service.documents(project['id'])) == 1
+    store.close()
+
+
+@pytest.mark.parametrize('newline', ['\n', '\r\n', '\r'])
+def test_function_citation_matches_source_with_control_characters(tmp_path, newline):
+    text = newline.join(['# page\fseparator', 'def needle():', '    return 42', ''])
+    store, project, _, _, service = setup(tmp_path, {'code.py': text})
+    ingest(service, project['id'], 'code.py')
+    for fts in (None, False):
+        service._fts = fts
+        citation = service.retrieve(project['id'], 'needle')['citations'][0]
+        assert citation['symbol_name'] == 'needle'
+        assert (citation['start_line'], citation['end_line']) == (2, 3)
+        assert citation['text'] == newline.join(['def needle():', '    return 42', ''])
     store.close()

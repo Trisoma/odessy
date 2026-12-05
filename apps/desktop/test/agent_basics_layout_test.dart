@@ -1,3 +1,4 @@
+import 'view_menu_helper.dart';
 import 'saved_chat_navigation_test.dart'
     show capture, captureKey, loadCaptureFonts;
 import 'package:flutter/material.dart';
@@ -79,7 +80,7 @@ void main() {
         setupBackend: SavedComponents()));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('app-icon-rail')), findsOneWidget);
-    expect(tester.getSize(find.byKey(const Key('app-icon-rail'))).width, 56);
+    expect(tester.getSize(find.byKey(const Key('app-icon-rail'))).width, 80);
     expect(find.byKey(const Key('project-chat-sidebar')), findsOneWidget);
     await tester.tap(find.byTooltip('Collapse sidebar'));
     await tester.pumpAndSettle();
@@ -158,7 +159,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
     expect(selected, isTrue);
-    expect(find.byTooltip('Jobs'), findsOneWidget);
+    expect(find.text('Jobs'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     focus.dispose();
   });
@@ -241,13 +242,6 @@ void main() {
       expect(panel.left, greaterThanOrEqualTo(chat.right));
       expect(chat.width, greaterThanOrEqualTo(320));
       await capture(tester, 'right-inspector-${width.toInt()}');
-      // A focused text field draws its caret handle over the field's own
-      // middle, so a centre hit test measures that handle rather than the
-      // field and shifts with font metrics. Clear focus the way clicking
-      // outside would; the composer must still take input afterwards, which
-      // the draft assertion below confirms.
-      FocusManager.instance.primaryFocus?.unfocus();
-      await tester.pumpAndSettle();
       expect(find.byKey(const Key('composer')).hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.tap(find.byTooltip('Close workspace panel'));
@@ -322,9 +316,7 @@ void main() {
       await tester.tap(find.byTooltip('Close workspace inspector'));
       await tester.pumpAndSettle();
       expect(find.text('retained narrow draft'), findsOneWidget);
-      await tester.tap(find.byTooltip('Open navigation menu'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Jobs').hitTestable().last);
+      await openViewDestination(tester, 'Jobs');
       await tester.pumpAndSettle();
       expect(find.byType(Drawer), findsNothing);
       expect(tester.takeException(), isNull);

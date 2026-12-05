@@ -33,7 +33,6 @@ Release records, planned work, and project-level notes.
    :glob:
 
    ../verification/*
-   ../view/design-refresh-20261203/README
    ../view/ssh-history-inspector/README
    ../view/ssh-history-inspector/direct-connect-20261117/README
    ../setup/live-voice-update-verification

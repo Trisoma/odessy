@@ -1,3 +1,4 @@
+import 'view_menu_helper.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,8 +18,7 @@ void main() {
     await tester.pumpWidget(
         OdessyApp(api: MalformedHistoryApi(), setupBackend: SavedComponents()));
     await tester.pumpAndSettle();
-    await tester
-        .tap(find.byKey(const ValueKey('nav-Activity & usage')).hitTestable());
+    await openViewDestination(tester, 'Activity & usage');
     await tester.pumpAndSettle();
     expect(find.textContaining('Usage history is unavailable'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -37,8 +37,7 @@ void main() {
     await tester
         .pumpWidget(OdessyApp(api: api, setupBackend: SavedComponents()));
     await tester.pumpAndSettle();
-    await tester
-        .tap(find.byKey(const ValueKey('nav-Activity & usage')).hitTestable());
+    await openViewDestination(tester, 'Activity & usage');
     await tester.pumpAndSettle();
     expect(find.textContaining('Usage history is unavailable'), findsOneWidget);
     await tester.ensureVisible(find.text('Activity & provenance'));
@@ -59,8 +58,7 @@ void main() {
         .pumpWidget(OdessyApp(api: DemoApi(), setupBackend: SavedComponents()));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('composer')), 'Unsent draft');
-    await tester
-        .tap(find.byKey(const ValueKey('nav-Activity & usage')).hitTestable());
+    await openViewDestination(tester, 'Activity & usage');
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('nav-Assistant')).hitTestable());
     await tester.pumpAndSettle();
@@ -85,18 +83,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(
         find.descendant(
-            of: find.byType(OdessyApp),
-            matching: find
-                .byKey(const ValueKey('nav-Activity & usage'))
-                .hitTestable()),
-        findsOneWidget);
-    expect(
-        find.descendant(
             of: find.byType(ConversationPage),
             matching: find.text('Activity & provenance')),
         findsNothing);
-    await tester
-        .tap(find.byKey(const ValueKey('nav-Activity & usage')).hitTestable());
+    await openViewDestination(tester, 'Activity & usage');
     await tester.pumpAndSettle();
     expect(find.text('API usage and estimated cost'), findsOneWidget);
     expect(find.text('27'), findsOneWidget);
@@ -107,7 +97,7 @@ void main() {
     expect(find.byType(ConversationPage), findsOneWidget);
   });
 
-  testWidgets('activity stays accessible in the narrow navigation drawer',
+  testWidgets('activity stays accessible in the View menu at narrow widths',
       (tester) async {
     tester.view.physicalSize = const Size(800, 700);
     tester.view.devicePixelRatio = 1;
@@ -126,10 +116,7 @@ void main() {
     api.ledger = [cost];
     api.eventsController.add(cost);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Open navigation menu'));
-    await tester.pumpAndSettle();
-    await tester
-        .tap(find.byKey(const ValueKey('nav-Activity & usage')).hitTestable());
+    await openViewDestination(tester, 'Activity & usage');
     await tester.pumpAndSettle();
     expect(find.text('27'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -172,7 +159,13 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip('Send message'));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Hello Odessy'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byKey(const Key('conversation-transcript')),
+            matching: find.text('Hello Odessy')),
+        findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('workspace-title'))).data,
+        'Hello Odessy');
     await tester.tap(find.byTooltip('Stop current turn'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Stopped'), findsWidgets);
@@ -205,7 +198,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Approve once'), findsOneWidget);
     expect(find.text('Deny'), findsOneWidget);
-    final deny = find.widgetWithText(OutlinedButton, 'Deny');
+    final deny = find.widgetWithText(TextButton, 'Deny');
     await tester.ensureVisible(deny);
     await tester.pumpAndSettle();
     await tester.tap(deny);
