@@ -794,249 +794,124 @@ class OdessyAgent:
                 if ended is not None:
                     return ended
                 continue
-            if run.dispatched >= 64:
-                return _finish_turn_result(final_text="64-call turn limit reached.", log=log, metrics=metrics, turn_started=turn_started, tool_request=run.last_request, tool_result=run.last_result, tool_observations=run.observations)
-            reminder = guard.observe(run.action.name, run.action.arguments)
-            if reminder is not None:
-                run.pending_reminders.append(reminder)
-                log.append(LogEntry("repeat_tool_reminder", {"name": run.action.name}))
+            ended = await self._run_single(
+                run, log=log, metrics=metrics, ctx=ctx, stop_event=stop_event,
+                status_callback=status_callback, user_text=user_text, guard=guard,
+                deadline=deadline, turn_started=turn_started,
+            )
+            if ended is not None:
+                return ended
 
+    async def _run_single(
+        self,
+        run: _TurnRun,
+        *,
+        log: list[LogEntry],
+        metrics: AgentTurnMetrics,
+        ctx: TurnContext,
+        stop_event: asyncio.Event | None,
+        status_callback: Callable[[str], None] | None,
+        user_text: str,
+        guard: RepeatGuard,
+        deadline: Deadline,
+        turn_started: float,
+    ) -> AgentTurnResult | None:
+        """One model action that is not a batch: screen it, run it, report it.
+
+        This is the original path of the loop, and the one every tool call takes unless
+        the model emitted a batch. It refuses a call by handing the reason back to the
+        model, validates before dispatch, records the observation, and asks the model
+        what to do next — the same stages in the same order as before, in one method
+        that says so.
+
+        Returning ``None`` leaves the next action in ``run.action``.
+        """
+
+        if run.dispatched >= 64:
+            return _finish_turn_result(final_text="64-call turn limit reached.", log=log, metrics=metrics, turn_started=turn_started, tool_request=run.last_request, tool_result=run.last_result, tool_observations=run.observations)
+        reminder = guard.observe(run.action.name, run.action.arguments)
+        if reminder is not None:
+            run.pending_reminders.append(reminder)
+            log.append(LogEntry("repeat_tool_reminder", {"name": run.action.name}))
+
+        log.append(
+            LogEntry(
+                "model_tool_request",
+                {"name": run.action.name, "arguments": run.action.arguments},
+            )
+        )
+
+        _status(status_callback, "Validating action")
+        policy_started = time.perf_counter()
+        preflight_decision = await self._screen(run.action, log, ctx=ctx)
+        _add_ms(metrics, "policy_validation_ms", _elapsed_ms(policy_started))
+        if preflight_decision.action == "deny":
+            self._audit_decision(run.action, preflight_decision, confirmed=None)
             log.append(
                 LogEntry(
-                    "model_tool_request",
-                    {"name": run.action.name, "arguments": run.action.arguments},
-                )
-            )
-
-            _status(status_callback, "Validating action")
-            policy_started = time.perf_counter()
-            preflight_decision = await self._screen(run.action, log, ctx=ctx)
-            _add_ms(metrics, "policy_validation_ms", _elapsed_ms(policy_started))
-            if preflight_decision.action == "deny":
-                self._audit_decision(run.action, preflight_decision, confirmed=None)
-                log.append(
-                    LogEntry(
-                        "policy_denied",
-                        {
-                            "name": run.action.name,
-                            "risk": preflight_decision.risk,
-                            "reason": preflight_decision.reason,
-                        },
-                    )
-                )
-                reason = f"Policy denied request: {preflight_decision.reason}"
-                run.rejections += 1
-                if not refusal_leaves_turn_open(run.action.name, preflight_decision) or not self._may_continue(
-                    rejections=run.rejections,
-                    model_calls=run.model_calls,
-                    deadline=deadline,
-                ):
-                    raise PermissionError(reason)
-                observation = ToolObservation(
-                    request=run.action,
-                    result={
-                        "status": "denied",
-                        "reason": reason,
-                        "instruction": _REFUSED_READ_INSTRUCTION,
-                        **self._drain_reminders(run.pending_reminders),
+                    "policy_denied",
+                    {
+                        "name": run.action.name,
+                        "risk": preflight_decision.risk,
+                        "reason": preflight_decision.reason,
                     },
                 )
-                run.observations.append(observation)
-                ended = await self._ask_after_refusal(
-                    run, observation, log=log, metrics=metrics,
-                    status_callback=status_callback, user_text=user_text,
-                    turn_started=turn_started,
-                    message="Continuing after a refused read",
-                )
-                if ended is not None:
-                    return ended
-                continue
-
-            # Rejections are recoverable; other authority outcomes above are not.
-            if run.tool_registry is None:
-                mcp_started = time.perf_counter()
-                run.tool_registry = await self._collect_tool_registry()
-                _add_ms(metrics, "mcp_execution_ms", _elapsed_ms(mcp_started))
-
-            try:
-                self._validate_tool_request(run.action, run.tool_registry)
-            except (ValueError, TypeError) as exc:
-                reason = str(exc)
-                run.rejections += 1
-                log.append(
-                    LogEntry(
-                        "schema_rejected",
-                        {"name": run.action.name, "reason": reason, "attempt": run.rejections},
-                    )
-                )
-                if not self._may_continue(
-                    rejections=run.rejections,
-                    model_calls=run.model_calls,
-                    deadline=deadline,
-                ):
-                    log.append(
-                        LogEntry("schema_rejection_exhausted", {"attempts": run.rejections})
-                    )
-                    return _finish_turn_result(
-                        final_text=_rejection_exhausted_text(run.action, reason),
-                        log=log,
-                        metrics=metrics,
-                        turn_started=turn_started,
-                        tool_request=run.last_request,
-                        tool_result=run.last_result,
-                        tool_observations=run.observations,
-                    )
-                ended = await self._ask_after_refusal(
-                    run,
-                    ToolObservation(
-                        request=run.action,
-                        result={
-                            "status": "rejected",
-                            "reason": reason,
-                            "instruction": _REJECTION_INSTRUCTION,
-                            **self._drain_reminders(run.pending_reminders),
-                        },
-                    ),
-                    log=log, metrics=metrics,
-                    status_callback=status_callback, user_text=user_text,
-                    turn_started=turn_started,
-                    message="Correcting rejected tool call",
-                )
-                if ended is not None:
-                    return ended
-                continue
-
-            log.append(LogEntry("schema_validated", {"name": run.action.name}))
-
-            try:
-                call_arguments = await self._prepare_call(run.action, run.tool_registry, log, metrics, ctx=ctx)
-            except DeclinedCommandError as exc:
-                run.rejections += 1
-                if not self._may_continue(rejections=run.rejections, model_calls=run.model_calls, deadline=deadline):
-                    raise
-                observation = ToolObservation(
-                    request=run.action,
-                    result={
-                        "status": "denied",
-                        "reason": str(exc),
-                        "instruction": _DECLINED_COMMAND_INSTRUCTION,
-                        **self._drain_reminders(run.pending_reminders),
-                    },
-                )
-                run.observations.append(observation)
-                ended = await self._ask_after_refusal(
-                    run, observation, log=log, metrics=metrics,
-                    status_callback=status_callback, user_text=user_text,
-                    turn_started=turn_started,
-                    message="Continuing after a declined command",
-                )
-                if ended is not None:
-                    return ended
-                continue
-            if stop_event is not None and stop_event.is_set():
-                return _finish_turn_result(final_text="Stopped. No further tools were dispatched.", log=log, metrics=metrics, turn_started=turn_started, tool_observations=run.observations)
-
-            _status(status_callback, "Running tool")
-            mcp_started = time.perf_counter()
-            run.dispatched += 1
-            if self._stop_requested(stop_event):
-                # The stop check sits immediately before dispatch, not only at the top
-                # of the loop: a confirmation or a repair can take long enough for the
-                # user to cancel in between, and a cancelled turn must not act.
-                return _finish_turn_result(
-                    final_text="Stopped before tool dispatch.",
-                    log=log,
-                    metrics=metrics,
-                    turn_started=turn_started,
-                    tool_request=run.last_request,
-                    tool_result=run.last_result,
-                    tool_observations=run.observations,
-                )
-            log.announce(LogEntry("tool_dispatch", {"name": run.action.name}))
-            result = await self._call_tool(run.action.name, call_arguments, run.tool_registry)
-            log.append(LogEntry("mcp_tool_called", {"name": run.action.name}))
-
-            if _is_error_result(result):
-                # A failed call (a wrong path, a missing file) is something the model
-                # can correct, like a rejection: it becomes an observation, and the next
-                # action goes through validation and policy as usual. Ending the turn
-                # here meant one mistyped path lost the whole request. The model-call
-                # ceiling still bounds the retries.
-                structured_result = {
-                    "status": "error",
-                    "error": redact_value(_error_text(result)),
-                    "instruction": _TOOL_ERROR_INSTRUCTION,
-                }
-                log.append(LogEntry("tool_error", {"name": run.action.name, "error": structured_result["error"]}))
-            else:
-                structured_result = self._extract_structured_result(result)
-                self._hint_escalation(run.action, structured_result)
-            _add_ms(metrics, "mcp_execution_ms", _elapsed_ms(mcp_started))
-            run.last_request = run.action
-            run.last_result = structured_result
-
-            timeout_info = self._classify_timeout(run.action.name, structured_result)
-            if timeout_info is not None:
-                log.append(
-                    LogEntry("tool_timeout", {"name": run.action.name, **timeout_info})
-                )
-
-            await self._post_tool_hooks(run.action, structured_result, log, ctx=ctx)
-            observation = ToolObservation(request=run.action, result=structured_result)
-            run.observations.append(observation)
-            await self._breakpoint_step()
-            log.append(
-                LogEntry(
-                    "tool_observation",
-                    {"name": run.action.name, "result": structured_result},
-                )
             )
-            if self._hook_stop_text(ctx=ctx) is not None:
-                return _finish_turn_result(
-                    final_text=self._hook_stop_text(ctx=ctx),
-                    log=log,
-                    metrics=metrics,
-                    turn_started=turn_started,
-                    tool_request=run.last_request,
-                    tool_result=run.last_result,
-                    tool_observations=run.observations,
-                )
-
-            _status(status_callback, "Generating response")
-            final_started = time.perf_counter()
-            self._prepare_final_call(run.model_calls, log, metrics)
-            next_action = await self._generate("respond_to_observation", user_text, observation)
-            final_elapsed = _elapsed_ms(final_started)
-            _merge_model_diagnostics(
-                metrics,
-                _model_diagnostics(self._model),
-                fallback_final_generation_ms=final_elapsed,
-            )
-            run.model_calls += 1
-
-            # A ToolRequest here is a legitimate multi-tool continuation, not a
-            # final answer. It re-enters the loop above for validation, policy,
-            # and execution like any other action.
-            if isinstance(next_action, FinalResponse):
-                log.append(LogEntry("model_final_response", {"text": next_action.text}))
-                return _finish_turn_result(
-                    final_text=next_action.text,
-                    log=log,
-                    metrics=metrics,
-                    turn_started=turn_started,
-                    tool_request=run.last_request,
-                    tool_result=run.last_result,
-                    tool_observations=run.observations,
-                )
-
-            if isinstance(next_action, ToolRequest):
-                log.append(LogEntry("model_tool_request", {"name": next_action.name, "arguments": next_action.arguments}))
-            if not self._may_continue(
-                rejections=run.rejections, model_calls=run.model_calls, deadline=deadline
+            reason = f"Policy denied request: {preflight_decision.reason}"
+            run.rejections += 1
+            if not refusal_leaves_turn_open(run.action.name, preflight_decision) or not self._may_continue(
+                rejections=run.rejections,
+                model_calls=run.model_calls,
+                deadline=deadline,
             ):
-                log.append(LogEntry("continuation_budget_exhausted", {"model_calls": run.model_calls}))
+                raise PermissionError(reason)
+            observation = ToolObservation(
+                request=run.action,
+                result={
+                    "status": "denied",
+                    "reason": reason,
+                    "instruction": _REFUSED_READ_INSTRUCTION,
+                    **self._drain_reminders(run.pending_reminders),
+                },
+            )
+            run.observations.append(observation)
+            ended = await self._ask_after_refusal(
+                run, observation, log=log, metrics=metrics,
+                status_callback=status_callback, user_text=user_text,
+                turn_started=turn_started,
+                message="Continuing after a refused read",
+            )
+            if ended is not None:
+                return ended
+            return None
+
+        # Rejections are recoverable; other authority outcomes above are not.
+        if run.tool_registry is None:
+            mcp_started = time.perf_counter()
+            run.tool_registry = await self._collect_tool_registry()
+            _add_ms(metrics, "mcp_execution_ms", _elapsed_ms(mcp_started))
+
+        try:
+            self._validate_tool_request(run.action, run.tool_registry)
+        except (ValueError, TypeError) as exc:
+            reason = str(exc)
+            run.rejections += 1
+            log.append(
+                LogEntry(
+                    "schema_rejected",
+                    {"name": run.action.name, "reason": reason, "attempt": run.rejections},
+                )
+            )
+            if not self._may_continue(
+                rejections=run.rejections,
+                model_calls=run.model_calls,
+                deadline=deadline,
+            ):
+                log.append(
+                    LogEntry("schema_rejection_exhausted", {"attempts": run.rejections})
+                )
                 return _finish_turn_result(
-                    final_text=_observation_exhausted_text(run.action, structured_result, self._max_model_calls),
+                    final_text=_rejection_exhausted_text(run.action, reason),
                     log=log,
                     metrics=metrics,
                     turn_started=turn_started,
@@ -1044,7 +919,166 @@ class OdessyAgent:
                     tool_result=run.last_result,
                     tool_observations=run.observations,
                 )
-            run.action = next_action
+            ended = await self._ask_after_refusal(
+                run,
+                ToolObservation(
+                    request=run.action,
+                    result={
+                        "status": "rejected",
+                        "reason": reason,
+                        "instruction": _REJECTION_INSTRUCTION,
+                        **self._drain_reminders(run.pending_reminders),
+                    },
+                ),
+                log=log, metrics=metrics,
+                status_callback=status_callback, user_text=user_text,
+                turn_started=turn_started,
+                message="Correcting rejected tool call",
+            )
+            if ended is not None:
+                return ended
+            return None
+
+        log.append(LogEntry("schema_validated", {"name": run.action.name}))
+
+        try:
+            call_arguments = await self._prepare_call(run.action, run.tool_registry, log, metrics, ctx=ctx)
+        except DeclinedCommandError as exc:
+            run.rejections += 1
+            if not self._may_continue(rejections=run.rejections, model_calls=run.model_calls, deadline=deadline):
+                raise
+            observation = ToolObservation(
+                request=run.action,
+                result={
+                    "status": "denied",
+                    "reason": str(exc),
+                    "instruction": _DECLINED_COMMAND_INSTRUCTION,
+                    **self._drain_reminders(run.pending_reminders),
+                },
+            )
+            run.observations.append(observation)
+            ended = await self._ask_after_refusal(
+                run, observation, log=log, metrics=metrics,
+                status_callback=status_callback, user_text=user_text,
+                turn_started=turn_started,
+                message="Continuing after a declined command",
+            )
+            if ended is not None:
+                return ended
+            return None
+        if stop_event is not None and stop_event.is_set():
+            return _finish_turn_result(final_text="Stopped. No further tools were dispatched.", log=log, metrics=metrics, turn_started=turn_started, tool_observations=run.observations)
+
+        _status(status_callback, "Running tool")
+        mcp_started = time.perf_counter()
+        run.dispatched += 1
+        if self._stop_requested(stop_event):
+            # The stop check sits immediately before dispatch, not only at the top
+            # of the loop: a confirmation or a repair can take long enough for the
+            # user to cancel in between, and a cancelled turn must not act.
+            return _finish_turn_result(
+                final_text="Stopped before tool dispatch.",
+                log=log,
+                metrics=metrics,
+                turn_started=turn_started,
+                tool_request=run.last_request,
+                tool_result=run.last_result,
+                tool_observations=run.observations,
+            )
+        log.announce(LogEntry("tool_dispatch", {"name": run.action.name}))
+        result = await self._call_tool(run.action.name, call_arguments, run.tool_registry)
+        log.append(LogEntry("mcp_tool_called", {"name": run.action.name}))
+
+        if _is_error_result(result):
+            # A failed call (a wrong path, a missing file) is something the model
+            # can correct, like a rejection: it becomes an observation, and the next
+            # action goes through validation and policy as usual. Ending the turn
+            # here meant one mistyped path lost the whole request. The model-call
+            # ceiling still bounds the retries.
+            structured_result = {
+                "status": "error",
+                "error": redact_value(_error_text(result)),
+                "instruction": _TOOL_ERROR_INSTRUCTION,
+            }
+            log.append(LogEntry("tool_error", {"name": run.action.name, "error": structured_result["error"]}))
+        else:
+            structured_result = self._extract_structured_result(result)
+            self._hint_escalation(run.action, structured_result)
+        _add_ms(metrics, "mcp_execution_ms", _elapsed_ms(mcp_started))
+        run.last_request = run.action
+        run.last_result = structured_result
+
+        timeout_info = self._classify_timeout(run.action.name, structured_result)
+        if timeout_info is not None:
+            log.append(
+                LogEntry("tool_timeout", {"name": run.action.name, **timeout_info})
+            )
+
+        await self._post_tool_hooks(run.action, structured_result, log, ctx=ctx)
+        observation = ToolObservation(request=run.action, result=structured_result)
+        run.observations.append(observation)
+        await self._breakpoint_step()
+        log.append(
+            LogEntry(
+                "tool_observation",
+                {"name": run.action.name, "result": structured_result},
+            )
+        )
+        if self._hook_stop_text(ctx=ctx) is not None:
+            return _finish_turn_result(
+                final_text=self._hook_stop_text(ctx=ctx),
+                log=log,
+                metrics=metrics,
+                turn_started=turn_started,
+                tool_request=run.last_request,
+                tool_result=run.last_result,
+                tool_observations=run.observations,
+            )
+
+        _status(status_callback, "Generating response")
+        final_started = time.perf_counter()
+        self._prepare_final_call(run.model_calls, log, metrics)
+        next_action = await self._generate("respond_to_observation", user_text, observation)
+        final_elapsed = _elapsed_ms(final_started)
+        _merge_model_diagnostics(
+            metrics,
+            _model_diagnostics(self._model),
+            fallback_final_generation_ms=final_elapsed,
+        )
+        run.model_calls += 1
+
+        # A ToolRequest here is a legitimate multi-tool continuation, not a
+        # final answer. It re-enters the loop above for validation, policy,
+        # and execution like any other action.
+        if isinstance(next_action, FinalResponse):
+            log.append(LogEntry("model_final_response", {"text": next_action.text}))
+            return _finish_turn_result(
+                final_text=next_action.text,
+                log=log,
+                metrics=metrics,
+                turn_started=turn_started,
+                tool_request=run.last_request,
+                tool_result=run.last_result,
+                tool_observations=run.observations,
+            )
+
+        if isinstance(next_action, ToolRequest):
+            log.append(LogEntry("model_tool_request", {"name": next_action.name, "arguments": next_action.arguments}))
+        if not self._may_continue(
+            rejections=run.rejections, model_calls=run.model_calls, deadline=deadline
+        ):
+            log.append(LogEntry("continuation_budget_exhausted", {"model_calls": run.model_calls}))
+            return _finish_turn_result(
+                final_text=_observation_exhausted_text(run.action, structured_result, self._max_model_calls),
+                log=log,
+                metrics=metrics,
+                turn_started=turn_started,
+                tool_request=run.last_request,
+                tool_result=run.last_result,
+                tool_observations=run.observations,
+            )
+        run.action = next_action
+        return None
 
     async def _ask_after_refusal(
         self,
