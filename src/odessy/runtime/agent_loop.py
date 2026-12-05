@@ -218,6 +218,18 @@ class _TurnRun:
     pending_reminders: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class _PreparedCall:
+    """A call that passed screening, validation and the confirmation plan.
+
+    It exists so ``_screen_call`` can express three outcomes without a bare dict: the
+    turn ended, the loop continues with a new action, or these arguments are ready to
+    dispatch.
+    """
+
+    arguments: dict[str, Any]
+
+
 class OdessyAgent:
     """Single-turn Odessy runtime loop with model-independent tool execution."""
 
@@ -818,13 +830,56 @@ class OdessyAgent:
     ) -> AgentTurnResult | None:
         """One model action that is not a batch: screen it, run it, report it.
 
-        This is the original path of the loop, and the one every tool call takes unless
-        the model emitted a batch. It refuses a call by handing the reason back to the
-        model, validates before dispatch, records the observation, and asks the model
-        what to do next — the same stages in the same order as before, in one method
-        that says so.
+        Three stages, in the order the authority boundary requires. Each returns the
+        turn's result when it ends it, and ``_run_single`` stops there.
+        """
 
-        Returning ``None`` leaves the next action in ``run.action``.
+        prepared = await self._screen_call(
+            run, log=log, metrics=metrics, ctx=ctx, deadline=deadline,
+            status_callback=status_callback, user_text=user_text,
+            guard=guard, turn_started=turn_started,
+        )
+        if isinstance(prepared, AgentTurnResult):
+            return prepared
+        if prepared is None:
+            return None
+
+        dispatched = await self._dispatch_call(
+            run, prepared.arguments, log=log, metrics=metrics, ctx=ctx,
+            stop_event=stop_event, status_callback=status_callback,
+            turn_started=turn_started,
+        )
+        if isinstance(dispatched, AgentTurnResult):
+            return dispatched
+
+        return await self._respond(
+            run, dispatched, log=log, metrics=metrics, user_text=user_text,
+            deadline=deadline, status_callback=status_callback,
+            turn_started=turn_started,
+        )
+
+    async def _screen_call(
+        self,
+        run: _TurnRun,
+        *,
+        log: list[LogEntry],
+        metrics: AgentTurnMetrics,
+        ctx: TurnContext,
+        deadline: Deadline,
+        status_callback: Callable[[str], None] | None,
+        user_text: str,
+        guard: RepeatGuard,
+        turn_started: float,
+    ) -> AgentTurnResult | _PreparedCall | None:
+        """Decide whether this call may run, and with which arguments.
+
+        The order is the authority boundary: the repeat guard records the request, the
+        policy screens it, only an allowed request builds the tool registry, argument
+        validation runs against that registry, and the confirmation plan comes last.
+        A refusal is recoverable and goes back to the model; anything else is final.
+
+        Three outcomes: the turn ended, the loop continues with a new action in
+        ``run.action``, or a call is ready to dispatch.
         """
 
         if run.dispatched >= 64:
@@ -966,6 +1021,29 @@ class OdessyAgent:
             if ended is not None:
                 return ended
             return None
+
+        return _PreparedCall(call_arguments)
+
+    async def _dispatch_call(
+        self,
+        run: _TurnRun,
+        arguments: dict[str, Any],
+        *,
+        log: list[LogEntry],
+        metrics: AgentTurnMetrics,
+        ctx: TurnContext,
+        stop_event: asyncio.Event | None,
+        status_callback: Callable[[str], None] | None,
+        turn_started: float,
+    ) -> AgentTurnResult | ToolObservation:
+        """Run one allowed call and record what happened.
+
+        The stop check sits immediately before dispatch, not only at the top of the
+        loop: a confirmation or a repair can take long enough for the user to cancel in
+        between, and a cancelled turn must not act. A failed call is an observation the
+        model can correct, not the end of the turn.
+        """
+
         if stop_event is not None and stop_event.is_set():
             return _finish_turn_result(final_text="Stopped. No further tools were dispatched.", log=log, metrics=metrics, turn_started=turn_started, tool_observations=run.observations)
 
@@ -986,7 +1064,7 @@ class OdessyAgent:
                 tool_observations=run.observations,
             )
         log.announce(LogEntry("tool_dispatch", {"name": run.action.name}))
-        result = await self._call_tool(run.action.name, call_arguments, run.tool_registry)
+        result = await self._call_tool(run.action.name, arguments, run.tool_registry)
         log.append(LogEntry("mcp_tool_called", {"name": run.action.name}))
 
         if _is_error_result(result):
@@ -1035,6 +1113,28 @@ class OdessyAgent:
                 tool_observations=run.observations,
             )
 
+        return observation
+
+    async def _respond(
+        self,
+        run: _TurnRun,
+        observation: ToolObservation,
+        *,
+        log: list[LogEntry],
+        metrics: AgentTurnMetrics,
+        user_text: str,
+        deadline: Deadline,
+        status_callback: Callable[[str], None] | None,
+        turn_started: float,
+    ) -> AgentTurnResult | None:
+        """Ask the model what the observation means.
+
+        A ``FinalResponse`` ends the turn. A ``ToolRequest`` is a legitimate
+        continuation: it goes back through screening, validation and execution like any
+        other action, and the model-call ceiling still bounds how many times that can
+        happen. Returning ``None`` leaves the next action in ``run.action``.
+        """
+
         _status(status_callback, "Generating response")
         final_started = time.perf_counter()
         self._prepare_final_call(run.model_calls, log, metrics)
@@ -1069,7 +1169,7 @@ class OdessyAgent:
         ):
             log.append(LogEntry("continuation_budget_exhausted", {"model_calls": run.model_calls}))
             return _finish_turn_result(
-                final_text=_observation_exhausted_text(run.action, structured_result, self._max_model_calls),
+                final_text=_observation_exhausted_text(run.action, observation.result, self._max_model_calls),
                 log=log,
                 metrics=metrics,
                 turn_started=turn_started,
