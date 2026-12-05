@@ -333,8 +333,6 @@ class CloudModel:
     #: Claude: index in ``_messages`` of the last message a later turn renders the
     #: same, so a breakpoint there is read again next turn instead of rewritten.
     _cache_anchor: int | None = field(default=None, init=False, repr=False)
-    #: Requests sent so far in this turn; the moving cache breakpoint starts at the second.
-    _turn_requests: int = field(default=0, init=False, repr=False)
     _last_usage: dict[str, int | None] = field(default_factory=dict, init=False, repr=False)
     _final_call: bool = field(default=False, init=False, repr=False)
     _diagnostic_only: bool = field(default=False, init=False, repr=False)
@@ -364,7 +362,6 @@ class CloudModel:
         self._diagnostics = ModelTurnDiagnostics()
         self._messages = [{"role": "user", "content": "Say hello briefly."}]
         self._cache_anchor = None
-        self._turn_requests = 0
         self._final_call = True
         self._diagnostic_only = True
         try:
@@ -382,7 +379,6 @@ class CloudModel:
         self._pending_call_id = None
         self._pending_batch = ()
         self._final_call = False
-        self._turn_requests = 0
         # History first, then the request: role-separated, and redacted before it was
         # stored, so a secret spoken once is not re-sent on every later turn. A session
         # passes its turns, a router stores dicts; one helper reads both.
@@ -533,7 +529,6 @@ class CloudModel:
         # Before the request, so a spent budget sends nothing more.
         self.ledger.check()
         self._compact()
-        self._turn_requests += 1
         final_call, self._final_call = self._final_call, False
         if final_call:
             self._append_final_note()
@@ -622,11 +617,12 @@ class CloudModel:
           one that pays across turns: next turn reads it instead of re-ingesting the
           summary, the memory facts and every earlier reply. A prefix shorter than the
           model's minimum cacheable length is simply not cached.
-        * the moving one, on the last block of this request, so the tool results already
-          sent are read back by the turn's later requests. From the turn's second
-          request on only: the first request of a turn ends in the new question, which
-          no later request can reuse, so writing it would buy a cache entry nobody
-          reads.
+        * the moving one, on the last block of this request. Every request of a turn is
+          read back by the one after it, including the first: a tool follow-up re-sends
+          the question that ended it, and a later turn replays that question as history.
+          Writing it costs a write premium on one message when a turn ends without a
+          tool call, and saves that message's read on every turn that makes one — the
+          common case for an agent.
 
         The stored messages never carry a breakpoint, so a request cannot inherit a
         stale one from an earlier request.
@@ -638,7 +634,7 @@ class CloudModel:
         anchor = self._cache_anchor
         if anchor is not None and 0 <= anchor < len(messages) - 1 and isinstance(messages[anchor], dict):
             messages[anchor] = _with_cache_breakpoint(messages[anchor])
-        if self._turn_requests > 1 and messages and isinstance(messages[-1], dict):
+        if messages and isinstance(messages[-1], dict):
             messages[-1] = _with_cache_breakpoint(messages[-1])
         return messages
 
