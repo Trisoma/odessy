@@ -419,7 +419,7 @@ void main() {
     ('Trojan', Brightness.dark, true),
     ('Marble', Brightness.light, false),
   ]) {
-    testWidgets('$name assistant headings use restrained body typography',
+    testWidgets('$name assistant headings and lists use plain body typography',
         (tester) async {
       const source = '# Voyage report\n## Conditions\nOrdinary prose.\n'
           '### Checklist\n1. Inspect the deck.\n'
@@ -450,22 +450,12 @@ void main() {
       TextStyle? styleFor(String label) =>
           spans.singleWhere((span) => span.text == label).style;
       final theme = Theme.of(tester.element(articleFinder));
-      for (final heading in ['Voyage report', 'Conditions', 'Checklist']) {
-        expect(styleFor(heading)?.fontFamily,
-            theme.textTheme.bodyMedium?.fontFamily);
-        expect(styleFor(heading)?.fontStyle, FontStyle.normal);
-        expect(styleFor(heading)?.fontWeight, FontWeight.w600);
-        expect(styleFor(heading)?.letterSpacing, .2);
+      final body =
+          theme.textTheme.bodyMedium?.copyWith(height: 1.7, letterSpacing: .2);
+      for (final label in ['Voyage report', 'Conditions', 'Checklist', '1.']) {
+        expect(styleFor(label), body);
       }
-      expect(styleFor('Voyage report')?.fontSize, 16);
-      expect(styleFor('Conditions')?.fontSize, 16);
-      expect(styleFor('Checklist')?.fontSize, 16);
-      expect(
-          styleFor('1.')?.fontFamily, theme.textTheme.bodyMedium?.fontFamily);
-      expect(
-          article.style,
-          theme.textTheme.bodyMedium
-              ?.copyWith(fontSize: 16, height: 1.7, letterSpacing: .2));
+      expect(article.style, body);
       expect(find.text('# Literal heading in code\n'), findsOneWidget);
       await tester.tap(find.byTooltip('Copy message'));
       expect(copied, source);

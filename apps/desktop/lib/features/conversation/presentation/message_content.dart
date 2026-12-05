@@ -39,8 +39,8 @@ final _articleMarker = RegExp(
 );
 
 Widget _prose(String text, ThemeData theme) {
-  final body = theme.textTheme.bodyMedium
-      ?.copyWith(fontSize: 16, height: 1.7, letterSpacing: .2);
+  final body =
+      theme.textTheme.bodyMedium?.copyWith(height: 1.7, letterSpacing: .2);
   // Leave unfinished fences literal so streamed code never acquires prose styling.
   if (_unfinishedFence.hasMatch(text)) return Text(text, style: body);
   final formatted = text.replaceAllMapped(_bullet, (m) => '${m[1]}•${m[2]}');
@@ -58,16 +58,10 @@ Widget _prose(String text, ThemeData theme) {
     if (ordinal != null) {
       spans.add(TextSpan(
         text: ordinal,
-        style: body?.copyWith(fontWeight: FontWeight.w500),
+        style: body,
       ));
     } else {
-      final style = body?.copyWith(
-        fontSize: 16,
-        fontWeight: FontWeight.w600,
-        fontStyle: FontStyle.normal,
-        letterSpacing: .2,
-      );
-      spans.add(TextSpan(text: marker[2], style: style));
+      spans.add(TextSpan(text: marker[2], style: body));
     }
     position = marker.end;
   }
