@@ -63,10 +63,6 @@ void main() {
     expect(find.text('run_command'), findsOneWidget);
     expect(find.text('Execution target'), findsOneWidget);
     expect(find.text('host_edge'), findsOneWidget);
-    expect(find.text('Permission scope'), findsOneWidget);
-    expect(find.text('workspace:read, process:exec'), findsOneWidget);
-    expect(find.text('Risk'), findsOneWidget);
-    expect(find.text('high'), findsOneWidget);
 
     // The exact authorized command stays visible, not summarized away.
     expect(find.textContaining('ls -la /workspace'), findsWidgets);
@@ -77,6 +73,9 @@ void main() {
 
     await tester.tap(find.text('Details'));
     await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Permission scope: workspace:read, process:exec'),
+        findsOneWidget);
+    expect(find.text('Risk: high'), findsOneWidget);
     expect(find.textContaining('"tool_name": "run_command"'), findsOneWidget);
 
     await tester.runAsync(() async {

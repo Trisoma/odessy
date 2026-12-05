@@ -49,6 +49,7 @@ Future<void> mountMonitoring(WidgetTester tester, Widget child,
     {Size size = const Size(1100, 1100),
     double scale = 1,
     Brightness brightness = Brightness.dark,
+    bool trojan = false,
     bool settle = true}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -56,7 +57,7 @@ Future<void> mountMonitoring(WidgetTester tester, Widget child,
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: odessyTheme(brightness),
+      theme: odessyTheme(brightness, trojan: trojan),
       home: MediaQuery(
           data:
               MediaQueryData(size: size, textScaler: TextScaler.linear(scale)),
@@ -69,6 +70,34 @@ Future<void> mountMonitoring(WidgetTester tester, Widget child,
 }
 
 void main() {
+  for (final (name, brightness, trojan) in [
+    ('Odyssey', Brightness.dark, false),
+    ('Trojan', Brightness.dark, true),
+    ('Marble', Brightness.light, false),
+  ]) {
+    testWidgets('$name distinguishes measured values from missing readings',
+        (tester) async {
+      final report = monitoringReportFixture();
+      (report['sample'] as Map)['memory'].remove('total_bytes');
+      await mountMonitoring(
+        tester,
+        MonitoringDetails(host: monitoringHostFixture(), report: report),
+        brightness: brightness,
+        trojan: trojan,
+      );
+      final cpu = tester.widget<Text>(find.text('17.5%'));
+      final theme = Theme.of(tester.element(find.text('17.5%')));
+      expect(cpu.style?.fontFamily, 'OdessyMono');
+      expect(cpu.style?.color, theme.voyagePrimaryText);
+      final used = tester.widget<SelectableText>(
+          find.widgetWithText(SelectableText, '8.00 GiB'));
+      expect(used.style?.fontFamily, 'OdessyMono');
+      expect(used.style?.color, theme.voyageSuccess);
+      final total = find.widgetWithText(SelectableText, 'Unavailable');
+      expect(tester.widget<SelectableText>(total).style, isNull);
+    });
+  }
+
   testWidgets('detail stays at the top of a loose-height Row for short reports',
       (tester) async {
     await mountMonitoring(

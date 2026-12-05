@@ -13,6 +13,7 @@ from shell_model import ShellModel
 import odessy.cli as cli
 import odessy.config.config_file as config_file
 import odessy.tools.node_mcp as node_mcp
+from odessy.tools.ssh_executor import SshFleetServer
 from odessy.runtime.agent_loop import ExecutionTarget, OdessyAgent
 from odessy.models.cloud_model import cloud_tools_openai
 from odessy.config.deployment import model_tool_names
@@ -103,7 +104,8 @@ async def test_single_mode_starts_node_on_loopback_and_hands_it_terminal_run(
     _FakeNode.instances = []
 
     async with cli._tool_servers(tmp_path) as servers:
-        local, node_url = _servers_of(servers)
+        local, node_url, ssh_fleet = _servers_of(servers)
+        assert isinstance(ssh_fleet, SshFleetServer)
         (node,) = _FakeNode.instances
         assert node.entered and not node.exited
 
@@ -138,7 +140,8 @@ async def test_single_mode_without_node_runs_degraded_and_says_so(
     monkeypatch.setattr(cli, "node_tool_server_dependencies_installed", lambda: False)
 
     async with cli._tool_servers(tmp_path) as servers:
-        (local,) = _servers_of(servers)
+        local, ssh_fleet = _servers_of(servers)
+        assert isinstance(ssh_fleet, SshFleetServer)
         mounted = await _tool_names(local)
         assert set(model_tool_names()) == mounted
         assert {tool["function"]["name"] for tool in build_openai_tools()} == mounted
@@ -171,8 +174,9 @@ async def test_single_mode_node_startup_failure_points_at_doctor(
     monkeypatch.setattr(cli, "NodeToolServerHttp", _Broken)
 
     async with cli._tool_servers(tmp_path) as servers:
-        assert len(servers) == 1
-        assert 'terminal.run' in await _tool_names(servers[0].server)
+        local, ssh_fleet = _servers_of(servers)
+        assert isinstance(ssh_fleet, SshFleetServer)
+        assert 'terminal.run' in await _tool_names(local)
 
 
 @pytest.mark.anyio
@@ -267,7 +271,8 @@ async def test_single_mode_runs_a_command_through_the_local_node_server(
     (tmp_path / "README.md").write_bytes(b"single machine\n")
 
     async with cli._tool_servers(tmp_path) as servers:
-        local, node_url = _servers_of(servers)
+        local, node_url, ssh_fleet = _servers_of(servers)
+        assert isinstance(ssh_fleet, SshFleetServer)
         node_tools = await _tool_names(node_url)
         assert set(model_tool_names()) == node_tools | await _tool_names(local)
         assert len(model_tool_names()) == 14

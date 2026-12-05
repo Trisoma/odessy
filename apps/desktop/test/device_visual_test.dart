@@ -57,7 +57,7 @@ void main() {
     await tester.tap(deviceSettings);
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('settings-dark'));
-    await tester.tap(find.byTooltip('Toggle light / dark theme'));
+    await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('settings-light'));
     await tester.tap(find.descendant(

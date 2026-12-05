@@ -108,3 +108,16 @@ store write transaction. They must not start another write transaction on the sa
 SQLite database or call store write methods. Same-database derived rows should use
 foreign-key cascades; external cache invalidation must be idempotent if a later
 callback or commit fails. Stale/missing deletes invoke no cleanup callbacks.
+
+## Message times and action placement
+
+Each message's copy action sits below its content. User footers align right,
+with time before Copy; Odessy reply footers align left, with Copy before time.
+A centered day/time marker starts the transcript, a new local calendar day, or
+an interval of at least 30 minutes. Times use the device's local timezone and
+12/24-hour display preference. Hover over a timestamp for its full date.
+
+The client reads Unix seconds from the service's existing event `time` envelope
+and matches settled history to its transcript events. Durable events already
+retain this value; reopening a chat does not assign a new time. Legacy messages
+or messages older than the retained event window omit unavailable timestamps.

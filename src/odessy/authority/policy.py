@@ -220,7 +220,9 @@ class OdessyPolicy:
             if self.isolation_for('ssh.run')=='required':
                 return PolicyDecision('deny','SSH cannot enforce the required remote sandbox','high',rule='ssh_isolation_required')
             command=request.arguments.get('command');timeout=request.arguments.get('timeout',20)
-            if (set(request.arguments)-{'command','timeout'} or not isinstance(command,str)
+            if (set(request.arguments)-{'command','timeout','target'}
+                    or ('target' in request.arguments and (not isinstance(request.arguments['target'], str) or not request.arguments['target']))
+                    or not isinstance(command,str)
                     or not command.strip() or len(command)>8192 or any(c in command for c in '\x00\r\n')
                     or type(timeout) is not int or not 1<=timeout<=60):
                 return PolicyDecision('deny','Invalid SSH command or timeout','high',rule='tool_arguments')

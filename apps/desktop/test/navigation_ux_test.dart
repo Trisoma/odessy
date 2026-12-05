@@ -137,12 +137,16 @@ void main() {
     await tester.pumpWidget(
         MaterialApp(home: Scaffold(body: SettingsPage(controller: session))));
     await tester.pumpAndSettle();
-    final nav = tester
-        .getTopLeft(find.byKey(const ValueKey('settings-section-General')))
-        .dy;
-    final connection = tester.getTopLeft(find.text('Connection')).dy;
-    expect(nav, lessThan(180));
-    expect(connection, lessThan(190));
+    final nav =
+        tester.getRect(find.byKey(const ValueKey('settings-section-General')));
+    final content = find.byKey(const Key('settings-content-scroll'));
+    final title = tester
+        .getRect(find.descendant(of: content, matching: find.text('General')));
+    final connection = tester.getRect(find.text('Connection'));
+    final viewportTop = tester.getTopLeft(content).dy;
+    expect(nav.top - viewportTop, inInclusiveRange(0, 64));
+    expect(title.top - viewportTop, inInclusiveRange(0, 64));
+    expect(connection.top - title.bottom, inInclusiveRange(0, 144));
     final cards = find.byType(Card);
     expect(cards, findsNWidgets(2));
     expect(

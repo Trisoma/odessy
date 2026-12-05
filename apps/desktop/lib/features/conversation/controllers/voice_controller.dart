@@ -153,6 +153,11 @@ class VoiceController extends ChangeNotifier {
   }
 
   Future<void> command(String action) async {
+    if (session.promptBlocked &&
+        const {'start_capture', 'finish_capture', 'enable_wake'}
+            .contains(action)) {
+      return;
+    }
     if (action == 'cancel_capture' && snapshot?.mode == 'wake') {
       action = 'disable_wake';
     }
