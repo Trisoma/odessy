@@ -7,7 +7,7 @@ import json
 import time
 import uuid
 from collections.abc import Callable, Collection, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Protocol
 
 from mcp.server import MCPServer
@@ -193,6 +193,29 @@ class _TurnLog(list):
                 self._observer(entry)
             except Exception:
                 pass
+
+
+@dataclass
+class _TurnRun:
+    """The counters one turn accumulates, owned by one object.
+
+    ``_run_turn`` reads them through this instead of nine locals, so a stage lifted
+    into its own method can advance the turn without taking those nine as arguments
+    and returning nine values. Only the mutable part lives here: the log, the metrics,
+    the context and the clock stay arguments, because folding them in would hide what
+    a stage actually touches.
+    """
+
+    action: ModelAction
+    model_calls: int
+    rejections: int = 0
+    dispatched: int = 0
+    batch_number: int = 0
+    tool_registry: dict[str, tuple[Any, Any]] | None = None
+    observations: list[ToolObservation] = field(default_factory=list)
+    last_request: ToolRequest | None = None
+    last_result: dict[str, Any] | None = None
+    pending_reminders: list[str] = field(default_factory=list)
 
 
 class OdessyAgent:
@@ -741,49 +764,39 @@ class OdessyAgent:
         # and multi-tool continuation. Unset budget -> infinite, so the deadline
         # is always present rather than conditionally checked.
 
-        model_calls = 1
-
         # One guard per turn: the chain is cleared by a new user message, and a
         # turn is the unit of user input here.
         guard = self._guard_template or build_guard()
 
-        # Collected lazily, only after a policy preflight allows a request: a
-        # denied request must never contact MCP at all.
-        tool_registry: dict[str, tuple[Any, Any]] | None = None
-
-        rejections = 0
-        last_request: ToolRequest | None = None
-        last_result: dict[str, Any] | None = None
-        pending_reminders: list[str] = []
+        # The counters this turn accumulates. `tool_registry` stays None until a policy
+        # preflight allows a request: a denied request must never contact MCP at all.
+        run = _TurnRun(action=action, model_calls=1)
 
         # Single action loop. Every model-produced action -- the first proposal,
         # a rejection correction, or a follow-up call after a successful
         # execution -- passes through the same validation, policy, and execution
         # path. That is what makes a ToolRequest returned after execution safe.
-        observations: list[ToolObservation] = []
-        dispatched = 0
-        batch_number = 0
         while True:
             if stop_event is not None and stop_event.is_set():
-                if isinstance(action, ToolBatch):
-                    skipped = [ToolObservation(c.request, {"status": "skipped", "reason": "stopped by user"}, c.call_id) for c in action.calls]
-                    observations.extend(skipped)
+                if isinstance(run.action, ToolBatch):
+                    skipped = [ToolObservation(c.request, {"status": "skipped", "reason": "stopped by user"}, c.call_id) for c in run.action.calls]
+                    run.observations.extend(skipped)
                     finalizer = getattr(self._model, "finalize_observations", None)
                     if callable(finalizer):
                         finalizer(skipped)
-                return _finish_turn_result(final_text="Stopped. No further tools were dispatched.", log=log, metrics=metrics, turn_started=turn_started, tool_request=last_request, tool_result=last_result, tool_observations=observations)
-            if isinstance(action, ToolBatch):
+                return _finish_turn_result(final_text="Stopped. No further tools were dispatched.", log=log, metrics=metrics, turn_started=turn_started, tool_request=run.last_request, tool_result=run.last_result, tool_observations=run.observations)
+            if isinstance(run.action, ToolBatch):
                 from odessy.runtime.scheduler import schedule_calls, is_concurrency_safe
                 if not callable(getattr(self._model, "respond_to_observations", None)):
                     raise TypeError("A model emitting ToolBatch must implement respond_to_observations")
-                batch_number += 1
-                batch_id = f"batch-{batch_number}"
+                run.batch_number += 1
+                batch_id = f"batch-{run.batch_number}"
                 failure = None
                 reminders = {}
                 # Refused reads: the rest of the batch still runs, and the model hears why.
                 refused = {}
                 declined = []
-                for call in action.calls:
+                for call in run.action.calls:
                     batch_decision = await self._screen(call.request, log, ctx=ctx, call_id=call.call_id)
                     if batch_decision.action == "deny":
                         self._audit_decision(call.request, batch_decision, confirmed=None)
@@ -793,42 +806,41 @@ class OdessyAgent:
                             break
                         refused[id(call)] = ToolObservation(call.request, {"status": "denied", "reason": reason, "instruction": _REFUSED_READ_INSTRUCTION}, call.call_id)
                 if failure is None and refused:
-                    rejections += 1
-                    if not self._may_continue(rejections=rejections, model_calls=model_calls, deadline=deadline):
+                    run.rejections += 1
+                    if not self._may_continue(rejections=run.rejections, model_calls=run.model_calls, deadline=deadline):
                         failure = next(iter(refused.values())).result["reason"]
-                proposed = action
+                proposed = run.action
                 if failure is not None:
-                    batch_observations = [ToolObservation(c.request, {"status": "denied", "reason": failure}, c.call_id) for c in action.calls]
+                    batch_observations = [ToolObservation(c.request, {"status": "denied", "reason": failure}, c.call_id) for c in run.action.calls]
                     stopped = failure
-                elif len(refused) == len(action.calls):
+                elif len(refused) == len(run.action.calls):
                     batch_observations, stopped = [], None
                 else:
                     if refused:
-                        action = replace(action, calls=tuple(c for c in action.calls if id(c) not in refused))
-                    if tool_registry is None:
-                        tool_registry = await self._collect_tool_registry()
+                        run.action = replace(run.action, calls=tuple(c for c in run.action.calls if id(c) not in refused))
+                    if run.tool_registry is None:
+                        run.tool_registry = await self._collect_tool_registry()
                     invalid = None
-                    for call in action.calls:
+                    for call in run.action.calls:
                         try:
-                            self._validate_tool_request(call.request, tool_registry)
+                            self._validate_tool_request(call.request, run.tool_registry)
                         except (ValueError, TypeError) as exc:
                             invalid = str(exc)
                             break
                     if invalid:
-                        rejections += 1
-                        batch_observations = [ToolObservation(c.request, {"status": "rejected", "reason": invalid}, c.call_id) for c in action.calls]
+                        run.rejections += 1
+                        batch_observations = [ToolObservation(c.request, {"status": "rejected", "reason": invalid}, c.call_id) for c in run.action.calls]
                         stopped = None
-                    elif dispatched + len(action.calls) > 64:
-                        batch_observations = [ToolObservation(c.request, {"status": "skipped", "reason": "64-call turn limit reached"}, c.call_id) for c in action.calls]
+                    elif run.dispatched + len(run.action.calls) > 64:
+                        batch_observations = [ToolObservation(c.request, {"status": "skipped", "reason": "64-call turn limit reached"}, c.call_id) for c in run.action.calls]
                         stopped = "64-call turn limit reached"
                     else:
-                        answers = await self._ask_batch(action.calls, tool_registry, log, ctx=ctx)
+                        answers = await self._ask_batch(run.action.calls, run.tool_registry, log, ctx=ctx)
                         def safe(call):
                             request = call.request
                             decision = self._evaluate(request, ctx=ctx)
                             return is_concurrency_safe(request) and decision.allowed and self._policy.requirement_for(request, decision) is None
                         async def prepare(call):
-                            nonlocal dispatched
                             # An earlier call's post-tool hook may have ended the turn.
                             if self._hook_stop_text(ctx=ctx) is not None:
                                 raise PermissionError(self._hook_stop_text(ctx=ctx))
@@ -839,19 +851,19 @@ class OdessyAgent:
                                 log.append(LogEntry("repeat_tool_reminder", {"name": call.request.name}))
                             try:
                                 answer, plan = answers.get(id(call), (None, None))
-                                args = await self._prepare_call(call.request, tool_registry, log, metrics, answer=answer, call_id=call.call_id, plan=plan, ctx=ctx)
+                                args = await self._prepare_call(call.request, run.tool_registry, log, metrics, answer=answer, call_id=call.call_id, plan=plan, ctx=ctx)
                             except DeclinedCommandError as exc:
                                 declined.append(str(exc))
                                 raise
                             except EscalationDeniedError as exc:
                                 raise PermissionError(str(exc)) from exc
-                            dispatched += 1
+                            run.dispatched += 1
                             return args
                         async def dispatch(call, args):
                             log.announce(LogEntry("tool_dispatch", {"name": call.request.name, "call_id": call.call_id, "batch_id": batch_id}))
                             started = time.perf_counter()
                             try:
-                                result = await self._call_tool(call.request.name, args, tool_registry)
+                                result = await self._call_tool(call.request.name, args, run.tool_registry)
                                 structured = {"status": "error", "error": redact_value(_error_text(result))} if _is_error_result(result) else self._extract_structured_result(result)
                                 self._hint_escalation(call.request, structured)
                             except PermissionError:
@@ -863,10 +875,10 @@ class OdessyAgent:
                             # call has to reach the calls after it.
                             await self._post_tool_hooks(call.request, structured, log, ctx=ctx, call_id=call.call_id)
                             return {**structured, "_dispatch_timing": {"started": started, "completed": completed}}
-                        batch_observations, stopped = await schedule_calls(action, limit=self._tool_concurrency, safe=safe, prepare=prepare, dispatch=dispatch, stop=stop_event)
+                        batch_observations, stopped = await schedule_calls(run.action, limit=self._tool_concurrency, safe=safe, prepare=prepare, dispatch=dispatch, stop=stop_event)
                         if declined and stopped == declined[0]:
-                            rejections += 1
-                            if self._may_continue(rejections=rejections, model_calls=model_calls, deadline=deadline):
+                            run.rejections += 1
+                            if self._may_continue(rejections=run.rejections, model_calls=run.model_calls, deadline=deadline):
                                 # The calls after it stay skipped: the model hears both.
                                 stopped = None
                                 for observation in batch_observations:
@@ -884,79 +896,79 @@ class OdessyAgent:
                     timing = observation.result.pop("_dispatch_timing", None)
                     if timing:
                         log.append(LogEntry("mcp_tool_called", {"name": observation.request.name, "call_id": observation.call_id, "batch_id": batch_id, "index": index, **timing}))
-                        last_request, last_result = observation.request, observation.result
+                        run.last_request, last_result = observation.request, observation.result
                         _add_ms(metrics, "mcp_execution_ms", (timing["completed"]-timing["started"])*1000)
                     log.append(LogEntry("tool_observation", {"name": observation.request.name, "call_id": observation.call_id, "batch_id": batch_id, "index": index, "result": observation.result}))
-                observations.extend(batch_observations)
+                run.observations.extend(batch_observations)
                 await self._breakpoint_step()
                 if self._hook_stop_text(ctx=ctx) is not None and not stopped:
                     stopped = self._hook_stop_text(ctx=ctx)
                 if stopped:
                     event = "continuation_budget_exhausted" if "limit" in stopped else "batch_stopped"
                     log.append(LogEntry(event, {"reason": stopped}))
-                if stopped or not self._may_continue(rejections=rejections, model_calls=model_calls, deadline=deadline):
+                if stopped or not self._may_continue(rejections=run.rejections, model_calls=run.model_calls, deadline=deadline):
                     if not stopped:
-                        log.append(LogEntry("continuation_budget_exhausted", {"model_calls": model_calls}))
+                        log.append(LogEntry("continuation_budget_exhausted", {"model_calls": run.model_calls}))
                     finalizer = getattr(self._model, "finalize_observations", None)
                     if callable(finalizer):
                         finalizer(batch_observations)
-                    return _finish_turn_result(final_text=stopped or _limit_text(self._max_model_calls), log=log, metrics=metrics, turn_started=turn_started, tool_request=last_request, tool_result=last_result, tool_observations=observations)
-                self._prepare_final_call(model_calls, log, metrics)
-                action = await self._generate("respond_to_observations", user_text, batch_observations)
-                model_calls += 1
+                    return _finish_turn_result(final_text=stopped or _limit_text(self._max_model_calls), log=log, metrics=metrics, turn_started=turn_started, tool_request=run.last_request, tool_result=run.last_result, tool_observations=run.observations)
+                self._prepare_final_call(run.model_calls, log, metrics)
+                run.action = await self._generate("respond_to_observations", user_text, batch_observations)
+                run.model_calls += 1
                 _merge_model_diagnostics(metrics, _model_diagnostics(self._model))
-                if isinstance(action, FinalResponse):
-                    log.append(LogEntry("model_final_response", {"text": action.text}))
-                    return _finish_turn_result(final_text=action.text, log=log, metrics=metrics, turn_started=turn_started, tool_request=last_request, tool_result=last_result, tool_observations=observations)
+                if isinstance(run.action, FinalResponse):
+                    log.append(LogEntry("model_final_response", {"text": run.action.text}))
+                    return _finish_turn_result(final_text=run.action.text, log=log, metrics=metrics, turn_started=turn_started, tool_request=run.last_request, tool_result=run.last_result, tool_observations=run.observations)
                 continue
-            if dispatched >= 64:
-                return _finish_turn_result(final_text="64-call turn limit reached.", log=log, metrics=metrics, turn_started=turn_started, tool_request=last_request, tool_result=last_result, tool_observations=observations)
-            reminder = guard.observe(action.name, action.arguments)
+            if run.dispatched >= 64:
+                return _finish_turn_result(final_text="64-call turn limit reached.", log=log, metrics=metrics, turn_started=turn_started, tool_request=run.last_request, tool_result=run.last_result, tool_observations=run.observations)
+            reminder = guard.observe(run.action.name, run.action.arguments)
             if reminder is not None:
-                pending_reminders.append(reminder)
-                log.append(LogEntry("repeat_tool_reminder", {"name": action.name}))
+                run.pending_reminders.append(reminder)
+                log.append(LogEntry("repeat_tool_reminder", {"name": run.action.name}))
 
             log.append(
                 LogEntry(
                     "model_tool_request",
-                    {"name": action.name, "arguments": action.arguments},
+                    {"name": run.action.name, "arguments": run.action.arguments},
                 )
             )
 
             _status(status_callback, "Validating action")
             policy_started = time.perf_counter()
-            preflight_decision = await self._screen(action, log, ctx=ctx)
+            preflight_decision = await self._screen(run.action, log, ctx=ctx)
             _add_ms(metrics, "policy_validation_ms", _elapsed_ms(policy_started))
             if preflight_decision.action == "deny":
-                self._audit_decision(action, preflight_decision, confirmed=None)
+                self._audit_decision(run.action, preflight_decision, confirmed=None)
                 log.append(
                     LogEntry(
                         "policy_denied",
                         {
-                            "name": action.name,
+                            "name": run.action.name,
                             "risk": preflight_decision.risk,
                             "reason": preflight_decision.reason,
                         },
                     )
                 )
                 reason = f"Policy denied request: {preflight_decision.reason}"
-                rejections += 1
-                if not refusal_leaves_turn_open(action.name, preflight_decision) or not self._may_continue(
-                    rejections=rejections,
-                    model_calls=model_calls,
+                run.rejections += 1
+                if not refusal_leaves_turn_open(run.action.name, preflight_decision) or not self._may_continue(
+                    rejections=run.rejections,
+                    model_calls=run.model_calls,
                     deadline=deadline,
                 ):
                     raise PermissionError(reason)
                 observation = ToolObservation(
-                    request=action,
+                    request=run.action,
                     result={
                         "status": "denied",
                         "reason": reason,
                         "instruction": _REFUSED_READ_INSTRUCTION,
-                        **self._drain_reminders(pending_reminders),
+                        **self._drain_reminders(run.pending_reminders),
                     },
                 )
-                observations.append(observation)
+                run.observations.append(observation)
                 next_action = await self._resume(
                     user_text,
                     observation,
@@ -964,7 +976,7 @@ class OdessyAgent:
                     status_callback=status_callback,
                     message="Continuing after a refused read",
                 )
-                model_calls += 1
+                run.model_calls += 1
                 if isinstance(next_action, FinalResponse):
                     log.append(LogEntry("model_final_response", {"text": next_action.text}))
                     return _finish_turn_result(
@@ -972,63 +984,63 @@ class OdessyAgent:
                         log=log,
                         metrics=metrics,
                         turn_started=turn_started,
-                        tool_request=last_request,
-                        tool_result=last_result,
-                        tool_observations=observations,
+                        tool_request=run.last_request,
+                        tool_result=run.last_result,
+                        tool_observations=run.observations,
                     )
-                action = next_action
+                run.action = next_action
                 continue
 
             # Rejections are recoverable; other authority outcomes above are not.
-            if tool_registry is None:
+            if run.tool_registry is None:
                 mcp_started = time.perf_counter()
-                tool_registry = await self._collect_tool_registry()
+                run.tool_registry = await self._collect_tool_registry()
                 _add_ms(metrics, "mcp_execution_ms", _elapsed_ms(mcp_started))
 
             try:
-                self._validate_tool_request(action, tool_registry)
+                self._validate_tool_request(run.action, run.tool_registry)
             except (ValueError, TypeError) as exc:
                 reason = str(exc)
-                rejections += 1
+                run.rejections += 1
                 log.append(
                     LogEntry(
                         "schema_rejected",
-                        {"name": action.name, "reason": reason, "attempt": rejections},
+                        {"name": run.action.name, "reason": reason, "attempt": run.rejections},
                     )
                 )
                 if not self._may_continue(
-                    rejections=rejections,
-                    model_calls=model_calls,
+                    rejections=run.rejections,
+                    model_calls=run.model_calls,
                     deadline=deadline,
                 ):
                     log.append(
-                        LogEntry("schema_rejection_exhausted", {"attempts": rejections})
+                        LogEntry("schema_rejection_exhausted", {"attempts": run.rejections})
                     )
                     return _finish_turn_result(
-                        final_text=_rejection_exhausted_text(action, reason),
+                        final_text=_rejection_exhausted_text(run.action, reason),
                         log=log,
                         metrics=metrics,
                         turn_started=turn_started,
-                        tool_request=last_request,
-                        tool_result=last_result,
-                        tool_observations=observations,
+                        tool_request=run.last_request,
+                        tool_result=run.last_result,
+                        tool_observations=run.observations,
                     )
                 next_action = await self._resume(
                     user_text,
                     ToolObservation(
-                        request=action,
+                        request=run.action,
                         result={
                             "status": "rejected",
                             "reason": reason,
                             "instruction": _REJECTION_INSTRUCTION,
-                            **self._drain_reminders(pending_reminders),
+                            **self._drain_reminders(run.pending_reminders),
                         },
                     ),
                     log=log,
                     status_callback=status_callback,
                     message="Correcting rejected tool call",
                 )
-                model_calls += 1
+                run.model_calls += 1
                 if isinstance(next_action, FinalResponse):
                     log.append(
                         LogEntry("model_final_response", {"text": next_action.text})
@@ -1038,31 +1050,31 @@ class OdessyAgent:
                         log=log,
                         metrics=metrics,
                         turn_started=turn_started,
-                        tool_request=last_request,
-                        tool_result=last_result,
-                        tool_observations=observations,
+                        tool_request=run.last_request,
+                        tool_result=run.last_result,
+                        tool_observations=run.observations,
                     )
-                action = next_action
+                run.action = next_action
                 continue
 
-            log.append(LogEntry("schema_validated", {"name": action.name}))
+            log.append(LogEntry("schema_validated", {"name": run.action.name}))
 
             try:
-                call_arguments = await self._prepare_call(action, tool_registry, log, metrics, ctx=ctx)
+                call_arguments = await self._prepare_call(run.action, run.tool_registry, log, metrics, ctx=ctx)
             except DeclinedCommandError as exc:
-                rejections += 1
-                if not self._may_continue(rejections=rejections, model_calls=model_calls, deadline=deadline):
+                run.rejections += 1
+                if not self._may_continue(rejections=run.rejections, model_calls=run.model_calls, deadline=deadline):
                     raise
                 observation = ToolObservation(
-                    request=action,
+                    request=run.action,
                     result={
                         "status": "denied",
                         "reason": str(exc),
                         "instruction": _DECLINED_COMMAND_INSTRUCTION,
-                        **self._drain_reminders(pending_reminders),
+                        **self._drain_reminders(run.pending_reminders),
                     },
                 )
-                observations.append(observation)
+                run.observations.append(observation)
                 next_action = await self._resume(
                     user_text,
                     observation,
@@ -1070,7 +1082,7 @@ class OdessyAgent:
                     status_callback=status_callback,
                     message="Continuing after a declined command",
                 )
-                model_calls += 1
+                run.model_calls += 1
                 if isinstance(next_action, FinalResponse):
                     log.append(LogEntry("model_final_response", {"text": next_action.text}))
                     return _finish_turn_result(
@@ -1078,18 +1090,18 @@ class OdessyAgent:
                         log=log,
                         metrics=metrics,
                         turn_started=turn_started,
-                        tool_request=last_request,
-                        tool_result=last_result,
-                        tool_observations=observations,
+                        tool_request=run.last_request,
+                        tool_result=run.last_result,
+                        tool_observations=run.observations,
                     )
-                action = next_action
+                run.action = next_action
                 continue
             if stop_event is not None and stop_event.is_set():
-                return _finish_turn_result(final_text="Stopped. No further tools were dispatched.", log=log, metrics=metrics, turn_started=turn_started, tool_observations=observations)
+                return _finish_turn_result(final_text="Stopped. No further tools were dispatched.", log=log, metrics=metrics, turn_started=turn_started, tool_observations=run.observations)
 
             _status(status_callback, "Running tool")
             mcp_started = time.perf_counter()
-            dispatched += 1
+            run.dispatched += 1
             if self._stop_requested(stop_event):
                 # The stop check sits immediately before dispatch, not only at the top
                 # of the loop: a confirmation or a repair can take long enough for the
@@ -1099,13 +1111,13 @@ class OdessyAgent:
                     log=log,
                     metrics=metrics,
                     turn_started=turn_started,
-                    tool_request=last_request,
-                    tool_result=last_result,
-                    tool_observations=observations,
+                    tool_request=run.last_request,
+                    tool_result=run.last_result,
+                    tool_observations=run.observations,
                 )
-            log.announce(LogEntry("tool_dispatch", {"name": action.name}))
-            result = await self._call_tool(action.name, call_arguments, tool_registry)
-            log.append(LogEntry("mcp_tool_called", {"name": action.name}))
+            log.announce(LogEntry("tool_dispatch", {"name": run.action.name}))
+            result = await self._call_tool(run.action.name, call_arguments, run.tool_registry)
+            log.append(LogEntry("mcp_tool_called", {"name": run.action.name}))
 
             if _is_error_result(result):
                 # A failed call (a wrong path, a missing file) is something the model
@@ -1118,28 +1130,28 @@ class OdessyAgent:
                     "error": redact_value(_error_text(result)),
                     "instruction": _TOOL_ERROR_INSTRUCTION,
                 }
-                log.append(LogEntry("tool_error", {"name": action.name, "error": structured_result["error"]}))
+                log.append(LogEntry("tool_error", {"name": run.action.name, "error": structured_result["error"]}))
             else:
                 structured_result = self._extract_structured_result(result)
-                self._hint_escalation(action, structured_result)
+                self._hint_escalation(run.action, structured_result)
             _add_ms(metrics, "mcp_execution_ms", _elapsed_ms(mcp_started))
-            last_request = action
-            last_result = structured_result
+            run.last_request = run.action
+            run.last_result = structured_result
 
-            timeout_info = self._classify_timeout(action.name, structured_result)
+            timeout_info = self._classify_timeout(run.action.name, structured_result)
             if timeout_info is not None:
                 log.append(
-                    LogEntry("tool_timeout", {"name": action.name, **timeout_info})
+                    LogEntry("tool_timeout", {"name": run.action.name, **timeout_info})
                 )
 
-            await self._post_tool_hooks(action, structured_result, log, ctx=ctx)
-            observation = ToolObservation(request=action, result=structured_result)
-            observations.append(observation)
+            await self._post_tool_hooks(run.action, structured_result, log, ctx=ctx)
+            observation = ToolObservation(request=run.action, result=structured_result)
+            run.observations.append(observation)
             await self._breakpoint_step()
             log.append(
                 LogEntry(
                     "tool_observation",
-                    {"name": action.name, "result": structured_result},
+                    {"name": run.action.name, "result": structured_result},
                 )
             )
             if self._hook_stop_text(ctx=ctx) is not None:
@@ -1148,14 +1160,14 @@ class OdessyAgent:
                     log=log,
                     metrics=metrics,
                     turn_started=turn_started,
-                    tool_request=last_request,
-                    tool_result=last_result,
-                    tool_observations=observations,
+                    tool_request=run.last_request,
+                    tool_result=run.last_result,
+                    tool_observations=run.observations,
                 )
 
             _status(status_callback, "Generating response")
             final_started = time.perf_counter()
-            self._prepare_final_call(model_calls, log, metrics)
+            self._prepare_final_call(run.model_calls, log, metrics)
             next_action = await self._generate("respond_to_observation", user_text, observation)
             final_elapsed = _elapsed_ms(final_started)
             _merge_model_diagnostics(
@@ -1163,7 +1175,7 @@ class OdessyAgent:
                 _model_diagnostics(self._model),
                 fallback_final_generation_ms=final_elapsed,
             )
-            model_calls += 1
+            run.model_calls += 1
 
             # A ToolRequest here is a legitimate multi-tool continuation, not a
             # final answer. It re-enters the loop above for validation, policy,
@@ -1175,27 +1187,27 @@ class OdessyAgent:
                     log=log,
                     metrics=metrics,
                     turn_started=turn_started,
-                    tool_request=last_request,
-                    tool_result=last_result,
-                    tool_observations=observations,
+                    tool_request=run.last_request,
+                    tool_result=run.last_result,
+                    tool_observations=run.observations,
                 )
 
             if isinstance(next_action, ToolRequest):
                 log.append(LogEntry("model_tool_request", {"name": next_action.name, "arguments": next_action.arguments}))
             if not self._may_continue(
-                rejections=rejections, model_calls=model_calls, deadline=deadline
+                rejections=run.rejections, model_calls=run.model_calls, deadline=deadline
             ):
-                log.append(LogEntry("continuation_budget_exhausted", {"model_calls": model_calls}))
+                log.append(LogEntry("continuation_budget_exhausted", {"model_calls": run.model_calls}))
                 return _finish_turn_result(
-                    final_text=_observation_exhausted_text(action, structured_result, self._max_model_calls),
+                    final_text=_observation_exhausted_text(run.action, structured_result, self._max_model_calls),
                     log=log,
                     metrics=metrics,
                     turn_started=turn_started,
-                    tool_request=last_request,
-                    tool_result=last_result,
-                    tool_observations=observations,
+                    tool_request=run.last_request,
+                    tool_result=run.last_result,
+                    tool_observations=run.observations,
                 )
-            action = next_action
+            run.action = next_action
 
     async def _prepare_call(self, action, registry, log, metrics, answer: bool | None = None, call_id=None, plan=None, *, ctx: TurnContext | None = None):
         """Authorize one call and prepare its arguments for one dispatch.
