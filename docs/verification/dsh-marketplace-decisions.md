@@ -113,3 +113,58 @@ the connected widget test does not substitute for a human desktop walkthrough.
   with one dependency deprecation warning, after the final comment-only cleanup.
 - Real-metadata Plugins widget captures rendered successfully in light and dark
   themes; these are widget renders, not screenshots proving a Windows walkthrough.
+
+## Native Windows acceptance — 2026-12-05
+
+The remaining desktop workflow passed with Flutter's native Windows integration
+runner (`flutter test integration_test/marketplace_windows_test.dart -d windows`).
+This launched the compiled Windows executable and drove the production OdessyApp,
+PluginsPage, confirmation dialogs and normal conversation composer. It is not a
+headless widget test. The run completed: **1 passed**, in 69 seconds after build.
+
+Observed stages, captured from the running app's Flutter render tree:
+
+1. [Real catalog](marketplace-windows/01-catalog.png): Open Plugin Market metadata
+   rendered in the production desktop shell.
+2. [Plugin details](marketplace-windows/02-plugin-details.png): exact npm lookup
+   for `@qqiqiq/dsh-calculator@1.2.0`, followed by explicit Install and Confirm.
+3. [Chat result](marketplace-windows/03-calculator-result.png): a new normal chat
+   called native `calculate` and displayed `137*29 = 3973`.
+4. [Disabled fresh session](marketplace-windows/04-disabled-fresh-chat.png): after
+   Disable and Confirm, a distinct new chat displayed the unavailable response.
+
+The [provider roster receipt](marketplace-windows/provider-requests.jsonl) records
+`calculate` before disabling, its actual result, and its absence afterwards.
+The three built-in `mcp__odessy__*` tools remain present in both rosters. The final
+profile retains `@odessy/dsh-stream-bridge` and excludes the calculator bundle.
+The test asserts that the two chat session IDs differ.
+
+The local deterministic provider supplies tool selection and response wording;
+DSH 0.2.1-rc.2 executes the real downloaded plugin. Setup component discovery is
+stubbed to keep this test scoped to marketplace/chat. No paid-provider, physical
+keyboard/mouse, installed-app or human visual-approval claim is made. Screenshots
+are app-render captures, not OS desktop captures. The earlier native workflow
+acceptance gap is now closed by this running Windows app test.
+
+The native acceptance executable SHA-256 was
+`ef81c6bdda850ae47d4335af28534318d8c423168ca62d3cf2fad422b111e6bf`.
+The installer and existing installed app remain outside this verification.
+
+To reproduce from the repository root, set `ODESSY_HARNESS_EXE` to the pinned
+runtime executable and run `python tests/fixtures/marketplace_service.py` with
+Odessy's Python dependencies available. This creates a fresh isolated profile
+under `.verification/marketplace/app-e2e-<pid>` and listens only on loopback ports
+18776/18777. Stop it after the check. In another terminal:
+
+```powershell
+cd apps/desktop
+flutter pub get --offline
+flutter test integration_test/marketplace_windows_test.dart -d windows --no-pub --dart-define=ODESSY_MARKETPLACE_ACCEPTANCE_URL=http://127.0.0.1:18776 --dart-define=ODESSY_MARKETPLACE_CAPTURE_DIR=build/marketplace-acceptance
+```
+
+Only development dependencies were added (`integration_test` from the Flutter
+SDK and its locked transitive dependencies). No downloads were required during
+offline resolution. The test skips without its opt-in endpoint define.
+- After adding the native integration test: Flutter analysis reported no issues;
+  affected widget/setup regression checks passed 23 tests, with the separately
+  opted-in connected widget test skipped. Desktop contracts still validate 112.

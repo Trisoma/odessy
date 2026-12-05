@@ -11,6 +11,8 @@ dependencies:
   odessy_client:
     path: ../../packages/odessy_client
 dev_dependencies:
+  integration_test:
+    sdk: flutter
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
