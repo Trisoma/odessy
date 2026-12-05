@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odessy_client/odessy_client.dart';
+import 'package:odessy_desktop/app/app.dart';
 import 'package:odessy_desktop/app/session_controller.dart';
 import 'package:odessy_desktop/app/theme.dart';
 import 'package:odessy_desktop/features/conversation/presentation/conversation.dart';
@@ -122,7 +123,6 @@ void main() {
           DevicePage(device: 'Accessible workstation', controller: c),
           'Accessible workstation'
         ),
-        (ConversationPage(controller: c), 'Connected'),
         (SettingsPage(controller: c), 'Preferences'),
         (
           SingleChildScrollView(
@@ -153,6 +153,12 @@ void main() {
             true,
             reason: scene.$2);
       }
+      await tester.pumpWidget(OdessyApp(api: DemoApi(delay: Duration.zero)));
+      await tester.pumpAndSettle();
+      final chatHeading = find.byKey(const Key('workspace-title'));
+      expect(tester.getSemantics(chatHeading).flagsCollection.isHeader, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
     } finally {
       handle.dispose();
       c.dispose();

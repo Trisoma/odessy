@@ -1,6 +1,6 @@
 # Connect a computer with SSH
 
-**Developer Preview · v0.5.0-alpha**
+**v0.5.1 source preview**
 
 Connect using an ordinary SSH address. Login starts read-only computer monitoring.
 You can separately enable **Custom engine SSH commands** for this service session.
@@ -10,14 +10,18 @@ Neither login nor monitoring alone grants command execution or workspace access.
 
 1. Choose the **Custom** runtime for new chats. Harness SSH execution is unsupported;
    Odessy refuses it explicitly instead of silently switching engines.
-2. Connect below, then click **Use for agent commands**. This selects one temporary
-   target and opens a new live chat to load its tools. Existing saved history remains.
-3. Ask: **On the selected SSH computer, run hostname, whoami and pwd using ssh.run.**
+2. Connect below, then click **Use for agent commands**. This grants that device
+   temporary command access. Repeat for other devices; keep the same chat.
+3. Ask: **Run hostname on my lab computer.** Type it or use voice.
+   The agent uses connected names and conversation context to choose the device.
+   If the name is ambiguous, it should ask. Requests for this laptop use local tools;
+   administrator access still follows local permission rules.
 4. Review the exact command and target in the approval, then approve once or decline.
    Approval is required in Ask, Auto and Full modes. Results return to the chat and
    recorded **Output** panel; command failures remain remote failures.
-5. **Disconnect agent commands** revokes the selection and closes active local SSH
-   channels. Disconnecting/replacing the SSH connection does the same.
+5. **Disconnect agent commands** revokes that device and closes its active local SSH
+   channels. Other devices stay available. Reconnecting a device invalidates its
+   earlier approvals. Open **Chat → Devices** to see or disconnect command grants.
 
 Commands run as the SSH account using a POSIX shell, **without a remote sandbox**.
 Timeout is 1–60 seconds; stdout and stderr are bounded. Stop/disconnect closes the
@@ -44,7 +48,7 @@ experimental. The monitoring capability DTO remains monitoring-only; the separat
 5. Click **Disconnect** to stop this SSH selection and forget its password.
    Your independent OS SSH access and the remote machine remain unchanged.
 
-In **Devices → Overview**, the connected computer appears with its remote hostname
+In **Devices → Overview**, the most recently connected computer appears with its remote hostname
 when no alias or custom name was supplied. The address is shown separately. An
 existing alias/custom name takes precedence; if the hostname is unavailable the
 address remains the fallback. Names are display metadata, never identity or
@@ -54,7 +58,7 @@ For alpha these connections are temporary. Reconnect after the local Odessy
 service restarts. Address, port and password from Connect are not written to the
 configuration file. The password field clears when submitted; the service keeps
 an in-memory password lease for at most eight hours, ending sooner on disconnect,
-replacement or shutdown. Existing legacy saved targets remain readable; Connect
+reconnection of that device or shutdown. Existing legacy saved targets remain readable; Connect
 and Disconnect do not rewrite unrelated or legacy configuration. A previously
 saved legacy target can therefore return after restart until deliberately removed.
 

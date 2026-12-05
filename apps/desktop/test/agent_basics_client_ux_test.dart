@@ -62,6 +62,8 @@ class WireFixture {
         'service_instance_id': instance,
         'conversations': true,
         'custom_continuation': true,
+        'breakpoints': true,
+        'undo': true,
         'harness_continuation': false,
         'access_modes': true,
         'context': advanced,

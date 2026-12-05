@@ -1,3 +1,4 @@
+import 'view_menu_helper.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -260,6 +261,11 @@ void main() {
     }
 
     Future<void> nav(String name) async {
+      if (const {'Activity & usage', 'Jobs', 'Handoffs'}.contains(name)) {
+        await openViewDestination(tester, name);
+        await tester.pumpAndSettle();
+        return;
+      }
       final f = find.byKey(ValueKey('nav-$name'));
       if (f.evaluate().isEmpty || f.hitTestable().evaluate().isEmpty) {
         await tester.scrollUntilVisible(f, -200,
@@ -317,7 +323,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Close workspace panel'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Activity & usage'), findsOneWidget);
+    expect(find.widgetWithText(SubmenuButton, 'View'), findsOneWidget);
     await tester.enterText(
         find.byKey(const Key('composer')), 'My retained draft');
     await tester.ensureVisible(find.byTooltip('Voice options'));
@@ -381,10 +387,10 @@ void main() {
       await tester.pumpAndSettle();
       await capture('settings-${i + 1}');
       if (i == 0) {
-        await tester.tap(find.byTooltip('Toggle light / dark theme'));
+        await tester.tap(find.byKey(const Key('workspace-theme-switch')));
         await tester.pumpAndSettle();
         await capture('settings-light');
-        await tester.tap(find.byTooltip('Toggle light / dark theme'));
+        await tester.tap(find.byKey(const Key('workspace-theme-switch')));
         await tester.pumpAndSettle();
       }
     }

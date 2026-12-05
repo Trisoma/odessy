@@ -1,15 +1,20 @@
 import 'package:flutter/material.dart';
+
+import '../../../app/theme.dart';
 import '../../../widgets/pixel_boat.dart';
 import 'device_sidebar.dart';
 
-/// App navigation only. Projects and chats live in the adjacent sidebar.
+/// The five labeled entry points beside the chat and workspace sidebar.
 class AppIconRail extends StatelessWidget {
-  const AppIconRail(
-      {super.key,
-      required this.destinations,
-      required this.onSettings,
-      this.settingsSelected = false,
-      this.navigationFocus});
+  const AppIconRail({
+    super.key,
+    required this.destinations,
+    required this.onSettings,
+    this.settingsSelected = false,
+    this.navigationFocus,
+    this.sidebarButton,
+  });
+  final Widget? sidebarButton;
   final List<SidebarDestination> destinations;
   final VoidCallback onSettings;
   final bool settingsSelected;
@@ -17,54 +22,114 @@ class AppIconRail extends StatelessWidget {
 
   Widget _button(BuildContext context, SidebarDestination item) {
     final focus = navigationFocus?.putIfAbsent(
-        item.label, () => FocusNode(debugLabel: 'Navigation: ${item.label}'));
+      item.label,
+      () => FocusNode(debugLabel: 'Navigation: ${item.label}'),
+    );
+    final label = item.label == 'Assistant' ? 'Chat' : item.label;
+    final theme = Theme.of(context);
+    final actions = theme.extension<VoyageActions>();
+    final selectedStyle = item.selected
+        ? actions?.filled(
+            theme.colorScheme,
+            reduceMotion: MediaQuery.disableAnimationsOf(context),
+          )
+        : null;
     return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: IconButton(
-            key: ValueKey('nav-${item.label}'),
-            focusNode: focus,
-            tooltip: item.label == 'Assistant' ? 'Chat' : item.label,
-            isSelected: item.selected,
-            style: IconButton.styleFrom(
-                backgroundColor: item.selected
-                    ? Theme.of(context).colorScheme.secondaryContainer
-                    : null,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10)),
-                minimumSize: const Size(44, 44)),
-            onPressed: item.onTap == null
-                ? null
-                : () {
-                    focus?.requestFocus();
-                    FocusManager.instance.applyFocusChangesIfNeeded();
-                    item.onTap!();
-                  },
-            icon: Icon(item.icon, size: 21)));
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      child: Semantics(
+        selected: item.selected,
+        child: TextButton(
+          key: ValueKey('nav-${item.label}'),
+          focusNode: focus,
+          style: (selectedStyle ??
+                  TextButton.styleFrom(
+                    foregroundColor: item.selected
+                        ? theme.colorScheme.onSecondaryContainer
+                        : theme.colorScheme.onSurfaceVariant,
+                    backgroundColor: item.selected
+                        ? theme.colorScheme.secondaryContainer
+                        : null,
+                  ))
+              .copyWith(
+            shape: WidgetStatePropertyAll(
+              RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            padding: const WidgetStatePropertyAll(
+              EdgeInsets.symmetric(vertical: 6, horizontal: 1),
+            ),
+            minimumSize: const WidgetStatePropertyAll(
+              Size(double.infinity, 52),
+            ),
+          ),
+          onPressed: item.onTap == null
+              ? null
+              : () {
+                  focus?.requestFocus();
+                  FocusManager.instance.applyFocusChangesIfNeeded();
+                  item.onTap!();
+                },
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (item.label == 'Assistant')
+                Builder(
+                  builder: (context) => ExcludeSemantics(
+                    child: PixelBoat(
+                      size: 20,
+                      color: IconTheme.of(context).color,
+                    ),
+                  ),
+                )
+              else
+                Icon(item.icon, size: 20),
+              const SizedBox(height: 3),
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 10, height: 1.05),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) => SizedBox(
-      key: const Key('app-icon-rail'),
-      width: 56,
-      child: Material(
+        key: const Key('app-icon-rail'),
+        width: 80,
+        child: Material(
           color: Theme.of(context).colorScheme.surfaceContainerLow,
           child: SafeArea(
-              child: Column(children: [
-            const Padding(
-                padding: EdgeInsets.symmetric(vertical: 18),
-                child: PixelBoat(size: 26)),
-            Expanded(
-                child: SingleChildScrollView(
-                    child: Column(children: [
-              for (final item in destinations) _button(context, item),
-            ]))),
-            _button(
-                context,
-                SidebarDestination(
+            child: Column(
+              children: [
+                if (sidebarButton != null) sidebarButton!,
+                const SizedBox(height: 6),
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      children: [
+                        for (final item in destinations) _button(context, item),
+                      ],
+                    ),
+                  ),
+                ),
+                _button(
+                  context,
+                  SidebarDestination(
                     label: 'Settings',
-                    icon: Icons.tune_outlined,
+                    icon: Icons.settings_outlined,
                     selected: settingsSelected,
-                    onTap: onSettings)),
-            const SizedBox(height: 12),
-          ]))));
+                    onTap: onSettings,
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        ),
+      );
 }

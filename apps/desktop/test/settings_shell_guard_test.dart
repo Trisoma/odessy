@@ -178,7 +178,7 @@ void main() {
     await _settings(tester);
     await editLimit(tester, '4');
     await tester.tap(find.byKey(const ValueKey('nav-Settings')).hitTestable());
-    await tester.tap(find.byTooltip('Toggle light / dark theme'));
+    await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
     expect(find.text('Discard unsaved changes?'), findsNothing);
     expect(tester.widget<TextField>(limitField).controller!.text, '4');
@@ -338,20 +338,16 @@ void main() {
     expect(exits, 1);
     await tester.pumpWidget(const SizedBox());
   });
-  testWidgets('narrow drawer cancellation retains settings draft',
+  testWidgets('narrow rail navigation cancellation retains settings draft',
       (tester) async {
     final api = _TrackedApi();
     await _mount(tester, api, size: const Size(720, 1100));
     await _settings(tester);
     await editLimit(tester, '4');
-    await tester.tap(find.byTooltip('Open navigation menu'));
-    await tester.pumpAndSettle();
+    expect(find.byTooltip('Open navigation menu'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('nav-Assistant')).hitTestable());
     await tester.pumpAndSettle();
     await _answer(tester, 'Cancel');
-    final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold).first);
-    scaffold.closeDrawer();
-    await tester.pumpAndSettle();
     expect(tester.widget<TextField>(limitField).controller!.text, '4');
     await tester.pumpWidget(const SizedBox());
   });

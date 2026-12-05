@@ -80,5 +80,10 @@ evals/results/
 # Downloaded speech models and wheels used to pin installer artifacts.
 /.voice-cache/
 
+# Local marketplace source inspection and native validation
+/.verification/
 # Deepseek Harness plugin
 .dsh-meow/
+
+# Local Git worktrees
+/.worktrees/

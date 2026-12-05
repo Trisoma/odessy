@@ -8,7 +8,8 @@ void main() {
     testWidgets('glass clips its filter in $brightness', (tester) async {
       await tester.pumpWidget(MaterialApp(
         theme: odessyTheme(brightness),
-        home: const Scaffold(body: GlassSurface(child: Text('Navigation'))),
+        home: const Scaffold(
+            body: GlassSurface(satin: true, child: Text('Navigation'))),
       ));
       expect(find.byType(BackdropFilter), findsOneWidget);
       expect(
@@ -17,6 +18,14 @@ void main() {
               matching: find.byType(ClipRRect)),
           findsOneWidget);
       expect(find.text('Navigation'), findsOneWidget);
+      final panel = tester.widget<DecoratedBox>(find
+          .descendant(
+              of: find.byType(GlassSurface),
+              matching: find.byType(DecoratedBox))
+          .first);
+      final decoration = panel.decoration as BoxDecoration;
+      expect(decoration.color!.a, lessThan(.4));
+      expect(decoration.gradient, isNotNull);
     });
   }
   for (final mode in ['preference', 'contrast', 'motion']) {
@@ -27,6 +36,7 @@ void main() {
             highContrast: mode == 'contrast',
             disableAnimations: mode == 'motion'),
         child: GlassSurface(
+            satin: true,
             reduceTransparency: mode == 'preference',
             child: const Text('Readable')),
       )));

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../app/theme.dart';
+
 /// Responsive settings rail. Forms and their draft ownership remain feature-owned.
 class SettingsScaffold extends StatelessWidget {
   const SettingsScaffold(
@@ -39,16 +41,10 @@ class SettingsScaffold extends StatelessWidget {
                               child: Text(title,
                                   style: Theme.of(context)
                                       .textTheme
-                                      .headlineMedium
-                                      ?.copyWith(
-                                          fontWeight: FontWeight.w700,
-                                          letterSpacing: -.8))),
+                                      .headlineMedium)),
                           const SizedBox(height: 12),
                           Text(description,
-                              style: TextStyle(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant)),
+                              style: Theme.of(context).voyageSubtitle),
                           const SizedBox(height: 28),
                           child,
                         ]))));

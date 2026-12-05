@@ -30,6 +30,15 @@ Viewing history, a file, a diff or Output grants no write or shell permission.
 Read [history](conversation-history.md), [context](context-memory-retrieval.md)
 and [terminal/checkpoint limits](terminal-checkpoints.md) before enabling effects.
 
+## Switch SSH hosts from Chat
+
+Open the command target beside the composer and choose an existing OpenSSH alias.
+Odessy verifies login and enables command access before offering a new Custom chat.
+The previous chat stays in history. If the switch fails after the old grant is
+revoked, reconnect or explicitly select **This laptop** before opening a new chat.
+Monitoring can be unavailable while login and command access still work. Each SSH
+command still requires explicit approval, and local tools remain available.
+
 ## Settings
 
 All eight groups remain available: General, Models and connections, Speech to

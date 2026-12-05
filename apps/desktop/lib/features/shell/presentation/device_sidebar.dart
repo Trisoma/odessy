@@ -61,16 +61,16 @@ class DeviceSidebar extends StatelessWidget {
   Widget build(BuildContext context) => SafeArea(
           child: Column(children: [
         Padding(
-            padding: const EdgeInsets.fromLTRB(24, 20, 16, 20),
+            padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
             child: Row(children: [
               if (!projectOnly) const PixelBoat(size: 30),
               if (!projectOnly) const SizedBox(width: 9),
               Expanded(
                   child: Text('Odessy',
-                      style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: -.7))),
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleLarge
+                          ?.copyWith(fontSize: 20))),
               if (onSearch != null)
                 IconButton(
                     tooltip: 'Search chats',
@@ -93,6 +93,9 @@ class DeviceSidebar extends StatelessWidget {
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
                           onPressed: onNewSession,
+                          style: TextButton.styleFrom(
+                              foregroundColor:
+                                  Theme.of(context).colorScheme.primary),
                           icon: const Icon(Icons.add, size: 18),
                           label: Text(projectOnly ? 'New chat' : 'New session',
                               style: const TextStyle(fontSize: 14))))),

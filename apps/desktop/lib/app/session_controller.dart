@@ -23,6 +23,29 @@ class DesktopSession extends ChangeNotifier {
   String status = 'Connecting', error = '', route = '';
   bool connected = false, busy = false, stopping = false, _disposed = false;
 
+  bool switchingSshTarget = false;
+  bool _sshTargetChanged = false;
+  final _compatibleSessions = <String>{};
+
+  bool get promptBlocked =>
+      switchingSshTarget ||
+      session?.sshCommandTarget?['execution'] == false ||
+      (session?.sshCommandTargets == null &&
+          _sshTargetChanged &&
+          !_compatibleSessions.contains(session?.id));
+
+  void beginSshTargetChange() {
+    switchingSshTarget = true;
+    _sshTargetChanged = true;
+    _compatibleSessions.clear();
+    _notify();
+  }
+
+  void endSshTargetChange() {
+    switchingSshTarget = false;
+    _notify();
+  }
+
   final _ownedSessions = <String>{};
 
   /// Which engine a *new* session should run. `null` keeps the service's default.
@@ -60,7 +83,25 @@ class DesktopSession extends ChangeNotifier {
   Timer? _retry;
   int get lastEvent =>
       session?.events.fold<int>(0, (n, e) => e.id > n ? e.id : n) ?? 0;
+  final _chatLabels = <String, ({String? conversationId, String title})>{};
+
+  String sessionLabel(String sid) => _chatLabels[sid]?.title ?? 'Chat';
+  String? savedConversationFor(String sid) => _chatLabels[sid]?.conversationId;
+
   void _notify() {
+    final current = session;
+    if (current != null) {
+      final prompts = current.messages.where((m) => m.role == 'user');
+      final text = prompts.isEmpty
+          ? ''
+          : prompts.first.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      _chatLabels[current.id] = (
+        conversationId: current.conversationId,
+        title: text.isEmpty
+            ? 'New chat'
+            : String.fromCharCodes(text.runes.take(80)),
+      );
+    }
     if (!_disposed) notifyListeners();
   }
 
@@ -111,6 +152,7 @@ class DesktopSession extends ChangeNotifier {
       profiles = values;
       profileDetails = {for (final detail in details) detail.name: detail};
       _ownedSessions.add(fresh.id);
+      _compatibleSessions.add(fresh.id);
       session = fresh;
       connected = true;
       status = 'Ready';
@@ -235,7 +277,7 @@ class DesktopSession extends ChangeNotifier {
         stopping ||
         !connected ||
         session == null ||
-        (requireIdle && session!.running)) {
+        (requireIdle && (session!.running || promptBlocked))) {
       return false;
     }
     busy = true;
@@ -410,6 +452,7 @@ class DesktopSession extends ChangeNotifier {
       }
     }
     _ownedSessions.clear();
+    _chatLabels.clear();
     previous.close();
     if (_disposed || transition != _epoch) {
       next.close();
@@ -426,6 +469,7 @@ class DesktopSession extends ChangeNotifier {
   /// Explicitly end this idle session and load a new configuration snapshot.
   Future<void> newSession({bool retainCurrent = false}) async {
     if (_disposed ||
+        switchingSshTarget ||
         busy ||
         stopping ||
         !connected ||

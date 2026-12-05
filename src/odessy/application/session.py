@@ -464,7 +464,12 @@ class SessionController:
         envelope a client receives.
         """
         restored = dict(self._restore) if self._restore else {}
+        ssh_connection = getattr(self, '_ssh_command_connection', None)
+        from odessy.tools.ssh_executor import connections
+        ssh_fleet = getattr(self, '_ssh_command_fleet', False)
         return {'id': self.id, 'selected_profile': self.selected_profile,
+                'ssh_command_target': ssh_connection.public() if ssh_connection else None,
+                **({'ssh_command_targets': [c.public() for c in connections()]} if ssh_fleet else {}),
                 'available_profiles': list(self.profiles),
                 'active_profile': self.active_profile, 'running': self.running,
                 # The model's history belongs to the engine; this is the bounded projection a

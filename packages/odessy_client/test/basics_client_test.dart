@@ -54,6 +54,26 @@ Json mode() => {
       'effective': true
     };
 void main() {
+  test('resume accepts service projection and rejects malformed loose ends',
+      () {
+    final receipt = <String, dynamic>{
+      'version': 1,
+      'conversation_id': cid,
+      'session_id': 'resumed-session',
+      'service_instance_id': 'service-1',
+      'continuation': 'continuable',
+      'unfinished': [
+        {'sequence': 2, 'event_id': 'turn:tool', 'kind': 'tool_call'}
+      ],
+      'open_user': 'Unfinished question'
+    };
+    expect(ResumeReceipt.fromJson(receipt).sessionId, 'resumed-session');
+    expect(() => ResumeReceipt.fromJson({...receipt, 'unfinished': 'bad'}),
+        throwsFormatException);
+    expect(() => ResumeReceipt.fromJson({...receipt, 'open_user': 1}),
+        throwsFormatException);
+  });
+
   test(
       'restore availability is explicit, typed and fails closed for old services',
       () async {
@@ -256,6 +276,8 @@ void main() {
           'version': 1,
           'conversation_id': cid,
           'session_id': 'new-session',
+          'unfinished': [],
+          'open_user': null,
           'service_instance_id': 'service-1',
           'continuation': 'continuable'
         };
