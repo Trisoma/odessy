@@ -687,7 +687,11 @@ class OdessyAgent:
                     "result": initial_observation.result,
                 }, ensure_ascii=False)),
             )
-            context = ConversationContext((*((context.turns) if context else ()), reference))
+            # The reference is appended after the stable prefix, so the count of
+            # messages a later turn renders identically is unaffected by it.
+            context = ConversationContext(
+                (*((context.turns) if context else ()), reference),
+                cache_prefix_end=getattr(context, 'cache_prefix_end', 0))
         metrics = AgentTurnMetrics()
         log: list[LogEntry] = _TurnLog(observer, [LogEntry("user_input", {"text": user_text})])
         if self._stop_requested(stop_event):

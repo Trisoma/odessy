@@ -149,7 +149,9 @@ def test_claude_marks_the_tools_and_system_prompt_cacheable() -> None:
     assert all("cache_control" not in tool for tool in params["tools"][:-1])
     (system,) = params["system"]
     assert system["type"] == "text" and system["cache_control"] == {"type": "ephemeral"}
-    assert "cache_control" not in str(params["messages"])
+    # The question carries the moving breakpoint as well: the follow-up request of a
+    # tool turn re-sends it, and the next turn replays it as history.
+    assert params["messages"][-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
 
 
 def test_claude_caching_can_be_turned_off() -> None:
