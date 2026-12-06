@@ -862,26 +862,22 @@ class _ConversationPageState extends State<ConversationPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (canStopWake)
-                  Semantics(
-                    liveRegion: true,
-                    label: 'Wake listening',
-                    child: IconButton.outlined(
-                      style: _voiceStopButtonStyle,
-                      tooltip: 'Stop wake listening',
-                      onPressed: () => voice.command('disable_wake'),
-                      icon: const Icon(Icons.mic_off_outlined),
-                    ),
+                  _voiceStopAction(
+                    context,
+                    status: 'Wake listening',
+                    caption: 'Stop wake',
+                    tooltip: 'Stop wake listening',
+                    icon: Icons.hearing_outlined,
+                    onPressed: () => voice.command('disable_wake'),
                   ),
                 if (canStopPlayback)
-                  Semantics(
-                    liveRegion: true,
-                    label: 'Audio: speaking',
-                    child: IconButton.outlined(
-                      style: _voiceStopButtonStyle,
-                      tooltip: 'Stop playback',
-                      onPressed: () => voice.command('stop_playback'),
-                      icon: const Icon(Icons.stop),
-                    ),
+                  _voiceStopAction(
+                    context,
+                    status: 'Audio: speaking',
+                    caption: 'Stop playback',
+                    tooltip: 'Stop playback',
+                    icon: Icons.stop,
+                    onPressed: () => voice.command('stop_playback'),
                   ),
               ],
             ),
@@ -892,13 +888,44 @@ class _ConversationPageState extends State<ConversationPage> {
     ]);
   }
 
-  static const _voiceStopButtonStyle = ButtonStyle(
-    padding: WidgetStatePropertyAll(EdgeInsets.zero),
-    minimumSize: WidgetStatePropertyAll(Size.square(28)),
-    iconSize: WidgetStatePropertyAll(12),
-    visualDensity: VisualDensity.standard,
-    tapTargetSize: MaterialTapTargetSize.padded,
-  );
+  Widget _voiceStopAction(
+    BuildContext context, {
+    required String status,
+    required String caption,
+    required String tooltip,
+    required IconData icon,
+    required VoidCallback onPressed,
+  }) =>
+      Semantics(
+        liveRegion: true,
+        label: status,
+        child: Tooltip(
+          message: tooltip,
+          excludeFromSemantics: true,
+          child: TextButton(
+            style: TextButton.styleFrom(
+              textStyle: Theme.of(context).textTheme.bodySmall,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              minimumSize: const Size(0, 28),
+              visualDensity: VisualDensity.standard,
+              tapTargetSize: MaterialTapTargetSize.padded,
+            ),
+            onPressed: onPressed,
+            child: Semantics(
+              label: tooltip,
+              excludeSemantics: true,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 12),
+                  const SizedBox(width: 4),
+                  Text(caption),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
 
   String _accessLabel(AccessMode mode) => switch (mode) {
         AccessMode.ask => 'Ask every time',

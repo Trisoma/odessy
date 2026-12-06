@@ -651,8 +651,6 @@ void main() {
       expect(find.descendant(of: status, matching: actions), findsOneWidget);
       expect(find.text('Wake listening'), findsNothing);
       expect(find.text('Audio: speaking'), findsNothing);
-      expect(find.text('Stop wake listening'), findsNothing);
-      expect(find.text('Stop playback'), findsNothing);
 
       final semantics = tester.ensureSemantics();
       try {
@@ -661,19 +659,19 @@ void main() {
         final actionBounds = tester.getRect(actions);
         expect(actionBounds.left, greaterThanOrEqualTo(bounds.left));
         expect(actionBounds.right, lessThanOrEqualTo(bounds.right));
-        for (final (label, glyph) in [
-          ('Stop wake listening', Icons.mic_off_outlined),
-          ('Stop playback', Icons.stop),
+        for (final (caption, tooltip, glyph) in [
+          ('Stop wake', 'Stop wake listening', Icons.hearing_outlined),
+          ('Stop playback', 'Stop playback', Icons.stop),
         ]) {
           final button = find.descendant(
             of: actions,
-            matching: find.widgetWithIcon(IconButton, glyph),
+            matching: find.widgetWithText(TextButton, caption),
           );
-          expect(tester.widget<IconButton>(button).tooltip, label);
+          expect(find.byTooltip(tooltip), findsOneWidget);
           expect(tester.getSize(find.byIcon(glyph)), const Size.square(12));
-          expect(tester.getSize(button), const Size.square(48));
+          expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(48));
           expect(tester.getCenter(button).dy, actionBounds.center.dy);
-          expect(tester.getSemantics(button).getSemanticsData().tooltip, label);
+          expect(tester.getSemantics(button).getSemanticsData().label, tooltip);
         }
         if (width == 800) {
           expect(
