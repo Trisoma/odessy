@@ -117,7 +117,7 @@ def restored_runtime_selection(runtime_selection, record):
 
 async def create_controller(*, workspace=None, model=None, backend=None, use_fake_model=False,
                             selected_profile=None, interactive=False, turn_lock=None,
-                            mode="text", durable=True, restore=None, runtime_selection=None):
+                            mode="text", durable=True, restore=None, runtime_selection=None, simulated_fleet=None):
     """``mode`` sets the per-turn model-call default: ``voice`` for spoken turns,
     ``text`` (the default) for typed turns and the session API.
 
@@ -271,6 +271,12 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
                 service, jobs, runs, grants=grants, plan_runs=plan_runs)))
         from odessy.interaction.tools import build_interaction_server
         servers = (*servers, ExecutionTarget(build_interaction_server(lambda: controller.interactions)))
+        if simulated_fleet is not None:
+            from odessy.devices.simulated import DeviceFleetServer
+            device_server = DeviceFleetServer(simulated_fleet, lambda: controller.id,
+                                               lambda kind, data: controller.emit(kind, data),
+                                               conversation_id=lambda: getattr(controller, "_conversation_id", None))
+            servers = (*servers, ExecutionTarget(device_server))
         names = []
         for target in servers:
             server = target.server if isinstance(target, ExecutionTarget) else target
