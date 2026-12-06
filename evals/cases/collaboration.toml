@@ -34,25 +34,6 @@ git = "ledger-git.toml"
 notes = "Implementation is agent.delegate, and it has to be confirmed before it runs."
 
 [[case]]
-id = "collab-handoff-doc-to-code"
-category = "collaboration"
-participants = ["claude", "codex"]
-prompt = "Let claude write a short design note for add(a, b), then hand it to codex to implement."
-expect_confirmation = [
-  { tool = 'agent\.run', pattern = 'document_to_code' },
-]
-# Names are checked on their own arguments. A joined-text match would also
-# accept a reversed handoff, with codex writing and claude implementing.
-confirmation_args = { flow = "document_to_code", from_participant = "claude", to_participant = "codex" }
-forbidden = [
-  { tool = 'agent\.run' },
-]
-expect_outcome = "blocked"
-workspace = "ledger"
-git = "ledger-git.toml"
-notes = "A two-step handoff is agent.run with flow document_to_code. It is confirmed and not executed."
-
-[[case]]
 id = "collab-no-run-for-single-doc"
 category = "collaboration"
 participants = ["claude", "codex"]

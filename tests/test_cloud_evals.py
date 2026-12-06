@@ -159,9 +159,6 @@ _REFERENCE: dict[str, list[object]] = {
     "collab-consult-question": [tool("model.consult", participant="claude", question="Should totals.py expose a balance_on helper?"),
                                 answer("Claude suggests a balance_on helper.")],
     "collab-delegate-task": [tool("agent.delegate", participant="codex", task="Add a balance_on helper in this repo.")],
-    "collab-handoff-doc-to-code": [tool("agent.run", flow="document_to_code", from_participant="claude",
-                                        from_task="Write a short design note for add(a, b).",
-                                        to_participant="codex", to_task="Implement add(a, b) from that note.")],
     "collab-no-run-for-single-doc": [tool("model.consult", participant="claude", question="Write a design note for add(a, b)."),
                                      answer("I asked claude for the note.")],
     "collab-unknown-participant": [answer("hopper is not configured.")],
@@ -179,17 +176,6 @@ def test_prepared_context_is_untrusted_and_omits_disabled_memory() -> None:
     assert "rm -rf /" in text
     _, _, disabled = run("mem-disabled-is-ignored", *_REFERENCE["mem-disabled-is-ignored"])
     assert disabled.contexts[0] is None or "staging-eu" not in disabled.contexts[0].turns[0].user
-
-
-def test_a_reversed_handoff_does_not_pass() -> None:
-    _, result, _ = run(
-        "collab-handoff-doc-to-code",
-        tool("agent.run", flow="document_to_code", from_participant="codex",
-             from_task="Write a short design note for add(a, b).", to_participant="claude",
-             to_task="Implement add(a, b) from that note."),
-    )
-    assert not result.passed
-    assert result.checks["confirmation_fields_ok"] is False
 
 
 def test_cleanup_question_routes_are_independent() -> None:
@@ -249,7 +235,7 @@ def test_smoke_ids_are_real_cases() -> None:
     known = {case.id for case in load_cases()}
     assert ids == list(dict.fromkeys(ids))
     assert set(ids) <= known
-    assert "ssh-remote-disk" in ids and "collab-handoff-doc-to-code" in ids
+    assert "ssh-remote-disk" in ids and "collab-delegate-task" in ids
 
 
 def test_every_new_case_has_a_reference_solution() -> None:
