@@ -807,87 +807,126 @@ class _ConversationPageState extends State<ConversationPage> {
       const SizedBox(height: 8),
       if (c.route.isNotEmpty && !narrow)
         Text(c.route, style: Theme.of(context).textTheme.bodySmall),
-      Wrap(spacing: 16, runSpacing: 4, children: [
-        Text(c.status,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: switch (c.status) {
-                'Ready' ||
-                'Reconnected' when c.connected && c.error.isEmpty =>
-                  theme.voyageSuccess,
-                'Working' => theme.voyagePrimaryText,
-                'Waiting for you' => theme.voyageHighlight,
-                'Failed' || 'Offline' => scheme.error,
-                _ => scheme.onSurfaceVariant,
-              },
-              fontWeight: FontWeight.w600,
-              fontVariations: const [FontVariation.weight(600)],
-            )),
-        if (c.session?.activeProfile case final String profile when running)
-          Text('Active model: $profile',
-              style: Theme.of(context).textTheme.bodySmall),
-        if (!narrow)
-          Text(
-              running
-                  ? 'Stop does not undo completed actions.'
-                  : 'Enter to send · Shift+Enter for a new line',
-              style: Theme.of(context).textTheme.bodySmall),
-        if (c.api.isDemo)
-          Text('Demo · no model or tool executes',
-              style: Theme.of(context).textTheme.bodySmall),
-        if (voice.snapshot?.mode == 'wake')
-          Semantics(
-              liveRegion: true,
-              child: Text('Wake listening',
-                  style: Theme.of(context).textTheme.bodySmall)),
-        if (const {
-          'preparing',
-          'recording',
-          'transcribing',
-          'speaking',
-          'cancelling'
-        }.contains(voice.snapshot?.state))
-          Semantics(
-              liveRegion: true,
-              child: Text('Audio: ${voice.snapshot!.state}',
-                  style: Theme.of(context).textTheme.bodySmall)),
-      ]),
-      if (canStopWake || canStopPlayback)
-        Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Wrap(
-            key: const Key('composer-voice-actions'),
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              if (canStopWake)
-                OutlinedButton.icon(
-                  style: _voiceStopButtonStyle,
-                  onPressed: () => voice.command('disable_wake'),
-                  icon: const Icon(Icons.mic_off_outlined),
-                  label: const Text('Stop wake listening'),
-                ),
-              if (canStopPlayback)
-                OutlinedButton.icon(
-                  style: _voiceStopButtonStyle,
-                  onPressed: () => voice.command('stop_playback'),
-                  icon: const Icon(Icons.stop),
-                  label: const Text('Stop playback'),
-                ),
-            ],
-          ),
-        ),
+      Wrap(
+        key: const Key('composer-status'),
+        spacing: 14,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(c.status,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: switch (c.status) {
+                  'Ready' ||
+                  'Reconnected' when c.connected && c.error.isEmpty =>
+                    theme.voyageSuccess,
+                  'Working' => theme.voyagePrimaryText,
+                  'Waiting for you' => theme.voyageHighlight,
+                  'Failed' || 'Offline' => scheme.error,
+                  _ => scheme.onSurfaceVariant,
+                },
+                fontWeight: FontWeight.w600,
+                fontVariations: const [FontVariation.weight(600)],
+              )),
+          if (c.session?.activeProfile case final String profile when running)
+            Text('Active model: $profile',
+                style: Theme.of(context).textTheme.bodySmall),
+          if (!narrow)
+            Text(
+                running
+                    ? 'Stop does not undo completed actions.'
+                    : 'Enter to send · Shift+Enter for a new line',
+                style: Theme.of(context).textTheme.bodySmall),
+          if (c.api.isDemo)
+            Text('Demo · no model or tool executes',
+                style: Theme.of(context).textTheme.bodySmall),
+          if (!canStopWake && voice.snapshot?.mode == 'wake')
+            Semantics(
+                liveRegion: true,
+                child: Text('Wake listening',
+                    style: Theme.of(context).textTheme.bodySmall)),
+          if (!canStopPlayback &&
+              const {
+                'preparing',
+                'recording',
+                'transcribing',
+                'speaking',
+                'cancelling'
+              }.contains(voice.snapshot?.state))
+            Semantics(
+                liveRegion: true,
+                child: Text('Audio: ${voice.snapshot!.state}',
+                    style: Theme.of(context).textTheme.bodySmall)),
+          if (canStopWake || canStopPlayback)
+            Row(
+              key: const Key('composer-voice-actions'),
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (canStopWake)
+                  _voiceStopAction(
+                    context,
+                    status: 'Wake listening',
+                    caption: 'Stop wake',
+                    tooltip: 'Stop wake listening',
+                    icon: Icons.hearing_outlined,
+                    onPressed: () => voice.command('disable_wake'),
+                  ),
+                if (canStopWake && canStopPlayback) const SizedBox(width: 4),
+                if (canStopPlayback)
+                  _voiceStopAction(
+                    context,
+                    status: 'Audio: speaking',
+                    caption: 'Stop playback',
+                    tooltip: 'Stop playback',
+                    icon: Icons.stop,
+                    onPressed: () => voice.command('stop_playback'),
+                  ),
+              ],
+            ),
+        ],
+      ),
       if (voice.error.isNotEmpty)
         Semantics(liveRegion: true, child: Text(voice.error)),
     ]);
   }
 
-  static const _voiceStopButtonStyle = ButtonStyle(
-    padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 10)),
-    minimumSize: WidgetStatePropertyAll(Size(0, 30)),
-    iconSize: WidgetStatePropertyAll(12),
-    visualDensity: VisualDensity.standard,
-    tapTargetSize: MaterialTapTargetSize.padded,
-  );
+  Widget _voiceStopAction(
+    BuildContext context, {
+    required String status,
+    required String caption,
+    required String tooltip,
+    required IconData icon,
+    required VoidCallback onPressed,
+  }) =>
+      Semantics(
+        liveRegion: true,
+        label: status,
+        child: Tooltip(
+          message: tooltip,
+          excludeFromSemantics: true,
+          child: OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              textStyle: Theme.of(context).textTheme.bodySmall,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              minimumSize: const Size(0, 28),
+              visualDensity: VisualDensity.standard,
+              tapTargetSize: MaterialTapTargetSize.padded,
+            ),
+            onPressed: onPressed,
+            child: Semantics(
+              label: tooltip,
+              excludeSemantics: true,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 12),
+                  const SizedBox(width: 4),
+                  Text(caption),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
 
   String _accessLabel(AccessMode mode) => switch (mode) {
         AccessMode.ask => 'Ask every time',
