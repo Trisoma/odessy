@@ -45,6 +45,11 @@ COLLABORATION_SCHEMAS: dict[str, dict[str, Any]] = {
 
 }
 
+DEVICE_SCHEMAS: dict[str, dict[str, Any]] = {
+    "device.image": {"properties": {"device_id": {"type": "string"}}, "required": ["device_id"]},
+    "device.status": {"properties": {"device_id": {"type": "string"}}, "required": ["device_id"]},
+}
+
 TOOL_REQUEST_SCHEMAS: dict[str, dict[str, Any]] = {
     "ssh.run": {
         "properties": {"command": {"type": "string"}, "target": {"type": "string", "optional": True}, "timeout": {"type": "integer", "optional": True}},
@@ -205,7 +210,7 @@ def render_tool_contracts() -> str:
     ]
     for name in model_tool_names():
         lines.append(f"{name}:")
-        lines.append(_render_tool_request_shape(name, (TOOL_REQUEST_SCHEMAS | COLLABORATION_SCHEMAS | INTERACTION_SCHEMAS)[name]))
+        lines.append(_render_tool_request_shape(name, (TOOL_REQUEST_SCHEMAS | COLLABORATION_SCHEMAS | INTERACTION_SCHEMAS | DEVICE_SCHEMAS)[name]))
     for tool in external_tools():
         lines.append(f"{tool.public_name} (third-party tool from the {tool.server.name} server):")
         lines.append(
@@ -215,7 +220,7 @@ def render_tool_contracts() -> str:
 
 
 def render_tool_contract(name: str) -> str:
-    schema = (TOOL_REQUEST_SCHEMAS | COLLABORATION_SCHEMAS | INTERACTION_SCHEMAS).get(name)
+    schema = (TOOL_REQUEST_SCHEMAS | COLLABORATION_SCHEMAS | INTERACTION_SCHEMAS | DEVICE_SCHEMAS).get(name)
     if schema is None:
         raise ValueError(f"Unknown tool contract requested: {name}")
     if not tool_is_available(name):
@@ -333,7 +338,7 @@ def build_openai_tools(names: list[str] | None = None) -> list[dict[str, Any]]:
             continue
         if not tool_is_available(name):
             continue
-        schema = (TOOL_REQUEST_SCHEMAS | COLLABORATION_SCHEMAS | INTERACTION_SCHEMAS).get(name)
+        schema = (TOOL_REQUEST_SCHEMAS | COLLABORATION_SCHEMAS | INTERACTION_SCHEMAS | DEVICE_SCHEMAS).get(name)
         if schema is None:
             continue
         tools.append(_to_openai_tool(name, schema))
@@ -363,7 +368,7 @@ def validate_tool_arguments(name: str, arguments: dict[str, Any]) -> None:
     if external is not None:
         _validate_external_arguments(name, external.input_schema, arguments)
         return
-    schema = (TOOL_REQUEST_SCHEMAS | COLLABORATION_SCHEMAS | INTERACTION_SCHEMAS).get(name)
+    schema = (TOOL_REQUEST_SCHEMAS | COLLABORATION_SCHEMAS | INTERACTION_SCHEMAS | DEVICE_SCHEMAS).get(name)
     if schema is None:
         raise ValueError(f"Unknown tool requested by model: {name}")
     if not isinstance(arguments, dict):

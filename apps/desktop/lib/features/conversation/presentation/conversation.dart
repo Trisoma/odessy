@@ -14,6 +14,7 @@ import 'message_content.dart';
 import 'message_time.dart';
 import 'composer_context_bar.dart';
 import 'conversation_activity_wave.dart';
+import 'device_progress.dart';
 import '../../workspaces/controllers/workspace_inspector_controller.dart';
 
 enum _SessionAction { details, refresh }
@@ -340,6 +341,7 @@ class _ConversationPageState extends State<ConversationPage> {
         _connectionNotice(context),
       if (_showWelcome) _welcome(context, height),
       ..._messageEntries(context),
+      if (s != null) _content(DeviceProgress(events: s.events)),
       for (final entry in s?.pending ?? [])
         _content(InteractionCard(
             key: ValueKey(entry['id']),

@@ -106,12 +106,14 @@ class BreakpointService:
         request_grant: Callable[[str, Mapping[str, Any]], Any] | None = None,
         clock: Callable[[], str] | None = None,
         check_owner: Callable[[str, str | None], None] | None = None,
+        on_undo: Callable[[str, Mapping[str, Any]], None] | None = None,
     ) -> None:
         self.store = store
         self.checkpoints = checkpoints
         self.request_grant = request_grant
         self._clock = clock or utc_now
         self._check_owner = check_owner or (lambda cid, sid: None)
+        self._on_undo = on_undo
 
     # -- recording -------------------------------------------------------
 
@@ -334,6 +336,11 @@ class BreakpointService:
                                       {'safety_checkpoint_id': receipts['safety_checkpoint_id'],
                                        'restored_files': rollback['files']}) from None
             raise
+        if self._on_undo is not None:
+            try:
+                self._on_undo(cid, event['payload'])
+            except Exception:
+                pass  # Undo is already durable; downstream cache sync is best-effort.
         return {'version': 1, 'conversation_id': cid, 'undo_id': payload['id'],
                 'undo_of': payload['undo_of'], 'breakpoint_id': breakpoint_id,
                 'invalidates_through_sequence': payload['invalidates_through_sequence'],
@@ -388,9 +395,10 @@ class BreakpointService:
 def build_service(store: ConversationStore, *, checkpoints: Any | None = None,
                   request_grant: Callable[[str, Mapping[str, Any]], Any] | None = None,
                   clock: Callable[[], str] | None = None,
-                  check_owner: Callable[[str, str | None], None] | None = None) -> BreakpointService:
+                  check_owner: Callable[[str, str | None], None] | None = None,
+                  on_undo: Callable[[str, Mapping[str, Any]], None] | None = None) -> BreakpointService:
     return BreakpointService(store, checkpoints=checkpoints, request_grant=request_grant,
-                             clock=clock, check_owner=check_owner)
+                             clock=clock, check_owner=check_owner, on_undo=on_undo)
 
 class BreakpointHook:
     """Per-live-session adapter the runtime agent loop calls at dispatch points.

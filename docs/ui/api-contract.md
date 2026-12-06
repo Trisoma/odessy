@@ -378,3 +378,22 @@ active profile projection, including each managed bundle's enabled state.
 Changes affect newly opened Harness sessions; running sessions retain their
 loaded bundles. Missing capability remains visibly unavailable in demo/offline
 mode. See [Plugins](../plugins.md) for the current supported bundle and limits.
+
+
+## Opt-in simulated device job lifecycle
+
+When an explicitly composed `device_jobs` service is supplied to `create_app`,
+GET `/v1/sessions/{sid}/device-jobs/{job_id}` returns its persisted identity,
+state, dispatch/cancellation flags, reason, result and optional artifact reference.
+POST the same path plus `/cancel` to request cancellation for that exact job and
+session. Repeated requests are safe; only original-device confirmation establishes
+post-dispatch cancellation. A loss of contact reports `unconfirmed`, never an
+invented stop or automatic retry.
+
+The reference contains `artifact_id`, `job_id`, `media_type` and `byte_size`.
+GET the job path plus `/artifacts/{artifact_id}` to retrieve its bounded PNG bytes.
+The existing bearer middleware and live session ownership apply to every route;
+wrong-session reads/cancels return 404. There is no device submit, approval,
+transport-report or image-upload HTTP endpoint. The routes are absent by default.
+See [the lifecycle contract](../devices/job-lifecycle.md) for state transitions,
+simulator commands, limits and the pending Dec 5 chat integration seam.
