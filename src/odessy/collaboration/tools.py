@@ -45,9 +45,10 @@ def build_collaboration_server(service, jobs=None, *, grants=None, brief_provide
                            approval: str = "") -> dict[str, object]:
             # OdessyAgent asked its confirmation channel and issued `approval`. The
             # model cannot supply it: the tool contracts do not list the argument.
+            authorized = approved("agent.delegate", approval)
             effective_task = brief_provider(task) if callable(brief_provider) else task
             return await jobs.submit(participant, effective_task, mode=mode, workspace=workspace or None,
-                                     approved=approved("agent.delegate", approval))
+                                     approved=authorized)
 
         @server.tool(name="agent.job_status")
         async def status(job_id: str) -> dict[str, object]:
