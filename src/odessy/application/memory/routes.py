@@ -64,8 +64,17 @@ def register(app, dependencies, *, service: MemoryService) -> None:
                           conversation_id=data.get('conversation_id'))
 
     @app.post('/v1/projects/{project_id}/memory/candidates/{candidate_id}/approve')
-    async def approve_candidate(project_id: str, candidate_id: str):
-        return await call(service.approve, project_id, candidate_id)
+    async def approve_candidate(project_id: str, candidate_id: str, request: Request):
+        raw = await request.body()
+        mode = 'create'
+        if raw.strip():
+            data = await json_body(request)
+            try:
+                only(data, {'mode'})
+            except Invalid as exc:
+                raise fail(exc) from None
+            mode = data.get('mode', 'create')
+        return await call(service.approve, project_id, candidate_id, mode=mode)
 
     @app.post('/v1/projects/{project_id}/memory/candidates/{candidate_id}/reject')
     async def reject_candidate(project_id: str, candidate_id: str):
