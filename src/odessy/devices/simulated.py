@@ -69,11 +69,11 @@ class DeviceFleetServer:
                 'generation': device.generation, 'session_id': self.session_id(), 'simulated': True}
 
     async def list_tools(self):
-        from odessy.tools.tool_contracts import TOOL_REQUEST_SCHEMAS
+        from odessy.tools.tool_contracts import DEVICE_SCHEMAS
         devices = ', '.join(f'{d.alias} = {d.id}' for d in self.fleet.devices.values())
         return [SimpleNamespace(name=name,
             description=f'{name} on a simulated device after exact-target approval. {devices}',
-            inputSchema=TOOL_REQUEST_SCHEMAS[name]) for name in OPERATIONS]
+            inputSchema=DEVICE_SCHEMAS[name]) for name in OPERATIONS]
 
     async def call_tool(self, name, arguments, *, before_dispatch=None):
         if name not in OPERATIONS:

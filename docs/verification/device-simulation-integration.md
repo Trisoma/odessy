@@ -1,6 +1,7 @@
 # Combined simulated device workflow
 
-Branch: `feat/device-simulation-integration`. Base: `a4c2c17`.
+Branch: `feat/device-simulation-integration`. Original base: `a4c2c17`.
+Updated with `develop` at `05d945f` during CI correction.
 
 The chat adapter now admits approved operations into the persistent job service.
 Atlas and Nova share that service for status checks, cancellation, timeout,
@@ -109,6 +110,28 @@ the same saved conversation is also denied the original session's PNG.
 
 This qualifies the deterministic simulated preview. It does not establish live
 custom-model runtime restoration. The normal runtime's refusal and durable-session
-regression tests are preserved. Hosted CI remains with the maintainer; it was not
-awaited. Native desktop acceptance, live providers, SSH hosts, the Pi, installed
+regression tests are preserved. The original handoff did not await hosted CI. Its failures and corrective
+checks are recorded below. Native desktop acceptance, live providers, SSH hosts, the Pi, installed
 Odessy and the installer remain untested and untouched by this integration.
+
+
+## CI correction, December 6
+
+Hosted Python jobs failed because the opt-in simulator added `device.status` and
+`device.image` to the default tool schemas. The evaluation recorder requires a
+handler for every default tool, and ordinary model-tool contracts exclude
+simulator operations. A local two-test reproduction failed for both reasons.
+
+Device schemas now live beside the other optional schemas. Scoped simulator
+sessions still render and validate them, and the device server advertises the
+same argument contracts. A regression test checks their absence from ordinary
+sessions, presence inside the device scope, required arguments and scope cleanup.
+The existing evaluation recorder and default-tool assertions remain unchanged.
+The focused regression run passed 111 tests with one opt-in skip.
+
+The strict Sphinx HTML build passed after adding the device lifecycle guide to
+the project navigation. Desktop contract validation passed for 112 settings.
+The branch incorporates `develop` at `05d945f` without conflicts.
+
+After updating from `develop`, the combined device, approval, conversation and
+durable-session regression suite passed **234 tests, no skips**.

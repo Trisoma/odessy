@@ -81,3 +81,29 @@ def test_adapter_requires_authority_callback():
             await DeviceFleetServer(fleet, lambda: 'a').call_tool('device.status', {'device_id': 'sim-atlas-001'})
         assert not fleet.jobs
     asyncio.run(run())
+
+
+def test_simulator_contracts_are_scoped_to_the_mounted_device_server():
+    from odessy.config.deployment import model_tool_names
+    from odessy.tools.tool_contracts import (
+        DEVICE_SCHEMAS, TOOL_REQUEST_SCHEMAS, build_openai_tools,
+        render_tool_contracts, validate_tool_arguments,
+    )
+
+    names = {'device.status', 'device.image'}
+    assert not names.intersection(TOOL_REQUEST_SCHEMAS)
+    assert not names.intersection(model_tool_names())
+    assert not names.intersection(t['function']['name'] for t in build_openai_tools())
+    server = DeviceFleetServer(SimulatedFleet(), lambda: 'chat-a')
+    tools = asyncio.run(server.list_tools())
+    assert {tool.name for tool in tools} == names
+    with model_tool_scope(names):
+        assert set(model_tool_names()) == names
+        assert {t['function']['name'] for t in build_openai_tools()} == names
+        assert all(name + ':' in render_tool_contracts() for name in names)
+        for tool in tools:
+            assert tool.inputSchema == DEVICE_SCHEMAS[tool.name]
+            validate_tool_arguments(tool.name, {'device_id': 'sim-atlas-001'})
+            with pytest.raises(ValueError):
+                validate_tool_arguments(tool.name, {})
+    assert not names.intersection(model_tool_names())
