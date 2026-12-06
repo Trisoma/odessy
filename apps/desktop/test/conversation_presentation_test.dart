@@ -591,9 +591,9 @@ void main() {
     api.state = 'speaking';
     await voice.refresh();
     await tester.pump();
-    expect(find.text('Audio: speaking'), findsOneWidget);
-    expect(find.text('Stop playback'), findsOneWidget);
-    await tester.tap(find.text('Stop playback'));
+    expect(find.text('Audio: speaking'), findsNothing);
+    expect(find.byTooltip('Stop playback'), findsOneWidget);
+    await tester.tap(find.byTooltip('Stop playback'));
     await tester.pumpAndSettle();
     expect(api.commands, contains('stop_playback'));
     expect(tester.takeException(), isNull);
@@ -616,19 +616,20 @@ void main() {
     await mountConversation(tester, c,
         body: ConversationPage(controller: c, voice: voice));
     expect(find.text('Check voice availability'), findsNothing);
-    expect(find.text('Wake listening'), findsOneWidget);
-    expect(find.text('Stop wake listening'), findsOneWidget);
-    await tester.tap(find.text('Stop wake listening'));
+    expect(find.text('Wake listening'), findsNothing);
+    expect(find.byTooltip('Stop wake listening'), findsOneWidget);
+    await tester.tap(find.byTooltip('Stop wake listening'));
     await tester.pumpAndSettle();
     expect(api.commands, contains('disable_wake'));
   });
 
-  for (final (width, scale, sideBySide) in [
-    (800.0, 1.0, true),
-    (360.0, 1.6, false)
-  ]) {
-    testWidgets('simultaneous voice actions stay grouped at $width ($scale×)',
+  for (final (width, scale) in [(800.0, 1.0), (360.0, 1.6)]) {
+    testWidgets(
+        'voice stop icons share the composer status row at $width ($scale×)',
         (tester) async {
+      await (FontLoader('OdessyJakarta')
+            ..addFont(rootBundle.load('assets/fonts/plus-jakarta-sans.ttf')))
+          .load();
       final api = AudioApi()..state = 'speaking';
       final c = DesktopSession(api);
       addTearDown(c.dispose);
@@ -645,37 +646,41 @@ void main() {
           size: Size(width, 900),
           scale: scale,
           body: ConversationPage(controller: c, voice: voice));
-      final row = find.byKey(const Key('composer-voice-actions'));
-      final wake = find.widgetWithText(OutlinedButton, 'Stop wake listening');
-      final playback = find.widgetWithText(OutlinedButton, 'Stop playback');
-      expect(find.descendant(of: row, matching: wake), findsOneWidget);
-      expect(find.descendant(of: row, matching: playback), findsOneWidget);
-      final bounds = tester.getRect(row);
-      final wakeBounds = tester.getRect(wake);
-      final playbackBounds = tester.getRect(playback);
-      for (final (button, glyph) in [
-        (wake, Icons.mic_off_outlined),
-        (playback, Icons.stop),
-      ]) {
-        final icon = find.descendant(of: button, matching: find.byIcon(glyph));
-        final pill =
-            find.descendant(of: button, matching: find.byType(Material));
-        expect(tester.getSize(icon), const Size.square(12));
-        expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
-        if (scale == 1) {
-          expect(tester.getSize(pill).height, 30);
+      final status = find.byKey(const Key('composer-status'));
+      final actions = find.byKey(const Key('composer-voice-actions'));
+      expect(find.descendant(of: status, matching: actions), findsOneWidget);
+      expect(find.text('Wake listening'), findsNothing);
+      expect(find.text('Audio: speaking'), findsNothing);
+      expect(find.text('Stop wake listening'), findsNothing);
+      expect(find.text('Stop playback'), findsNothing);
+
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pump();
+        final bounds = tester.getRect(status);
+        final actionBounds = tester.getRect(actions);
+        expect(actionBounds.left, greaterThanOrEqualTo(bounds.left));
+        expect(actionBounds.right, lessThanOrEqualTo(bounds.right));
+        for (final (label, glyph) in [
+          ('Stop wake listening', Icons.mic_off_outlined),
+          ('Stop playback', Icons.stop),
+        ]) {
+          final button = find.descendant(
+            of: actions,
+            matching: find.widgetWithIcon(IconButton, glyph),
+          );
+          expect(tester.widget<IconButton>(button).tooltip, label);
+          expect(tester.getSize(find.byIcon(glyph)), const Size.square(12));
+          expect(tester.getSize(button), const Size.square(48));
+          expect(tester.getCenter(button).dy, actionBounds.center.dy);
+          expect(tester.getSemantics(button).getSemanticsData().tooltip, label);
         }
-      }
-      expect(bounds.top,
-          greaterThan(tester.getRect(find.text('Audio: speaking')).bottom));
-      expect(wakeBounds.left, greaterThanOrEqualTo(bounds.left));
-      expect(playbackBounds.right, lessThanOrEqualTo(bounds.right));
-      if (sideBySide) {
-        expect(wakeBounds.center.dy, playbackBounds.center.dy);
-        expect(wakeBounds.right, lessThan(playbackBounds.left));
-      } else {
-        expect(wakeBounds.bottom, lessThan(playbackBounds.top));
-        expect(wakeBounds.left, playbackBounds.left);
+        if (width == 800) {
+          expect(
+              tester.getCenter(find.text('Ready')).dy, actionBounds.center.dy);
+        }
+      } finally {
+        semantics.dispose();
       }
       expect(tester.takeException(), isNull);
     });
