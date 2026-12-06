@@ -20,6 +20,7 @@ from odessy.models.usage import Pricing
 CONFIG_ENV = 'ODESSY_COLLABORATION_FILE'
 _NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z')
 _ADAPTERS = {'cloud', 'ollama', 'lfm', 'codex', 'claude_code', 'custom_agent', 'auto'}
+_COST_TIERS = {'low', 'medium', 'high'}
 
 
 def _text(value, name, limit=4096):
@@ -53,6 +54,8 @@ class ParticipantProfile:
     host: str = 'local'
     capabilities: tuple[str, ...] = ('consult',)
     roles: tuple[str, ...] = ()
+    strengths: tuple[str, ...] = ()
+    cost_tier: str = 'medium'
     command: tuple[str, ...] = ()
     workspace: str = ''
     allowed_modes: tuple[str, ...] = ('advice',)
@@ -77,12 +80,14 @@ class ParticipantProfile:
                 raise ValueError('endpoint must be an HTTP URL without credentials, query, or fragment')
         if not self.host.strip():
             raise ValueError('host must not be empty')
-        for name in ('capabilities', 'roles', 'command', 'allowed_modes'):
+        if not isinstance(self.cost_tier, str) or self.cost_tier not in _COST_TIERS:
+            raise ValueError('cost_tier must be low, medium, or high')
+        for name in ('capabilities', 'roles', 'strengths', 'command', 'allowed_modes'):
             values = _strings(getattr(self, name), name)
             if name != 'command' and any(not _NAME.fullmatch(value) for value in values):
                 raise ValueError(f'invalid {name} name')
-            if name == 'roles' and len(values) > 32:
-                raise ValueError('a participant may declare at most 32 roles')
+            if name in ('roles', 'strengths') and len(values) > 32:
+                raise ValueError(f'a participant may declare at most 32 {name}')
             object.__setattr__(self, name, values)
         _count(self.timeout, 'timeout', 1, 3600)
         _count(self.max_tokens, 'max_tokens', 1, 1_000_000)
