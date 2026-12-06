@@ -623,6 +623,64 @@ void main() {
     expect(api.commands, contains('disable_wake'));
   });
 
+  for (final (width, scale, sideBySide) in [
+    (800.0, 1.0, true),
+    (360.0, 1.6, false)
+  ]) {
+    testWidgets('simultaneous voice actions stay grouped at $width ($scale×)',
+        (tester) async {
+      final api = AudioApi()..state = 'speaking';
+      final c = DesktopSession(api);
+      addTearDown(c.dispose);
+      await c.start();
+      final voice = VoiceController(c);
+      addTearDown(voice.dispose);
+      await voice.refresh();
+      voice.snapshot = VoiceSnapshot.fromJson({
+        'supported': true,
+        'state': 'speaking',
+        'mode': 'wake',
+      });
+      await mountConversation(tester, c,
+          size: Size(width, 900),
+          scale: scale,
+          body: ConversationPage(controller: c, voice: voice));
+      final row = find.byKey(const Key('composer-voice-actions'));
+      final wake = find.widgetWithText(OutlinedButton, 'Stop wake listening');
+      final playback = find.widgetWithText(OutlinedButton, 'Stop playback');
+      expect(find.descendant(of: row, matching: wake), findsOneWidget);
+      expect(find.descendant(of: row, matching: playback), findsOneWidget);
+      final bounds = tester.getRect(row);
+      final wakeBounds = tester.getRect(wake);
+      final playbackBounds = tester.getRect(playback);
+      for (final (button, glyph) in [
+        (wake, Icons.mic_off_outlined),
+        (playback, Icons.stop),
+      ]) {
+        final icon = find.descendant(of: button, matching: find.byIcon(glyph));
+        final pill =
+            find.descendant(of: button, matching: find.byType(Material));
+        expect(tester.getSize(icon), const Size.square(12));
+        expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
+        if (scale == 1) {
+          expect(tester.getSize(pill).height, 30);
+        }
+      }
+      expect(bounds.top,
+          greaterThan(tester.getRect(find.text('Audio: speaking')).bottom));
+      expect(wakeBounds.left, greaterThanOrEqualTo(bounds.left));
+      expect(playbackBounds.right, lessThanOrEqualTo(bounds.right));
+      if (sideBySide) {
+        expect(wakeBounds.center.dy, playbackBounds.center.dy);
+        expect(wakeBounds.right, lessThan(playbackBounds.left));
+      } else {
+        expect(wakeBounds.bottom, lessThan(playbackBounds.top));
+        expect(wakeBounds.left, playbackBounds.left);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('recording status and cancel remain visible with options closed',
       (tester) async {
     final api = AudioApi()..state = 'recording';
