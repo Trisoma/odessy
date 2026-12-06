@@ -710,7 +710,6 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
 
     @app.put('/v1/settings/roles')
     async def put_roles(request: Request):
-        from odessy.collaboration.roles import declared_roles, resolve_role
         data = await body(request)
         if (set(data) != {'instance_id', 'revision', 'roles'}
                 or not isinstance(data['instance_id'], str)
@@ -728,12 +727,22 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 saved = await save_coordinated(document)
             except (ValueError, TypeError) as exc:
                 raise HTTPException(400, str(exc))
+            known_roles = sorted({
+                *saved.settings.roles,
+                *(role for profile in saved.participants.values() for role in profile.roles),
+            })
+            resolved = {
+                role: saved.settings.roles.get(role) or next(
+                    (name for name, profile in sorted(saved.participants.items()) if role in profile.roles),
+                    None,
+                )
+                for role in known_roles
+            }
             return {'instance_id': app.state.runtime_instance_id,
                     'revision': settings_revision,
                     'roles': saved.settings.roles,
-                    'known_roles': declared_roles(saved),
-                    'resolved': {role: resolve_role(saved, role)
-                                 for role in declared_roles(saved)}}
+                    'known_roles': known_roles,
+                    'resolved': resolved}
 
     def editable_profiles():
         return [{'name': name, 'adapter': profile.adapter, 'provider': profile.provider,
