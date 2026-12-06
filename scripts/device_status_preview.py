@@ -30,12 +30,12 @@ def main():
     from odessy.application.api import create_app
     from odessy.application.bootstrap import create_controller
     from odessy.devices.simulated import SimulatedFleet, DeviceFixtureModel
-    fleet = SimulatedFleet()
+    fleet = SimulatedFleet(state / 'device-jobs.sqlite', latency=2.0)
     async def factory(restore=None, runtime=None):
         return await create_controller(workspace=state, model=DeviceFixtureModel(fleet),
             use_fake_model=True, simulated_fleet=fleet, restore=restore,
             durable=True, runtime_selection='legacy')
-    app = create_app(factory, token=token, conversations_enabled=True,
+    app = create_app(factory, token=token, conversations_enabled=True, device_jobs=fleet.service,
         profiles={'current': {'name': 'current', 'model': DeviceFixtureModel.model}})
 
     @app.get('/v1/preview/devices')
@@ -51,7 +51,10 @@ def main():
         fleet.set_connected(device_id, False)
         return {'device_id': device_id, 'connected': False}
 
-    uvicorn.run(app, host='127.0.0.1', port=args.port, access_log=False)
+    try:
+        uvicorn.run(app, host='127.0.0.1', port=args.port, access_log=False)
+    finally:
+        fleet.close()
 
 
 if __name__ == '__main__':

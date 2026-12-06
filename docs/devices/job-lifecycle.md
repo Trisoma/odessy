@@ -96,16 +96,14 @@ authority or recorder into this branch. The owner can connect it as follows:
    `/v1/sessions/{sid}/device-jobs/{job_id}`. There is no submit endpoint and no
    new approval/chat-history implementation. The caller owns `ArtifactStore`
    disposal after the app lifespan exits; use one service owner per database.
-6. Let Dec 5 project the service's settled result/reference through its existing
-   recorder. Real chat cancellation UI and persisted conversation restoration are
-   not implemented in this slice. Restoring jobs never recreates a live session.
+6. The combined preview projects settled results and artifact IDs through the existing
+   recorder. Reopening the conversation permits historical reads under its new
+   session; cancellation remains bound to the original session.
 
-The optional smoke uses the real Dec 5 agent loop, target identity, and approval,
-with a **fixture-only list bridge** at its existing append/update points. It
-proves the same job ID/result reaches SQLite, not deployed chat wiring:
+The combined smoke now drives the real chat adapter, approval, lifecycle and
+conversation continuation directly. It requires no second worktree:
 
 ```powershell
-$env:ODESSY_DEC5_SOURCE = '<Dec 5 checkout>'
 python -m pytest tests/test_device_job_dec5_contract.py -q
 ```
 
@@ -119,3 +117,9 @@ than claimed compatible. Decompression and structured result sizes are bounded.
 There is no image upload endpoint: trusted transport delivers bytes to `report`.
 The artifact API returns binary PNG only after checking the live owning session,
 job, typed reference, and stored SHA-256; it does not read arbitrary paths.
+
+## Combined chat preview
+
+The chat wiring and current verification are described in
+[combined simulator verification](../verification/device-simulation-integration.md).
+The combined test no longer needs `ODESSY_DEC5_SOURCE` or a fixture bridge.

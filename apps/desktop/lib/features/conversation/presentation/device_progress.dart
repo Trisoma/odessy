@@ -12,7 +12,8 @@ class DeviceProgress extends StatelessWidget {
         .where((e) => e.type == 'progress')
         .map((e) => e.data['message'])
         .whereType<String>()
-        .where((s) => s.startsWith('device.status '))
+        .where((s) =>
+            s.startsWith('device.status ') || s.startsWith('device.image '))
         .toList();
     if (messages.isEmpty) return const SizedBox.shrink();
     return Semantics(

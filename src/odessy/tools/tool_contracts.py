@@ -79,6 +79,7 @@ COLLABORATION_SCHEMAS: dict[str, dict[str, Any]] = {
 }
 
 TOOL_REQUEST_SCHEMAS: dict[str, dict[str, Any]] = {
+    "device.image": {"properties": {"device_id": {"type": "string"}}, "required": ["device_id"]},
     "device.status": {"properties": {"device_id": {"type": "string"}}, "required": ["device_id"]},
     "ssh.run": {
         "properties": {"command": {"type": "string"}, "target": {"type": "string", "optional": True}, "timeout": {"type": "integer", "optional": True}},

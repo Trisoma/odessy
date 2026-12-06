@@ -1,5 +1,4 @@
 import asyncio
-from dataclasses import asdict
 
 import pytest
 
@@ -27,7 +26,7 @@ def test_exact_device_approval_and_structured_result(tmp_path, alias, device_id)
         with model_tool_scope(['device.status']):
             result = await agent.run_turn('check status on ' + alias)
         assert len(plans) == len(fleet.jobs) == 1
-        assert asdict(fleet.jobs[0].result) == {'connected': True, 'health': 'ok', 'simulated': True}
+        assert fleet.jobs[0].result == {'connected': True, 'health': 'ok', 'simulated': True}
         assert fleet.jobs[0].device_id == device_id
         assert device_id in result.final_text
         assert [e[1]['message'].split()[1] for e in events] == ['running', 'completed']

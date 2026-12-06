@@ -42,6 +42,7 @@ class DeviceJob:
     dispatched: bool = False
     reason: str | None = None
     artifact: ArtifactReference | None = None
+    conversation_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,21 @@ class DeviceJobService:
         with self.artifacts.transaction():
             return self._expire(self._get(session_id, job_id))
 
+    def list_jobs(self) -> list[DeviceJob]:
+        with self.artifacts.lock:
+            rows = self.artifacts.db.execute('SELECT value FROM device_jobs ORDER BY rowid').fetchall()
+            return [self._decode(value) for (value,) in rows]
+
+    def historical_job(self, job_id: str, conversation_id: str) -> DeviceJob:
+        with self.artifacts.lock:
+            row = self.artifacts.db.execute('SELECT value FROM device_jobs WHERE id=?', (job_id,)).fetchone()
+            if row is None:
+                raise KeyError('Job not found')
+            job = self._decode(row[0])
+            if not conversation_id or job.conversation_id != conversation_id:
+                raise KeyError('Job not found in this conversation')
+            return job
+
     async def watch_deadlines(self):
         while True:
             await asyncio.sleep(.1)
@@ -116,8 +132,13 @@ class DeviceJobService:
         """
         fields = ('id', 'session_id', 'device_id', 'alias', 'generation', 'operation')
         identity = {key: getattr(approved_job, key) for key in fields}
+        conversation_id = getattr(approved_job, 'conversation_id', None)
+        if conversation_id is not None and (not isinstance(conversation_id, str) or not 0 < len(conversation_id) <= 256):
+            raise ValueError('Invalid conversation identity')
+        identity['conversation_id'] = conversation_id
+        fields = (*fields, 'conversation_id')
         if (any(not isinstance(identity[key], str) or not 0 < len(identity[key]) <= 256
-                or any(ord(c) < 32 for c in identity[key]) for key in fields if key != 'generation')
+                or any(ord(c) < 32 for c in identity[key]) for key in fields if key not in {'generation', 'conversation_id'})
                 or type(identity['generation']) is not int or identity['generation'] < 1):
             raise ValueError('Invalid approved job identity')
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:

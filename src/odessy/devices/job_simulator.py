@@ -57,7 +57,7 @@ class SimulatedDeviceTransport:
     def complete(self, job, *, image=False):
         return self.service.report(job.device_id, DeviceReport(
             job.id, job.session_id, job.device_id, job.generation, 'completed',
-            result={'health': 'ok', 'simulated': True}, image=fixture_png() if image or job.operation == 'device.image' else None,
+            result={'connected': True, 'health': 'ok', 'simulated': True}, image=fixture_png() if image or job.operation == 'device.image' else None,
             display_name='../../device-supplied-name.png'))
 
     def confirm_cancel(self, job):

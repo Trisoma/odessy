@@ -4,56 +4,39 @@ from __future__ import annotations
 import asyncio
 import re
 import uuid
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, replace
 from types import SimpleNamespace
-from typing import Callable, Literal
+from typing import Callable
 
+from odessy.application.artifacts import ArtifactStore
 from odessy.runtime.types import FinalResponse, ToolRequest
 
+from .job_simulator import SimulatedDeviceTransport
+from .jobs import DeviceJob, DeviceJobService
 
-@dataclass(frozen=True)
-class Device:
-    id: str
-    alias: str
-    generation: int = 1
-    connected: bool = True
-    simulated: bool = True
-
-
-@dataclass(frozen=True)
-class Operation:
-    name: str = 'device.status'
-    read_only: bool = True
-
-
-@dataclass(frozen=True)
-class DeviceStatus:
-    connected: bool = True
-    health: Literal['ok'] = 'ok'
-    simulated: bool = True
-
-
-@dataclass(frozen=True)
-class DeviceJob:
-    id: str
-    session_id: str
-    device_id: str
-    alias: str
-    generation: int
-    operation: str
-    state: Literal['running', 'completed']
-    result: DeviceStatus | None = None
+OPERATIONS = ('device.status', 'device.image')
 
 
 class SimulatedFleet:
-    def __init__(self):
-        self.devices = {d.id: d for d in (
-            Device('sim-atlas-001', 'atlas'), Device('sim-nova-002', 'nova'))}
-        self.jobs: list[DeviceJob] = []
+    def __init__(self, database=':memory:', *, latency=0.25, timeout=30, clock=None):
+        self.transport = SimulatedDeviceTransport()
+        self.devices = self.transport.devices
+        self.service = DeviceJobService(ArtifactStore(database), self.transport,
+                                        **({'clock': clock} if clock is not None else {}))
+        self.transport.service = self.service
+        self.latency, self.timeout = latency, timeout
+        self.confirm_cancellation = True
+
+    @property
+    def jobs(self):
+        return self.service.list_jobs()
+
+    def close(self):
+        self.service.artifacts.close()
 
     def resolve(self, arguments):
         if set(arguments) != {'device_id'}:
-            raise PermissionError('device.status requires exactly one device_id; never guess a target.')
+            raise PermissionError('A simulated operation requires exactly one device_id.')
         if not isinstance(arguments['device_id'], str):
             raise PermissionError('device_id must be a string')
         device = self.devices.get(arguments['device_id'])
@@ -65,15 +48,20 @@ class SimulatedFleet:
 
     def set_connected(self, device_id: str, connected: bool):
         device = self.devices[device_id]
+        if device.connected == connected:
+            return
         self.devices[device_id] = replace(device, connected=connected, generation=device.generation + 1)
+        if not connected:
+            self.service.disconnect(device_id, generation=device.generation)
 
 
 class DeviceFleetServer:
     prefix = ''
 
-    def __init__(self, fleet: SimulatedFleet, session_id: Callable[[], str], emit=None):
+    def __init__(self, fleet: SimulatedFleet, session_id: Callable[[], str], emit=None, conversation_id=None):
         self.fleet, self.session_id = fleet, session_id
         self.emit = emit or (lambda *_: None)
+        self.conversation_id = conversation_id or (lambda: None)
 
     def execution_identity(self, arguments):
         device = self.fleet.resolve(arguments)
@@ -83,30 +71,48 @@ class DeviceFleetServer:
     async def list_tools(self):
         from odessy.tools.tool_contracts import TOOL_REQUEST_SCHEMAS
         devices = ', '.join(f'{d.alias} = {d.id}' for d in self.fleet.devices.values())
-        return [SimpleNamespace(name='device.status',
-            description='Read simulated device status after exact-target approval. ' + devices,
-            inputSchema=TOOL_REQUEST_SCHEMAS['device.status'])]
+        return [SimpleNamespace(name=name,
+            description=f'{name} on a simulated device after exact-target approval. {devices}',
+            inputSchema=TOOL_REQUEST_SCHEMAS[name]) for name in OPERATIONS]
 
     async def call_tool(self, name, arguments, *, before_dispatch=None):
-        if name != 'device.status':
+        if name not in OPERATIONS:
             raise ValueError('Unknown device operation')
-        # The existing approval plan rechecks identity, session and arguments here.
-        # No await may separate that check from admitting this exact device job.
         if before_dispatch is None:
             raise PermissionError('An exact-target approval is required before dispatch')
+        # Authority and exact identity are checked without an intervening await.
         before_dispatch()
         device = self.fleet.resolve(arguments)
-        job = DeviceJob(uuid.uuid4().hex, self.session_id(), device.id, device.alias,
-                        device.generation, Operation().name, 'running')
-        self.fleet.jobs.append(job)
-        self.emit('progress', {'message': f'device.status running on {device.alias} ({device.id}) · simulated'})
-        await asyncio.sleep(0.25)
-        result = DeviceStatus()
-        job = replace(job, state='completed', result=result)
-        index = next(i for i, existing in enumerate(self.fleet.jobs) if existing.id == job.id)
-        self.fleet.jobs[index] = job
-        self.emit('progress', {'message': f'device.status completed on {device.alias} ({device.id}) · health: ok · simulated'})
-        return SimpleNamespace(structured_content={'status': 'ok', **asdict(job)}, is_error=False)
+        service = self.fleet.service
+        job = service.admit(DeviceJob(uuid.uuid4().hex, self.session_id(), device.id, device.alias,
+                                      device.generation, name, conversation_id=self.conversation_id()), timeout=self.fleet.timeout)
+        job = service.dispatch(job.session_id, job.id)
+        if job.state == 'running':
+            self._progress(job)
+            ready = asyncio.get_running_loop().time() + self.fleet.latency
+            try:
+                while job.state == 'running':
+                    if job.cancel_requested and self.fleet.confirm_cancellation:
+                        job = self.fleet.transport.confirm_cancel(job)
+                        break
+                    remaining = ready - asyncio.get_running_loop().time()
+                    if remaining <= 0 and not job.cancel_requested:
+                        job = self.fleet.transport.complete(job)
+                        break
+                    await asyncio.sleep(0.01)
+                    job = service.get(job.session_id, job.id)
+            except asyncio.CancelledError:
+                service.cancel(job.session_id, job.id)
+                service.disconnect(job.device_id, generation=job.generation, job_id=job.id,
+                                   reason='Chat stopped after dispatch; device outcome unknown')
+                raise
+        self._progress(job)
+        return SimpleNamespace(structured_content={'status': 'ok' if job.state == 'completed' else job.state,
+                                                   **asdict(job)}, is_error=False)
+
+    def _progress(self, job):
+        self.emit('progress', {'message': f'{job.operation} {job.state} on {job.alias} ({job.device_id}) · simulated',
+                               'device_job_id': job.id, 'device_job_state': job.state})
 
 
 class DeviceFixtureModel:
@@ -126,16 +132,26 @@ class DeviceFixtureModel:
         device = matches[0]
         if not device.connected:
             return FinalResponse(f'{device.alias} ({device.id}) is disconnected. No job ran and no other device was used. [Fixture routing]')
-        return ToolRequest('device.status', {'device_id': device.id})
+        operation = 'device.image' if re.search(r'\b(?:image|photo|png)\b', text) else 'device.status'
+        return ToolRequest(operation, {'device_id': device.id})
 
     def respond_to_observation(self, user_text, observation):
         result = observation.result
         if observation.request.name == 'user.ask':
             if result.get('status') != 'ok':
                 return FinalResponse('No device selected. No job ran.')
-            return self.propose(result.get('answer', ''))
-        if result.get('status') != 'ok':
-            return FinalResponse('device.status did not run: ' + str(result.get('reason') or result.get('error') or result))
-        return FinalResponse(f"device.status completed on {result['alias']} ({result['device_id']}).\n"
-            f"Simulated result: health={result['result']['health']}, connected=true.\n"
-            f"Job: {result['id']} · session: {result['session_id']} · generation: {result['generation']}.\n[Fixture routing; no live model]")
+            operation = 'image' if re.search(r'\b(?:image|photo|png)\b', user_text.lower()) else 'status'
+            return self.propose(f"{result.get('answer', '')} {operation}")
+        operation = observation.request.name
+        if not result.get('id'):
+            return FinalResponse(f"{operation} did not run: " + str(result.get('reason') or result.get('error') or result))
+        summary = f"{operation} {result['state']} on {result['alias']} ({result['device_id']})."
+        if result.get('artifact'):
+            artifact = result['artifact']
+            summary += f"\nImage: {artifact['artifact_id']} ({artifact['media_type']}, {artifact['byte_size']} bytes)."
+        elif result.get('status') == 'ok':
+            summary += f"\nSimulated result: health={result['result']['health']}, connected=true."
+        elif result.get('reason'):
+            summary += f"\n{result['reason']}."
+        return FinalResponse(f"{summary}\nJob: {result['id']} · session: {result['session_id']} · "
+                             f"generation: {result['generation']}.\n[Fixture routing; no live model]")

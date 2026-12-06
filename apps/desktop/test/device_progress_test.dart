@@ -52,11 +52,14 @@ void main() {
         'message':
             'device.status completed on nova (sim-nova-002) · health: ok · simulated'
       }),
-      SessionEvent(3, 'progress', {'message': 'unrelated progress'}),
+      SessionEvent(3, 'progress', {
+        'message': 'device.image completed on nova (sim-nova-002) · simulated'
+      }),
+      SessionEvent(4, 'progress', {'message': 'unrelated progress'}),
     ]))));
     expect(find.textContaining('atlas (sim-atlas-001)'), findsOneWidget);
-    expect(find.textContaining('nova (sim-nova-002)'), findsOneWidget);
+    expect(find.textContaining('nova (sim-nova-002)'), findsNWidgets(2));
     expect(find.text('unrelated progress'), findsNothing);
-    expect(find.byType(SelectableText), findsNWidgets(2));
+    expect(find.byType(SelectableText), findsNWidgets(3));
   });
 }

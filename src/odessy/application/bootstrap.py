@@ -274,7 +274,8 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
         if simulated_fleet is not None:
             from odessy.devices.simulated import DeviceFleetServer
             device_server = DeviceFleetServer(simulated_fleet, lambda: controller.id,
-                                               lambda kind, data: controller.emit(kind, data))
+                                               lambda kind, data: controller.emit(kind, data),
+                                               conversation_id=lambda: getattr(controller, "_conversation_id", None))
             servers = (*servers, ExecutionTarget(device_server))
         names = []
         for target in servers:
