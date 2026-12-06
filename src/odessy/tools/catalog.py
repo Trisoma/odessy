@@ -45,6 +45,8 @@ GRANTED_TOOLS = frozenset({"agent.delegate", "agent.run", "agent.run_continue",
 
 #: Every tool of Odessy's own the default policy knows.
 BUILTIN_TOOLS = frozenset({
+    "device.status",
+    "device.image",
     "ssh.run",
     "time.now",
     "user.ask",
