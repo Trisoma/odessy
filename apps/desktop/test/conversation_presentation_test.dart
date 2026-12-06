@@ -665,8 +665,16 @@ void main() {
         ]) {
           final button = find.descendant(
             of: actions,
-            matching: find.widgetWithText(TextButton, caption),
+            matching: find.widgetWithText(OutlinedButton, caption),
           );
+          final surface = find.descendant(
+            of: button,
+            matching: find.byType(Material),
+          );
+          final shape =
+              tester.widget<Material>(surface).shape! as OutlinedBorder;
+          expect(shape.side.style, BorderStyle.solid);
+          expect(shape.side.width, greaterThan(0));
           expect(find.byTooltip(tooltip), findsOneWidget);
           expect(tester.getSize(find.byIcon(glyph)), const Size.square(12));
           expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(48));

@@ -809,7 +809,7 @@ class _ConversationPageState extends State<ConversationPage> {
         Text(c.route, style: Theme.of(context).textTheme.bodySmall),
       Wrap(
         key: const Key('composer-status'),
-        spacing: 16,
+        spacing: 14,
         runSpacing: 4,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
@@ -870,6 +870,7 @@ class _ConversationPageState extends State<ConversationPage> {
                     icon: Icons.hearing_outlined,
                     onPressed: () => voice.command('disable_wake'),
                   ),
+                if (canStopWake && canStopPlayback) const SizedBox(width: 4),
                 if (canStopPlayback)
                   _voiceStopAction(
                     context,
@@ -902,8 +903,8 @@ class _ConversationPageState extends State<ConversationPage> {
         child: Tooltip(
           message: tooltip,
           excludeFromSemantics: true,
-          child: TextButton(
-            style: TextButton.styleFrom(
+          child: OutlinedButton(
+            style: OutlinedButton.styleFrom(
               textStyle: Theme.of(context).textTheme.bodySmall,
               padding: const EdgeInsets.symmetric(horizontal: 6),
               minimumSize: const Size(0, 28),
