@@ -3,7 +3,7 @@ import asyncio
 from mcp.server import MCPServer
 
 
-def build_collaboration_server(service, jobs=None, *, grants=None):
+def build_collaboration_server(service, jobs=None, *, grants=None, brief_provider=None):
     """The thin collaboration tools (consult + controlled single-job delegation).
 
     With ``grants`` (the in-process server a session mounts), a tool that starts
@@ -45,7 +45,8 @@ def build_collaboration_server(service, jobs=None, *, grants=None):
                            approval: str = "") -> dict[str, object]:
             # OdessyAgent asked its confirmation channel and issued `approval`. The
             # model cannot supply it: the tool contracts do not list the argument.
-            return await jobs.submit(participant, task, mode=mode, workspace=workspace or None,
+            effective_task = brief_provider(task) if callable(brief_provider) else task
+            return await jobs.submit(participant, effective_task, mode=mode, workspace=workspace or None,
                                      approved=approved("agent.delegate", approval))
 
         @server.tool(name="agent.job_status")
