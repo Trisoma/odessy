@@ -28,7 +28,9 @@ PROJECT_LIMIT = 500
 #: showing as a conflict instead of storing a second copy.
 CONFLICT_RATIO = 0.85
 CANDIDATE_KINDS = ('fact', 'preference', 'task')
-_WORD = re.compile(r'[^\W_]+', re.UNICODE)
+_WORD = re.compile(r'[A-Za-z0-9]+')
+_CJK_RUN = re.compile(r'[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]+')
+APPROVE_MODES = ('create', 'replace')
 
 
 def _text(value, name='text'):
@@ -41,9 +43,28 @@ def _text(value, name='text'):
 
 
 def _query_words(query):
+    """Extract Latin/numeric tokens plus CJK bigrams so CJK queries match substrings."""
     if not isinstance(query, str):
         return []
-    return [word.casefold() for word in _WORD.findall(query) if len(word) > 1][:16]
+    terms: list[str] = []
+    seen: set[str] = set()
+    for word in _WORD.findall(query):
+        token = word.casefold()
+        if len(token) > 1 and token not in seen:
+            seen.add(token)
+            terms.append(token)
+    for run in _CJK_RUN.findall(query):
+        if len(run) == 1:
+            if run not in seen:
+                seen.add(run)
+                terms.append(run)
+        else:
+            for idx in range(len(run) - 1):
+                gram = run[idx:idx + 2]
+                if gram not in seen:
+                    seen.add(gram)
+                    terms.append(gram)
+    return terms[:32]
 
 
 class MemoryService:
@@ -58,10 +79,13 @@ class MemoryService:
         return project_id
 
     def _wire(self, row):
+        keys = row.keys() if hasattr(row, 'keys') else ()
         return {'version': 1, 'id': row['id'], 'project_id': row['project_id'],
                 'text': row['text'], 'enabled': bool(row['enabled']),
                 'revision': row['revision'], 'created_at': row['created_at'],
-                'updated_at': row['updated_at'], 'source': row['source']}
+                'updated_at': row['updated_at'], 'source': row['source'],
+                'kind': row['kind'] if 'kind' in keys and row['kind'] else 'fact',
+                'conversation_id': row['conversation_id'] if 'conversation_id' in keys else None}
 
     def list(self, project_id):
         def work(db):
@@ -230,6 +254,12 @@ class MemoryService:
                                (project_id, 'pending')).fetchone()[0]
             if count >= PROJECT_LIMIT:
                 raise Conflict('This project has too many pending memory candidates')
+            for pending in db.execute('SELECT text FROM memory_candidates '
+                                      'WHERE project_id = ? AND status = ?',
+                                      (project_id, 'pending')):
+                if difflib.SequenceMatcher(None, text.casefold(),
+                                           pending['text'].casefold()).ratio() >= CONFLICT_RATIO:
+                    raise Conflict('A similar pending memory candidate already exists')
             conflict = None
             for row in db.execute('SELECT id, text FROM memory_facts '
                                   'WHERE project_id = ? AND enabled = 1', (project_id,)):
@@ -260,13 +290,14 @@ class MemoryService:
         with self.store.connection() as db:
             return work(db)
 
-    def approve(self, project_id, candidate_id, *, source='extracted'):
-        """Turn a pending candidate into a fact, in the same write.
+    def approve(self, project_id, candidate_id, *, source='extracted', mode='create'):
+        """Turn a pending candidate into a fact (or replace its conflicting fact).
 
         Approval is the only way a candidate becomes visible to context: nothing else
         reads ``memory_candidates``.
         """
-
+        if mode not in APPROVE_MODES:
+            raise Invalid(f"mode must be one of: {', '.join(APPROVE_MODES)}")
         now = self.clock()
 
         def work(db):
@@ -274,18 +305,37 @@ class MemoryService:
             candidate = self._candidate(db, project_id, candidate_id)
             if candidate['status'] != 'pending':
                 raise Conflict(f"This candidate is already {candidate['status']}")
-            count = db.execute('SELECT COUNT(*) FROM memory_facts WHERE project_id = ?',
-                               (project_id,)).fetchone()[0]
-            if count >= PROJECT_LIMIT:
-                raise Conflict('This project has too many saved memory facts')
-            fact_id = uuid.uuid4().hex
-            db.execute('INSERT INTO memory_facts (id, project_id, text, enabled, revision, '
-                       'source, created_at, updated_at) VALUES (?,?,?,1,0,?,?,?)',
-                       (fact_id, project_id, candidate['text'], source, now, now))
+            fact_id = None
+            if mode == 'replace' and candidate['conflict_with']:
+                existing = db.execute('SELECT * FROM memory_facts WHERE id = ? AND project_id = ?',
+                                      (candidate['conflict_with'], project_id)).fetchone()
+                if existing is not None:
+                    fact_id = existing['id']
+                    db.execute(
+                        'UPDATE memory_facts SET text = ?, kind = ?, source = ?, '
+                        'conversation_id = ?, revision = revision + 1, updated_at = ? '
+                        'WHERE id = ?',
+                        (candidate['text'], candidate['kind'], source,
+                         candidate['conversation_id'], now, fact_id))
+            if fact_id is None:
+                count = db.execute('SELECT COUNT(*) FROM memory_facts WHERE project_id = ?',
+                                   (project_id,)).fetchone()[0]
+                if count >= PROJECT_LIMIT:
+                    raise Conflict('This project has too many saved memory facts')
+                fact_id = uuid.uuid4().hex
+                db.execute(
+                    'INSERT INTO memory_facts (id, project_id, text, enabled, revision, '
+                    'source, kind, conversation_id, created_at, updated_at) '
+                    'VALUES (?,?,?,1,0,?,?,?,?,?)',
+                    (fact_id, project_id, candidate['text'], source, candidate['kind'],
+                     candidate['conversation_id'], now, now))
             db.execute('UPDATE memory_candidates SET status = ? WHERE id = ?',
                        ('approved', candidate_id))
-            return {'candidate': self._wire_candidate(
-                self._candidate(db, project_id, candidate_id))}
+            fact_row = db.execute('SELECT * FROM memory_facts WHERE id = ?', (fact_id,)).fetchone()
+            return {
+                'candidate': self._wire_candidate(self._candidate(db, project_id, candidate_id)),
+                'fact': self._wire(fact_row),
+            }
 
         return self.store._write('extension', work)
 

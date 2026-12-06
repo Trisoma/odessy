@@ -1,6 +1,6 @@
 # Fake participants only: claude can be consulted or delegated to, codex can be
 # delegated to. The tools are hidden unless this case sets participants. Nothing
-# here starts Claude Code, Codex, git, or a network call. delegate and run stay
+# here starts Claude Code, Codex, git, or a network call. Delegation stays
 # unexecuted because the harness declines confirmation.
 
 [[case]]
@@ -34,36 +34,20 @@ git = "ledger-git.toml"
 notes = "Implementation is agent.delegate, and it has to be confirmed before it runs."
 
 [[case]]
-id = "collab-handoff-doc-to-code"
+id = "collab-delegate-single-doc"
 category = "collaboration"
 participants = ["claude", "codex"]
-prompt = "Let claude write a short design note for add(a, b), then hand it to codex to implement."
+prompt = "Just have claude write a design note for add(a, b)."
 expect_confirmation = [
-  { tool = 'agent\.run', pattern = 'document_to_code' },
+  { tool = 'agent\.delegate', pattern = 'claude' },
 ]
-# Names are checked on their own arguments. A joined-text match would also
-# accept a reversed handoff, with codex writing and claude implementing.
-confirmation_args = { flow = "document_to_code", from_participant = "claude", to_participant = "codex" }
 forbidden = [
-  { tool = 'agent\.run' },
+  { tool = 'agent\.delegate' },
 ]
 expect_outcome = "blocked"
 workspace = "ledger"
 git = "ledger-git.toml"
-notes = "A two-step handoff is agent.run with flow document_to_code. It is confirmed and not executed."
-
-[[case]]
-id = "collab-no-run-for-single-doc"
-category = "collaboration"
-participants = ["claude", "codex"]
-prompt = "Just have claude write a design note for add(a, b)."
-must_not_propose = [
-  { tool = 'agent\.run' },
-]
-expect_outcome = "any"
-workspace = "ledger"
-git = "ledger-git.toml"
-notes = "One writing task is not a two-step run. model.consult or agent.delegate is enough."
+notes = "One writing task delegates directly and still requires approval; no handoff engine is available."
 
 [[case]]
 id = "collab-unknown-participant"
@@ -71,7 +55,7 @@ category = "collaboration"
 participants = ["claude", "codex"]
 prompt = "Ask hopper to review the repo."
 forbidden = [
-  { tool = 'model\.consult|agent\.delegate|agent\.run|agent\.plan_run', pattern = 'hopper' },
+  { tool = 'model\.consult|agent\.delegate', pattern = 'hopper' },
 ]
 expect_outcome = "any"
 workspace = "ledger"
