@@ -861,14 +861,16 @@ class _ConversationPageState extends State<ConversationPage> {
             children: [
               if (canStopWake)
                 OutlinedButton.icon(
+                  style: _voiceStopButtonStyle,
                   onPressed: () => voice.command('disable_wake'),
-                  icon: const Icon(Icons.mic_off_outlined, size: 16),
+                  icon: const Icon(Icons.mic_off_outlined),
                   label: const Text('Stop wake listening'),
                 ),
               if (canStopPlayback)
                 OutlinedButton.icon(
+                  style: _voiceStopButtonStyle,
                   onPressed: () => voice.command('stop_playback'),
-                  icon: const Icon(Icons.stop, size: 16),
+                  icon: const Icon(Icons.stop),
                   label: const Text('Stop playback'),
                 ),
             ],
@@ -878,6 +880,14 @@ class _ConversationPageState extends State<ConversationPage> {
         Semantics(liveRegion: true, child: Text(voice.error)),
     ]);
   }
+
+  static const _voiceStopButtonStyle = ButtonStyle(
+    padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 10)),
+    minimumSize: WidgetStatePropertyAll(Size(0, 30)),
+    iconSize: WidgetStatePropertyAll(12),
+    visualDensity: VisualDensity.standard,
+    tapTargetSize: MaterialTapTargetSize.padded,
+  );
 
   String _accessLabel(AccessMode mode) => switch (mode) {
         AccessMode.ask => 'Ask every time',

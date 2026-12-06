@@ -653,6 +653,19 @@ void main() {
       final bounds = tester.getRect(row);
       final wakeBounds = tester.getRect(wake);
       final playbackBounds = tester.getRect(playback);
+      for (final (button, glyph) in [
+        (wake, Icons.mic_off_outlined),
+        (playback, Icons.stop),
+      ]) {
+        final icon = find.descendant(of: button, matching: find.byIcon(glyph));
+        final pill =
+            find.descendant(of: button, matching: find.byType(Material));
+        expect(tester.getSize(icon), const Size.square(12));
+        expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
+        if (scale == 1) {
+          expect(tester.getSize(pill).height, 30);
+        }
+      }
       expect(bounds.top,
           greaterThan(tester.getRect(find.text('Audio: speaking')).bottom));
       expect(wakeBounds.left, greaterThanOrEqualTo(bounds.left));
