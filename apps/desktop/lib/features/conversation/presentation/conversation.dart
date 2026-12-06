@@ -523,6 +523,9 @@ class _ConversationPageState extends State<ConversationPage> {
 
   Widget _composer(BuildContext context, {required bool narrow}) {
     final c = widget.controller, running = c.session?.running == true;
+    final canStopWake = voice.supported && voice.snapshot?.mode == 'wake';
+    final canStopPlayback =
+        voice.supported && voice.snapshot?.state == 'speaking';
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final action = theme.extension<VoyageActions>();
@@ -847,15 +850,30 @@ class _ConversationPageState extends State<ConversationPage> {
               liveRegion: true,
               child: Text('Audio: ${voice.snapshot!.state}',
                   style: Theme.of(context).textTheme.bodySmall)),
-        if (voice.supported && voice.snapshot?.mode == 'wake')
-          TextButton(
-              onPressed: () => voice.command('disable_wake'),
-              child: const Text('Stop wake listening')),
-        if (voice.supported && voice.snapshot?.state == 'speaking')
-          TextButton(
-              onPressed: () => voice.command('stop_playback'),
-              child: const Text('Stop playback')),
       ]),
+      if (canStopWake || canStopPlayback)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Wrap(
+            key: const Key('composer-voice-actions'),
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              if (canStopWake)
+                OutlinedButton.icon(
+                  onPressed: () => voice.command('disable_wake'),
+                  icon: const Icon(Icons.mic_off_outlined, size: 16),
+                  label: const Text('Stop wake listening'),
+                ),
+              if (canStopPlayback)
+                OutlinedButton.icon(
+                  onPressed: () => voice.command('stop_playback'),
+                  icon: const Icon(Icons.stop, size: 16),
+                  label: const Text('Stop playback'),
+                ),
+            ],
+          ),
+        ),
       if (voice.error.isNotEmpty)
         Semantics(liveRegion: true, child: Text(voice.error)),
     ]);
