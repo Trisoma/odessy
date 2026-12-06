@@ -16,25 +16,31 @@ Cancellation is a request until the original simulated device acknowledges it.
 Disconnect or deadline expiry after dispatch produces `unconfirmed`; there is no
 retry or device fallback. Chat Stop also preserves an unknown dispatched outcome.
 
-Reopen a saved conversation through the existing conversation resume endpoint.
-Custom/legacy continuation allocates a new session; the engine's durable-session
-restore endpoint remains unsupported. Jobs retain their original session identity.
-The new session may read historical job results and PNG bytes only when its
-server-owned conversation identity matches the job's recorded conversation.
-Historical jobs cannot be cancelled from that new session. Unrelated sessions
-and closed sessions receive 404.
+Restore a preview session through `POST /v1/sessions` with
+`{"restore": "<original-session-id>"}`. The preview checks its fixture version,
+workspace, original runtime identity, profile and saved conversation before opening
+that same ID. Settled conversation turns rebuild the stateless fixture's bounded
+context. Pending approvals and tool execution are never restored or replayed.
+The same session can retrieve its original job and PNG after the service restarts;
+a different or closed session receives 404. A second live owner is refused.
 
-The new optional `conversation_id` in stored job JSON is backward compatible:
-old rows default to no conversation binding and retain session-only access.
+This restore adapter exists only in `devices/preview.py`. It uses the existing
+SessionStore for identity/event cursors and the conversation store for settled
+history. Ordinary custom-runtime sessions retain their existing restore refusal.
+No production runtime capability was enabled. The earlier same-conversation
+cross-session job-read exception has been removed.
+
+The optional `conversation_id` in stored job JSON remains backward compatible;
+old rows default to no conversation binding. It does not authorize job access.
 No submission or transport-report endpoint was added.
 
 ## Verification — December 6, 2026
 
-The final backend run passed **232 tests, no skips**. It covers the device
+The final backend run passed **233 tests, no skips**. It covers the device
 workflow/lifecycle plus conversation routes, conversation service, durable-session
 contracts and application Stop. The combined test now imports the same
 `devices.preview.create_preview_app` factory as the CLI. It closes and rebuilds
-both the app and SQLite service, resumes the saved conversation, retrieves the
+both the app and SQLite service, restores the original session identity, retrieves the
 identical PNG, and verifies that no device job was dispatched by reopening history.
 It also exercises the authenticated preview disconnect route and rejects a wrong
 bearer token, unrelated session and closed session.
@@ -42,13 +48,17 @@ bearer token, unrelated session and closed session.
 From the repository root, using the disposable environment:
 
 ```powershell
-.\.venv-integration\Scripts\python.exe -X utf8 -B -m pytest tests/test_device_job_dec5_contract.py tests/test_device_workflow_http.py tests/test_simulated_devices.py tests/test_device_job_lifecycle.py tests/test_device_job_http.py tests/test_execution_target_resolver.py tests/test_action_approval.py tests/test_device_placeholders.py tests/test_conversation_routes.py tests/test_conversation_service.py tests/test_durable_sessions.py tests/test_application_stop.py -q --tb=short -p no:cacheprovider
-.\.venv-integration\Scripts\python.exe scripts/check_desktop_contracts.py --check
+.\.venv-py311\Scripts\python.exe -X utf8 -B -m pytest tests/test_device_job_dec5_contract.py tests/test_device_workflow_http.py tests/test_simulated_devices.py tests/test_device_job_lifecycle.py tests/test_device_job_http.py tests/test_execution_target_resolver.py tests/test_action_approval.py tests/test_device_placeholders.py tests/test_conversation_routes.py tests/test_conversation_service.py tests/test_durable_sessions.py tests/test_application_stop.py -q --tb=short -p no:cacheprovider
+.\.venv-py311\Scripts\python.exe scripts/check_desktop_contracts.py --check
 ```
 
-The contract validator checked **112 settings**. The environment uses **Python
-3.12.14**, with `.[ui,test]` installed. The original request named Python 3.11;
-its old executable was missing. This run does not qualify Python 3.11.
+The contract validator checked **112 settings**. Before the restore change, the
+archived branch snapshot `4f55a53` passed its **101-test device baseline** in the
+same Python 3.11 environment. The final environment uses **Python 3.11.18**, with
+`.[ui,test]` installed. Its
+runtime and package cache live in `.verification`; the virtual environment is
+`.venv-py311`. The old broken environment was preserved. Python 3.12 was used for
+the earlier runs, including the collaboration sandbox investigation.
 
 From `apps/desktop`, using the existing Flutter SDK and cached dependencies:
 
@@ -76,7 +86,7 @@ $env:GIT_CONFIG_KEY_0 = 'commit.gpgsign'
 $env:GIT_CONFIG_VALUE_0 = 'false'
 $env:GIT_CONFIG_KEY_1 = 'tag.gpgsign'
 $env:GIT_CONFIG_VALUE_1 = 'false'
-.\.venv-integration\Scripts\python.exe -X utf8 -B -m pytest tests/test_collaboration_jobs.py -q --tb=short -p no:cacheprovider
+.\.venv-py311\Scripts\python.exe -X utf8 -B -m pytest tests/test_collaboration_jobs.py -q --tb=short -p no:cacheprovider
 ```
 
 Use a temporary shell for those variables. No global Git setting was changed.
@@ -86,23 +96,19 @@ terminate its own fixture. The same cancellation failure reproduced against an
 archive of unchanged base `a4c2c17`, with **19 passed, 1 failed**. All 20 passed
 outside the sandbox. Neither collaboration source nor its tests changed.
 
-## Remaining requirement
+## Original-session restore qualification
 
-**Keep this PR draft: original durable-session restore is not implemented.**
-The requested `POST /v1/sessions` with `{"restore": "<original id>"}` returns
-409 in this preview. Custom/legacy deliberately keeps no engine SessionStore
-record, and `SessionController` refuses that restore. The integration test checks
-this refusal; it does not pretend that allocating a new session restores the old
-one. The existing conversation-resume path preserves the saved conversation and
-PNG across a restart, but gives it a new session ID and permits read-only historical
-access under that conversation. That is a different contract.
+The combined test verifies `POST /v1/sessions` restores the **same session ID**,
+conversation identity, settled history and PNG before and after rebuilding the
+application and SQLite service. Restored sessions have no pending approvals.
+A fresh operation after restart requires a new approval bound to that same
+session and Nova; it dispatches exactly once. Reopening alone dispatches nothing.
+Wrong fixture identity, missing history, a requested non-fixture runtime, duplicate
+live ownership and unrelated artifact reads are refused. A different session for
+the same saved conversation is also denied the original session's PNG.
 
-Completing the original requirement needs a custom-runtime durable-resume design
-that preserves runtime history and session identity, or an owner-approved change
-to the acceptance criterion. Do not mark the full goal complete on conversation
-resume alone. The wider durable-session regression tests do not prove that this
-custom-runtime preview supports the same capability.
-
-Hosted CI remains with the maintainer; it was not awaited. Native desktop
-acceptance, live providers, SSH hosts, the Pi, installed Odessy and the installer
-remain untested and untouched by this integration.
+This qualifies the deterministic simulated preview. It does not establish live
+custom-model runtime restoration. The normal runtime's refusal and durable-session
+regression tests are preserved. Hosted CI remains with the maintainer; it was not
+awaited. Native desktop acceptance, live providers, SSH hosts, the Pi, installed
+Odessy and the installer remain untested and untouched by this integration.

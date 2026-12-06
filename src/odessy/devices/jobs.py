@@ -109,16 +109,6 @@ class DeviceJobService:
             rows = self.artifacts.db.execute('SELECT value FROM device_jobs ORDER BY rowid').fetchall()
             return [self._decode(value) for (value,) in rows]
 
-    def historical_job(self, job_id: str, conversation_id: str) -> DeviceJob:
-        with self.artifacts.lock:
-            row = self.artifacts.db.execute('SELECT value FROM device_jobs WHERE id=?', (job_id,)).fetchone()
-            if row is None:
-                raise KeyError('Job not found')
-            job = self._decode(row[0])
-            if not conversation_id or job.conversation_id != conversation_id:
-                raise KeyError('Job not found in this conversation')
-            return job
-
     async def watch_deadlines(self):
         while True:
             await asyncio.sleep(.1)

@@ -92,17 +92,25 @@ def test_chat_jobs_cancel_disconnect_image_and_restore(tmp_path, monkeypatch):
                     assert (await client.delete(route)).status_code == 204
                     assert (await client.get(image_route)).status_code == 404
                     before = len(fleet.transport.dispatched)
-                    conversation = (await client.get('/v1/conversations/' + cid)).json()
-                    restored = await client.post('/v1/conversations/' + cid + '/resume',
-                        json={'expected_revision': conversation['revision']})
-                    assert restored.status_code == 200, restored.text
-                    restored_sid = restored.json()['session_id']
-                    assert restored_sid != sid
-                    assert ref.artifact_id in str((await client.get('/v1/conversations/' + cid + '/messages')).json())
-                    restored_image = image_route.replace(sid, restored_sid)
+                    restored = await client.post('/v1/sessions', json={'restore': sid})
+                    assert restored.status_code == 201, restored.text
+                    assert restored.json()['id'] == sid
+                    assert restored.json()['conversation_id'] == cid
+                    assert restored.json()['durability']['resumed']
+                    assert not restored.json()['pending_approvals']
+                    assert ref.artifact_id in str(restored.json()['history'])
+                    restored_image = image_route
                     assert (await client.get(restored_image)).content == fixture_png()
-                    old_job = route + '/device-jobs/' + image_job.id
-                    assert (await client.post(old_job.replace(sid, restored_sid) + '/cancel')).status_code == 404
+                    assert (await client.post('/v1/sessions', json={'restore': sid})).status_code == 409
+                    assert len(fleet.transport.dispatched) == before
+                    await client.delete(route)
+                    conversation = (await client.get('/v1/conversations/' + cid)).json()
+                    resumed = await client.post('/v1/conversations/' + cid + '/resume',
+                        json={'expected_revision': conversation['revision']})
+                    assert resumed.status_code == 200, resumed.text
+                    different_sid = resumed.json()['session_id']
+                    assert different_sid != sid
+                    assert (await client.get(image_route.replace(sid, different_sid))).status_code == 404
                     assert len(fleet.transport.dispatched) == before
         finally:
             fleet.close()
@@ -115,20 +123,69 @@ def test_chat_jobs_cancel_disconnect_image_and_restore(tmp_path, monkeypatch):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                     base_url='http://test', headers={'Authorization': 'Bearer fixture-token'}) as client:
                     assert (await client.get(restored_image)).status_code == 404
-                    original_restore = await client.post('/v1/sessions', json={'restore': sid})
-                    assert original_restore.status_code == 409
-                    assert sid not in app.state.sessions
-                    conversation = (await client.get('/v1/conversations/' + cid)).json()
-                    response = await client.post('/v1/conversations/' + cid + '/resume',
-                        json={'expected_revision': conversation['revision']})
-                    assert response.status_code == 200, response.text
-                    new_sid = response.json()['session_id']
-                    response = await client.get(image_route.replace(sid, new_sid))
+                    response = await client.post('/v1/sessions', json={'restore': sid})
+                    assert response.status_code == 201, response.text
+                    assert response.json()['id'] == sid
+                    assert response.json()['conversation_id'] == cid
+                    assert response.json()['durability']['resumed']
+                    assert not response.json()['pending_approvals']
+                    response = await client.get(image_route)
                     assert response.status_code == 200 and response.content == image.content
                     assert (await client.get('/v1/preview/devices')).json()['jobs']
                     assert not restarted.transport.dispatched
                     unrelated = (await client.post('/v1/sessions')).json()['id']
                     assert (await client.get(image_route.replace(sid, unrelated))).status_code == 404
+                    response = await client.post(route + '/turns', json={'text': 'nova status'})
+                    assert response.status_code == 202
+                    controller = app.state.sessions[sid]
+                    plan = await until(lambda: next((p for p in controller.interactions.pending
+                                                     if p['kind'] == 'approval'), None))
+                    assert plan['target_identity']['session_id'] == sid
+                    assert plan['target_identity']['device_id'] == 'sim-nova-002'
+                    assert (await client.post(route + '/approvals/' + plan['id'],
+                                              json={'approved': True})).status_code == 200
+                    await asyncio.gather(*tuple(app.state.turn_tasks.values()))
+                    assert len(restarted.transport.dispatched) == 1
+                    assert restarted.jobs[-1].session_id == sid and restarted.jobs[-1].state == 'completed'
         finally:
             restarted.close()
+    asyncio.run(run())
+
+
+def test_fixture_restore_refuses_wrong_runtime_history_and_identity(tmp_path, monkeypatch):
+    from odessy.application.durable import SessionStore
+    monkeypatch.setenv('ODESSY_DEPLOYMENT', 'single')
+
+    async def run():
+        fleet = SimulatedFleet(tmp_path / 'jobs.sqlite')
+        app = create_preview_app(tmp_path, 'fixture-token', fleet=fleet)
+        try:
+            async with app.router.lifespan_context(app):
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                    base_url='http://test', headers={'Authorization': 'Bearer fixture-token'}) as client:
+                    assert (await client.post('/v1/sessions', json={'runtime': 'harness'})).status_code == 503
+                    created = (await client.post('/v1/sessions')).json()
+                    sid, cid = created['id'], created['conversation_id']
+                    await client.delete('/v1/sessions/' + sid)
+                    conversation = (await client.get('/v1/conversations/' + cid)).json()
+                    resumed = await client.post('/v1/conversations/' + cid + '/resume',
+                        json={'expected_revision': conversation['revision']})
+                    assert resumed.status_code == 200
+                    new_sid = resumed.json()['session_id']
+                    assert new_sid != sid
+                    assert (await client.post('/v1/sessions', json={'restore': sid})).status_code == 409
+                    await client.delete('/v1/sessions/' + new_sid)
+                    store = SessionStore(tmp_path / 'sessions')
+                    record = store.load(sid).record
+                    original = record['engine']['identity']
+                    record['engine']['identity'] = {'simulation': 'different-preview'}
+                    store.save(record)
+                    assert (await client.post('/v1/sessions', json={'restore': sid})).status_code == 409
+                    record['engine']['identity'] = original
+                    record['conversation_id'] = 'f' * 32
+                    store.save(record)
+                    assert (await client.post('/v1/sessions', json={'restore': sid})).status_code == 409
+                    assert not app.state.sessions and not fleet.transport.dispatched
+        finally:
+            fleet.close()
     asyncio.run(run())

@@ -60,9 +60,9 @@ Image results cross the application ArtifactStore. Its generated artifact ID,
 not any supplied filename, locates bytes in SQLite. The inspected base has no
 reusable binary job-artifact store; this application-owned boundary is new. Validation, artifact insertion,
 and terminal job update share a transaction. References bind artifact/job/session,
-media type and size. The owning session may retrieve bytes. A resumed session
-may also read completed history when its server-owned conversation identity matches;
-it cannot cancel the old session's jobs. The initial
+media type and size. Only the original owning session may retrieve bytes. The opt-in fixture can
+restore that exact session identity after a service restart; another session
+cannot access its jobs, even when it shares a saved conversation. The initial
 format is bounded non-interlaced, 8-bit PNG with validated chunks, CRC and pixels.
 
 Integration point: after the existing approval callback admits an exact target,
@@ -71,7 +71,7 @@ transport reports through `report(source_device_id, report)`; session-scoped
 cancel/get/artifact routes are opt-in and have no submit or approval endpoints.
 The combined preview uses the existing conversation recorder. See the
 [current verification receipt](../verification/device-simulation-integration.md)
-for the combined chat test and the original-session restore gap.
+for the combined chat test and preview-only original-session restore.
 
 
 ## Dec 5 integration seam
@@ -98,8 +98,8 @@ for the combined chat test and the original-session restore gap.
    new approval/chat-history implementation. The caller owns `ArtifactStore`
    disposal after the app lifespan exits; use one service owner per database.
 6. The combined preview projects settled results and artifact IDs through the existing
-   recorder. Reopening the conversation permits historical reads under its new
-   session; cancellation remains bound to the original session.
+   recorder. The fixture restore adapter recovers the original session identity,
+   bounded settled history and event cursor. Approvals remain fresh; no job is replayed.
 
 The combined smoke now drives the real chat adapter, approval, lifecycle and
 conversation continuation directly. It requires no second worktree:
