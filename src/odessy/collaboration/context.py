@@ -73,9 +73,7 @@ def coordinator_instructions():
         f'This turn permits at most {min(settings.max_consultations, settings.max_rounds)} participant calls. '
         'Synthesize the answer yourself and identify whose advice you used. If consultation failed, '
         'tell the user it failed; identify any continued answer as your local answer and never imply agreement. '
-        'Delegation is separate and subject to runtime confirmation and child-agent permissions. '
-        'When the user wants one agent to pass work to another, use agent.run, not two delegations; '
-        'after its first step finishes, the user decides on the handoff through agent.run_continue.\n'
+        'Delegation is separate and subject to runtime confirmation and child-agent permissions.\n'
     )
 
 
