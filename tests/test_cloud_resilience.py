@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -308,15 +309,22 @@ def _answer(text: str = "", call: tuple[str, str] | None = None) -> dict[str, An
     return {"choices": [{"message": message}], "usage": {"prompt_tokens": 12, "completion_tokens": 3, "prompt_cache_hit_tokens": 2}}
 
 
-def test_every_request_is_logged_without_content(egress: Path) -> None:
+@pytest.mark.parametrize("log_time", ["2026-12-06T12:00:00+00:00", "2026-12-06T00:00:00+00:00"])
+def test_every_request_is_logged_without_content(egress: Path, monkeypatch: pytest.MonkeyPatch, log_time: str) -> None:
+    import odessy.authority.egress as egress_module
+
+    monkeypatch.setattr(egress_module, "datetime", SimpleNamespace(now=lambda tz: datetime.fromisoformat(log_time)))
     from odessy.runtime.types import ConversationContext, ConversationTurn
 
     model = _Answers([_answer(call=("c1", "time__now")), _answer("It is noon.")])
 
     action = model.propose("my private question", context=ConversationContext((ConversationTurn("earlier question", "earlier answer"),)))
-    model.respond_to_observation("my private question", ToolObservation(request=action, result={"status": "ok", "iso_time": "12:00"}))
+    # A unique tool-output marker cannot collide with the permitted log timestamp.
+    tool_output = "private-tool-time:12:00"
+    model.respond_to_observation("my private question", ToolObservation(request=action, result={"status": "ok", "iso_time": tool_output}))
 
     first, second = _records(egress)
+    assert first["time"] == second["time"] == datetime.fromisoformat(log_time).isoformat(timespec="milliseconds")
     assert first["event"] == "model_request"
     assert (first["provider"], first["model"], first["host"]) == ("deepseek", "deepseek-chat", "api.deepseek.com")
     assert first["sent"]["history_turns"] == 1 and first["sent"]["tool_results"] == 0
@@ -324,7 +332,7 @@ def test_every_request_is_logged_without_content(egress: Path) -> None:
     assert first["outcome"] == "ok" and first["streamed"] is False
     assert second["sent"]["tool_results"] == 1
     raw = egress.read_text(encoding="utf-8")
-    for content in ("private question", "earlier question", "12:00", "It is noon"):
+    for content in ("private question", "earlier question", "earlier answer", tool_output, "It is noon"):
         assert content not in raw
 
 
