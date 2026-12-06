@@ -58,7 +58,7 @@ class ExecutionTargetResolver:
             # A paired host carries its enrolled alias here, so the approval binds the
             # peer identity the operator enrolled rather than just a namespace string.
             target.update(dict(getattr(config, 'target_metadata', {}) or {}))
-        if name == 'ssh.run' and callable(getattr(server, 'execution_identity', None)):
+        if name in {'ssh.run', 'device.status'} and callable(getattr(server, 'execution_identity', None)):
             target.update(server.execution_identity(action.arguments))
         if name == 'agent.delegate':
             if self._jobs is None:
