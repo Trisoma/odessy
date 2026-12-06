@@ -4,6 +4,8 @@ User-visible changes are recorded here, starting with the next release.
 
 ## Unreleased — v0.5.0-alpha (Developer Preview)
 
+- Add opt-in simulated device-job cancellation, monotonic deadlines, persisted unconfirmed outcomes, and session-bound PNG artifact references. Real hardware and chat wiring remain separate qualification steps.
+
 - Record execution breakpoints and let API clients undo the latest task. Undo preserves the original history and checks the conversation revision again after file restore approval. Desktop controls are not included.
 - Capture and deduplicate automatic text snapshots without evicting manual checkpoints. Checkpoint capture also works before the first Git commit.
 - Enable checkpoint restore on Windows when handle-based replacement is available. Check the opened workspace identity, reject junctions and symlinks, and keep restore unavailable when the native bindings cannot be used.
