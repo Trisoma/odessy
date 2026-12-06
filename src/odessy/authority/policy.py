@@ -807,17 +807,7 @@ def collaboration_decision(request: ToolRequest, participants: Mapping[str, Any]
                 return PolicyDecision("deny", "Delegation mode is not allowed for this participant", "high", rule="collaboration_mode")
         return PolicyDecision("confirm", "Run a multi-agent handoff plan using the configured child-agent permissions", "high", rule="collaboration_handoff")
     if name == "agent.run":
-        from odessy.collaboration.runs import FLOWS
-        modes = FLOWS.get(arguments.get("flow"))
-        if modes is None:
-            return PolicyDecision("deny", "Unknown handoff flow", "medium", rule="collaboration_handoff")
-        for key, mode in zip(("from_participant", "to_participant"), modes):
-            profile = participants.get(arguments.get(key))
-            if profile is None or "delegate" not in profile.capabilities:
-                return PolicyDecision("deny", "Participant or capability is not configured", "medium", rule="collaboration_participant")
-            if mode not in profile.allowed_modes:
-                return PolicyDecision("deny", "Delegation mode is not allowed for this participant", "high", rule="collaboration_mode")
-        return PolicyDecision("confirm", "Run a two-agent handoff using the configured child-agent permissions", "high", rule="collaboration_handoff")
+        return PolicyDecision("deny", "Multi-step handoff runs are no longer supported", "high", rule="collaboration_handoff")
     if name == "agent.delegate":
         profile = participants.get(arguments.get("participant") or default_participant)
         if profile is None or "delegate" not in profile.capabilities:

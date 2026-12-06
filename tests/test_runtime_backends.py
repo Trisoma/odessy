@@ -267,11 +267,12 @@ def test_runtime_events_are_filtered_by_id_and_share_the_snapshot():
             # built without a store, so it says so rather than pretending to be durable.
             "durability", "restore",
             # Prompt 12: which backend runs this session and what it can actually do.
-            "engine",
+            "engine", "handoffs_available",
         }
         assert session.public_snapshot()["durability"] == {"enabled": False}
         assert session.public_snapshot()["restore"] == {}
         assert session.public_snapshot()["ssh_command_target"] is None
+        assert session.public_snapshot()["handoffs_available"] is False
         engine = session.public_snapshot()["engine"]
         assert engine["name"] == "legacy"
         assert engine["source"] == "default"
