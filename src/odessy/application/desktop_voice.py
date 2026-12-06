@@ -213,7 +213,7 @@ class DesktopVoice:
         """Speak genuine model sentences under one audio lease; never replay work.
 
         Queue overflow stops streaming and leaves the unspoken final suffix for
-        playback after generation. Only eight phrases may wait for the speaker.
+        playback after generation. The text queue holds up to eight phrases.
         """
         from odessy.runtime.speech import SpeechStream, speech_scope, speech_phrases
         self._available()
@@ -225,34 +225,77 @@ class DesktopVoice:
         overflow=False;failed=False;accepting=True
         suspended=False;lease_active=True;speaker_task=None
         heard=SpeechStream(lambda text:None)
+        scheduled=SpeechStream(lambda text:None)
+        stream_audio=None
+        remainder=''
+
+        def record(stream, text):
+            stream.begin()
+            stream.feed(text)
+            stream.end()
 
         def deliver(text):
             nonlocal overflow
             if not accepting or epoch!=self._epoch or overflow:return
-            try:queue.put_nowait(text)
-            except asyncio.QueueFull:overflow=True
+            try:
+                queue.put_nowait(text)
+            except asyncio.QueueFull:
+                overflow=True
+            else:
+                if stream_audio is not None:
+                    record(scheduled, text)
 
         def emit(text):
             for phrase in speech_phrases(text):
                 with contextlib.suppress(RuntimeError):loop.call_soon_threadsafe(deliver,phrase)
 
-        async def say(text):
+        def failed_output():
             nonlocal failed
+            failed=True
+            self.error='Audio output unavailable. The text answer was not retried.'
+            c.emit('audio_error',{'message':self.error})
+
+        async def say(text):
             if failed or suspended or epoch!=self._epoch:return
             try:
                 await self.audio.speak(text)
                 if not suspended:
-                    heard.begin();heard.feed(text);heard.end()
+                    record(heard, text)
             except Exception:
-                failed=True
-                self.error='Audio output unavailable. The text answer was not retried.'
-                c.emit('audio_error',{'message':self.error})
+                failed_output()
+
+        async def phrases():
+            while not suspended and epoch==self._epoch:
+                text=await queue.get()
+                if text is None:
+                    if not suspended and epoch==self._epoch:
+                        for phrase in speech_phrases(remainder):
+                            yield phrase
+                    return
+                yield text
 
         async def speaker():
-            while True:
-                text=await queue.get()
-                if text is None:return
-                await say(text)
+            if stream_audio is None:
+                while True:
+                    text=await queue.get()
+                    if text is None:return
+                    await say(text)
+            else:
+                try:
+                    await stream_audio(phrases(), lambda text: record(heard, text))
+                except Exception:
+                    failed_output()
+
+        async def finish_speaker(task):
+            if not task.done():
+                finish=asyncio.create_task(queue.put(None))
+                try:
+                    await asyncio.wait((finish, task), return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    if not finish.done():
+                        finish.cancel()
+                    await asyncio.gather(finish, return_exceptions=True)
+            await task
 
         async def pause_for_answer():
             nonlocal accepting,suspended,lease_active
@@ -261,8 +304,7 @@ class DesktopVoice:
             accepting=False;suspended=True
             await self._cancel_audio()
             if speaker_task is not None and not speaker_task.done():
-                await queue.put(None)
-                await speaker_task
+                await finish_speaker(speaker_task)
             self._speaking=False;self.owner=None;self.state='idle';lease_active=False
             self._emit(c)
 
@@ -270,10 +312,11 @@ class DesktopVoice:
         self._spoken_pause=pause_binding
 
         async def operation():
-            nonlocal accepting,failed,speaker_task,suspended,lease_active,epoch
+            nonlocal accepting,failed,speaker_task,suspended,lease_active,epoch,stream_audio,remainder
             try:
                 if self.audio is None:self.audio=self.factory()
                 self._bind_timing(c)
+                stream_audio=getattr(self.audio,'speak_stream',None)
             except Exception:
                 failed=True
                 self.error='Audio output unavailable. Typed output remains available.'
@@ -285,14 +328,17 @@ class DesktopVoice:
                 # Thread-safe deliveries queued by the completed turn precede this fence.
                 await asyncio.sleep(0)
                 accepting=False
-                if not task.done():await queue.put(None)
-                await task
+                if stream_audio is not None and not suspended and epoch==self._epoch:
+                    remainder=scheduled.unspoken(result.final_text)
+                await finish_speaker(task)
                 if suspended:
                     if self.busy:return result
                     self.owner=c.id;self.state='speaking';self._speaking=True
                     lease_active=True;suspended=False;epoch=self._epoch
-                remainder=heard.unspoken(result.final_text)
-                if remainder:await say(remainder)
+                    stream_audio=None
+                if stream_audio is None:
+                    remainder=heard.unspoken(result.final_text)
+                    if remainder:await say(remainder)
                 return result
             finally:
                 accepting=False

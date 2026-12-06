@@ -340,6 +340,44 @@ class FakePlugin:
             pass
 
 
+@pytest.fixture(params=["send", "receive", "timeout"])
+def broken_bridge_socket(monkeypatch, request):
+    from unittest.mock import Mock
+
+    sock = Mock(spec=socket.socket)
+    if request.param == "send":
+        sock.sendall.side_effect = BrokenPipeError("peer closed during authentication")
+    elif request.param == "receive":
+        sock.recv.side_effect = ConnectionResetError("peer reset before greeting")
+    else:
+        sock.recv.side_effect = socket.timeout("greeting timed out")
+    monkeypatch.setattr(LiveBridge, "_connect", lambda self, timeout: sock)
+    return sock
+
+
+def test_bridge_handshake_socket_errors_are_named_and_closed(broken_bridge_socket):
+    with pytest.raises(BridgeError, match="handshake") as caught:
+        LiveBridge(12345, "t0ken")
+    assert isinstance(caught.value.__cause__, OSError)
+    broken_bridge_socket.shutdown.assert_called_once()
+    broken_bridge_socket.close.assert_called_once()
+
+
+def test_bridge_handshake_socket_error_keeps_settled_turns_working(
+        tmp_path, fake, broken_bridge_socket):
+    config = with_fake_env(make_config(tmp_path, fake), ODESSY_HARNESS_BRIDGE="on")
+    runtime = HarnessRuntime(FakeSession(), config=config)
+    try:
+        result = run(runtime.run_turn("hello"))
+        assert result.final_text == "Hello there"
+        assert runtime.capabilities.live_text_deltas is False
+        assert runtime.capabilities.questions is False
+        assert deltas(runtime._session) == []
+        broken_bridge_socket.close.assert_called_once()
+    finally:
+        run(runtime.close())
+
+
 def test_the_bridge_authenticates_and_streams_frames():
     """Verify the bridge authenticates and streams frames."""
     plugin = FakePlugin(token="shared-token")

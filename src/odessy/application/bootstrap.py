@@ -9,6 +9,7 @@ import sys
 
 from odessy.application.session import SessionController, parse_session_command
 from odessy.authority.audit import current_audit, audit_scope
+from odessy.collaboration.audit_bridge import attach_delegation_bridge
 from odessy.collaboration.config import load_config
 from odessy.collaboration.context import collaboration_scope
 from odessy.collaboration.jobs import JobManager
@@ -258,9 +259,14 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
 
         for adapter in ("codex", "claude_code", "custom_agent"):
             service.register_adapter(adapter, coding_advice)
+
+        def delegation_brief(task):
+            provider = getattr(controller, "_delegation_brief", None)
+            return provider(task) if callable(provider) else task
+
         if config.settings.enabled:
             servers = (*servers, ExecutionTarget(build_collaboration_server(
-                service, jobs, grants=grants)))
+                service, jobs, grants=grants, brief_provider=delegation_brief)))
         from odessy.interaction.tools import build_interaction_server
         servers = (*servers, ExecutionTarget(build_interaction_server(lambda: controller.interactions)))
         if simulated_fleet is not None:
@@ -331,6 +337,7 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
                     raise
             controller.interactions.handler = terminal_interaction
         jobs.event_sink = lambda event: controller.emit("job", event)
+        attach_delegation_bridge(jobs, controller)
         return controller
     except BaseException:
         await resources.aclose()
