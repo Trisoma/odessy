@@ -9,6 +9,7 @@ import sys
 
 from odessy.application.session import SessionController, parse_session_command
 from odessy.authority.audit import current_audit, audit_scope
+from odessy.collaboration.audit_bridge import attach_delegation_bridge
 from odessy.collaboration.config import load_config
 from odessy.collaboration.context import collaboration_scope
 from odessy.collaboration.jobs import JobManager
@@ -331,6 +332,7 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
                     raise
             controller.interactions.handler = terminal_interaction
         jobs.event_sink = lambda event: controller.emit("job", event)
+        attach_delegation_bridge(jobs, controller)
         return controller
     except BaseException:
         await resources.aclose()
