@@ -110,3 +110,16 @@ async def test_model_consultation_uses_real_policy_mcp_and_local_synthesis(tmp_p
     assert seen[0].result["participant"] == "peer"
     assert seen[0].result["answer"] == "Peer suggests a garden walk"
     assert result.final_text.startswith("My synthesis:")
+
+
+def test_removed_handoff_tools_are_not_registered_or_offered():
+    from odessy.tools.catalog import COLLABORATION_TOOLS
+    from odessy.tools.tool_contracts import COLLABORATION_SCHEMAS, TOOL_REQUEST_SCHEMAS, build_openai_tools
+
+    expected = {"model.consult", "agent.delegate", "agent.job_status", "agent.cancel"}
+    assert set(COLLABORATION_SCHEMAS) == COLLABORATION_TOOLS == expected
+    removed = {"agent.run", "agent.run_continue", "agent.run_status", "agent.run_cancel",
+               "agent.plan_run", "agent.plan_continue", "agent.plan_status", "agent.plan_cancel"}
+    assert removed.isdisjoint(TOOL_REQUEST_SCHEMAS)
+    assert {tool["function"]["name"] for tool in build_openai_tools()}.isdisjoint(
+        name.replace(".", "__") for name in removed)

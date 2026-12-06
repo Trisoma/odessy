@@ -42,40 +42,7 @@ COLLABORATION_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "agent.job_status": {"properties": {"job_id": {"type": "string"}}, "required": ["job_id"]},
     "agent.cancel": {"properties": {"job_id": {"type": "string"}}, "required": ["job_id"]},
-    "agent.run": {
-        "properties": {
-            "flow": {"type": "string", "enum": ["document_to_code", "code_to_review"]},
-            "from_participant": {"type": "string"}, "from_task": {"type": "string"},
-            "to_participant": {"type": "string"}, "to_task": {"type": "string"},
-            "workspace": {"type": "string", "optional": True},
-        },
-        "required": ["flow", "from_participant", "from_task", "to_participant", "to_task"],
-    },
-    "agent.run_continue": {
-        "properties": {
-            "run_id": {"type": "string", "optional": True},
-            "artifact_sha256": {"type": "string", "optional": True},
-        },
-        "required": [],
-    },
-    "agent.run_status": {"properties": {"run_id": {"type": "string", "optional": True}}, "required": []},
-    "agent.run_cancel": {"properties": {"run_id": {"type": "string", "optional": True}}, "required": []},
-    "agent.plan_run": {
-        "properties": {
-            "steps": {"type": "array", "items": {"type": "object"}},
-            "workspace": {"type": "string", "optional": True},
-        },
-        "required": ["steps"],
-    },
-    "agent.plan_continue": {
-        "properties": {
-            "run_id": {"type": "string", "optional": True},
-            "artifact_sha256": {"type": "string", "optional": True},
-        },
-        "required": [],
-    },
-    "agent.plan_status": {"properties": {"run_id": {"type": "string", "optional": True}}, "required": []},
-    "agent.plan_cancel": {"properties": {"run_id": {"type": "string", "optional": True}}, "required": []},
+
 }
 
 DEVICE_SCHEMAS: dict[str, dict[str, Any]] = {
