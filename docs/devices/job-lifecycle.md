@@ -27,10 +27,9 @@ python -m pytest tests/test_device_job_lifecycle.py tests/test_device_job_http.p
 ## State and identity contract
 
 Base: current `develop` (`a4c2c17`). Simulation only; no real devices are registered.
-The Dec 5 adapter currently defines `DeviceJob(id, session_id, device_id, alias,
-generation, operation, state, result)` in its uncommitted `devices/simulated.py`.
-This slice accepts those exact identity fields through `admit`; it does not
-allocate a replacement ID, select targets, approve operations, or write chat history.
+The combined adapter uses `devices/jobs.py` as its job record. `admit` retains
+the approved job ID, session, device, alias, generation and operation; it does not
+select targets, approve operations, or write chat history.
 The existing coding-CLI `collaboration.jobs.JobManager` is a separate job kind.
 
 | Current state | Verified event | Next state |
@@ -61,22 +60,24 @@ Image results cross the application ArtifactStore. Its generated artifact ID,
 not any supplied filename, locates bytes in SQLite. The inspected base has no
 reusable binary job-artifact store; this application-owned boundary is new. Validation, artifact insertion,
 and terminal job update share a transaction. References bind artifact/job/session,
-media type and size. Only the owning session may retrieve bytes. The initial
+media type and size. The owning session may retrieve bytes. A resumed session
+may also read completed history when its server-owned conversation identity matches;
+it cannot cancel the old session's jobs. The initial
 format is bounded non-interlaced, 8-bit PNG with validated chunks, CRC and pixels.
 
 Integration point: after the existing approval callback admits an exact target,
 pass the existing DeviceJob to `DeviceJobService.admit`, then `dispatch`. The
 transport reports through `report(source_device_id, report)`; session-scoped
 cancel/get/artifact routes are opt-in and have no submit or approval endpoints.
-Chat/history wiring remains with Dec 5. See the final verification receipt for
-whether a combined smoke test was possible against the actual Dec 5 snapshot.
+The combined preview uses the existing conversation recorder. See the
+[current verification receipt](../verification/device-simulation-integration.md)
+for the combined chat test and the original-session restore gap.
 
 
 ## Dec 5 integration seam
 
-The Dec 5 branch is still uncommitted and completes jobs directly inside
-`DeviceFleetServer.call_tool`; it does not yet accept this service. Do not copy its
-authority or recorder into this branch. The owner can connect it as follows:
+`DeviceFleetServer.call_tool` now follows this sequence.
+`devices/preview.py` owns the app composition shared by the preview CLI and test:
 
 1. Keep the existing `before_dispatch()` exact-target approval check and
    `SimulatedFleet.resolve` generation/session checks.

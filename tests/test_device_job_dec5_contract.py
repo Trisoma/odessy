@@ -3,10 +3,9 @@ import asyncio
 
 import httpx
 
-from odessy.application.api import create_app
-from odessy.application.bootstrap import create_controller
+from odessy.devices.preview import create_preview_app
 from odessy.devices.job_simulator import fixture_png
-from odessy.devices.simulated import DeviceFixtureModel, SimulatedFleet
+from odessy.devices.simulated import SimulatedFleet
 
 
 def test_chat_jobs_cancel_disconnect_image_and_restore(tmp_path, monkeypatch):
@@ -17,12 +16,7 @@ def test_chat_jobs_cancel_disconnect_image_and_restore(tmp_path, monkeypatch):
     async def run():
         now = [0.0]
         fleet = SimulatedFleet(tmp_path / 'jobs.sqlite', latency=0.03, clock=lambda: now[0])
-        async def factory(restore=None, runtime=None):
-            return await create_controller(workspace=tmp_path, model=DeviceFixtureModel(fleet),
-                use_fake_model=True, simulated_fleet=fleet, restore=restore,
-                durable=True, runtime_selection='legacy')
-        app = create_app(factory, token='fixture-token', conversations_enabled=True,
-                         device_jobs=fleet.service)
+        app = create_preview_app(tmp_path, 'fixture-token', fleet=fleet)
         try:
             async with app.router.lifespan_context(app):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
@@ -67,7 +61,8 @@ def test_chat_jobs_cancel_disconnect_image_and_restore(tmp_path, monkeypatch):
 
                     await approve('atlas status')
                     job = await until(lambda: next((j for j in fleet.jobs if j.state == 'running'), None))
-                    fleet.set_connected(job.device_id, False)
+                    response = await client.post('/v1/preview/devices/' + job.device_id + '/disconnect')
+                    assert response.status_code == 200 and not response.json()['connected']
                     await settle()
                     assert fleet.service.get(sid, job.id).state == 'unconfirmed'
 
@@ -91,6 +86,7 @@ def test_chat_jobs_cancel_disconnect_image_and_restore(tmp_path, monkeypatch):
                     assert ref.artifact_id in str(snapshot['history'])
                     saved = await client.get('/v1/conversations/' + cid + '/messages')
                     assert ref.artifact_id in saved.text and 'unconfirmed' in saved.text
+                    assert (await client.get(image_route, headers={'Authorization': 'Bearer wrong'})).status_code == 401
                     other = (await client.post('/v1/sessions')).json()['id']
                     assert (await client.get(image_route.replace(sid, other))).status_code == 404
                     assert (await client.delete(route)).status_code == 204
@@ -110,4 +106,29 @@ def test_chat_jobs_cancel_disconnect_image_and_restore(tmp_path, monkeypatch):
                     assert len(fleet.transport.dispatched) == before
         finally:
             fleet.close()
+
+        # Rebuild both application and job service from disk, as after a process restart.
+        restarted = SimulatedFleet(tmp_path / 'jobs.sqlite')
+        app = create_preview_app(tmp_path, 'fixture-token', fleet=restarted)
+        try:
+            async with app.router.lifespan_context(app):
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                    base_url='http://test', headers={'Authorization': 'Bearer fixture-token'}) as client:
+                    assert (await client.get(restored_image)).status_code == 404
+                    original_restore = await client.post('/v1/sessions', json={'restore': sid})
+                    assert original_restore.status_code == 409
+                    assert sid not in app.state.sessions
+                    conversation = (await client.get('/v1/conversations/' + cid)).json()
+                    response = await client.post('/v1/conversations/' + cid + '/resume',
+                        json={'expected_revision': conversation['revision']})
+                    assert response.status_code == 200, response.text
+                    new_sid = response.json()['session_id']
+                    response = await client.get(image_route.replace(sid, new_sid))
+                    assert response.status_code == 200 and response.content == image.content
+                    assert (await client.get('/v1/preview/devices')).json()['jobs']
+                    assert not restarted.transport.dispatched
+                    unrelated = (await client.post('/v1/sessions')).json()['id']
+                    assert (await client.get(image_route.replace(sid, unrelated))).status_code == 404
+        finally:
+            restarted.close()
     asyncio.run(run())
