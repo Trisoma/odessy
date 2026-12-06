@@ -23,16 +23,20 @@ from odessy.tools.external_tools import NamespacedServer
 class OwnedResources:
     """Enter and exit task-bound MCP/context scopes in their owning task."""
     def __init__(self, factory):
+        from odessy.tools.persistent_sessions import current_persistent_sessions
+        self._persistent_sessions = current_persistent_sessions()
         self.ready = asyncio.get_running_loop().create_future()
         self.closing = asyncio.Event()
         self.task = asyncio.create_task(self._own(factory))
 
     async def _own(self, factory):
+        from odessy.tools.persistent_sessions import persistent_sessions_scope
         try:
-            async with factory() as servers:
-                from odessy.tools.external_tools import external_tools
-                self.ready.set_result((servers, tuple(external_tools()), current_audit()))
-                await self.closing.wait()
+            with persistent_sessions_scope(self._persistent_sessions):
+                async with factory() as servers:
+                    from odessy.tools.external_tools import external_tools
+                    self.ready.set_result((servers, tuple(external_tools()), current_audit()))
+                    await self.closing.wait()
         except BaseException as exc:
             if not self.ready.done():
                 self.ready.set_exception(exc)
