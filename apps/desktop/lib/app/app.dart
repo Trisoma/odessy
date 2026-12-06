@@ -1260,6 +1260,8 @@ class _OdessyAppState extends State<OdessyApp> {
                             onSidebar: onSidebar,
                             sidebarLabel: sidebarLabel,
                             onNavigate: _navigate,
+                            handoffsAvailable:
+                                controller.session?.handoffsAvailable ?? false,
                           ),
                         ),
                         body: Row(children: [
@@ -1841,11 +1843,12 @@ class _OdessyAppState extends State<OdessyApp> {
                 icon: Icons.work_outline,
                 selected: page == 'Jobs',
                 onTap: () => _navigate('Jobs')),
-            SidebarDestination(
-                label: 'Handoffs',
-                icon: Icons.swap_horiz,
-                selected: page == 'Handoffs',
-                onTap: () => _navigate('Handoffs')),
+            if (controller.session?.handoffsAvailable ?? false)
+              SidebarDestination(
+                  label: 'Handoffs',
+                  icon: Icons.swap_horiz,
+                  selected: page == 'Handoffs',
+                  onTap: () => _navigate('Handoffs')),
           ]);
 
   Widget _projectSectionHeading(BuildContext context, String label,

@@ -174,7 +174,35 @@ class WiredCaptureApi extends ConversationFixtureApi
       });
 }
 
+class NoHandoffsApi extends WiredCaptureApi {
+  @override
+  Future<Session> snapshot(String sid) async =>
+      Session('demo', handoffsAvailable: false);
+}
+
 void main() {
+  testWidgets('disabled handoffs disappear from navigation but Jobs remains',
+      (tester) async {
+    tester.view.physicalSize = const Size(1600, 1050);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(OdessyApp(
+        api: NoHandoffsApi(),
+        projectStore: CaptureProjects(),
+        setupBackend: SavedComponents()));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('nav-Handoffs')), findsNothing);
+    await tester.tap(find.widgetWithText(SubmenuButton, 'View'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('menu-Handoffs')), findsNothing);
+    expect(find.byKey(const ValueKey('menu-Jobs')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('menu-Jobs')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('offline-fixture'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('production composition navigation inspector and capture',
       (tester) async {
     for (final (family, asset) in [

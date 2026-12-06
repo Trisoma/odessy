@@ -3,13 +3,13 @@ import asyncio
 from mcp.server import MCPServer
 
 
-def build_collaboration_server(service, jobs=None, runs=None, *, grants=None, plan_runs=None):
-    """The collaboration tools.
+def build_collaboration_server(service, jobs=None, *, grants=None, brief_provider=None):
+    """The thin collaboration tools (consult + controlled single-job delegation).
 
-    With ``grants`` (the in-process server a session mounts), a tool that starts or
-    hands over work runs only with a one-use grant the agent issued after a person
-    approved that call. Without it (the stdio worker), the caller is the trusted
-    operator that launched the worker and approves its jobs itself.
+    With ``grants`` (the in-process server a session mounts), a tool that starts
+    work runs only with a one-use grant the agent issued after a person approved
+    that call. Without it (the stdio worker), the caller is the trusted operator
+    that launched the worker and approves its jobs itself.
     """
     server = MCPServer("odessy-collaboration")
 
@@ -45,8 +45,10 @@ def build_collaboration_server(service, jobs=None, runs=None, *, grants=None, pl
                            approval: str = "") -> dict[str, object]:
             # OdessyAgent asked its confirmation channel and issued `approval`. The
             # model cannot supply it: the tool contracts do not list the argument.
-            return await jobs.submit(participant, task, mode=mode, workspace=workspace or None,
-                                     approved=approved("agent.delegate", approval))
+            authorized = approved("agent.delegate", approval)
+            effective_task = brief_provider(task) if callable(brief_provider) else task
+            return await jobs.submit(participant, effective_task, mode=mode, workspace=workspace or None,
+                                     approved=authorized)
 
         @server.tool(name="agent.job_status")
         async def status(job_id: str) -> dict[str, object]:
@@ -55,51 +57,6 @@ def build_collaboration_server(service, jobs=None, runs=None, *, grants=None, pl
         @server.tool(name="agent.cancel")
         async def cancel(job_id: str) -> dict[str, object]:
             return await jobs.cancel(job_id)
-
-    if runs is not None:
-        @server.tool(name="agent.run")
-        async def run(flow: str, from_participant: str, from_task: str, to_participant: str, to_task: str,
-                      workspace: str = "", approval: str = "") -> dict[str, object]:
-            # Confirmed by OdessyAgent, like agent.delegate.
-            return await runs.start(flow, from_participant, from_task, to_participant, to_task,
-                                    workspace=workspace or None, approved=approved("agent.run", approval))
-
-        @server.tool(name="agent.run_continue")
-        async def run_continue(run_id: str = "", artifact_sha256: str = "", approval: str = "") -> dict[str, object]:
-            return await runs.continue_run(run_id or None, artifact_sha256 or None,
-                                           approved=approved("agent.run_continue", approval))
-
-        @server.tool(name="agent.run_status")
-        async def run_status(run_id: str = "") -> dict[str, object]:
-            return runs.get(run_id or None)
-
-        @server.tool(name="agent.run_cancel")
-        async def run_cancel(run_id: str = "") -> dict[str, object]:
-            return await runs.cancel(run_id or None)
-
-    if plan_runs is not None:
-        @server.tool(name="agent.plan_run")
-        async def plan_run(steps: list, workspace: str = "", approval: str = "") -> dict[str, object]:
-            """Start an N-step handoff plan; each step needs role, participant, task and mode.
-
-            Confirmed by OdessyAgent like agent.run. The model cannot supply the
-            approval argument. Every transition still needs a separate approval.
-            """
-            return await plan_runs.start_plan(steps, workspace=workspace or None,
-                                              approved=approved("agent.plan_run", approval))
-
-        @server.tool(name="agent.plan_continue")
-        async def plan_continue(run_id: str = "", artifact_sha256: str = "", approval: str = "") -> dict[str, object]:
-            return await plan_runs.continue_plan(run_id or None, artifact_sha256 or None,
-                                                 approved=approved("agent.plan_continue", approval))
-
-        @server.tool(name="agent.plan_status")
-        async def plan_status(run_id: str = "") -> dict[str, object]:
-            return plan_runs.get(run_id or None)
-
-        @server.tool(name="agent.plan_cancel")
-        async def plan_cancel(run_id: str = "") -> dict[str, object]:
-            return await plan_runs.cancel(run_id or None)
 
     return server
 

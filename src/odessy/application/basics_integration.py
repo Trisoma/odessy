@@ -260,6 +260,16 @@ class PersistentComposition:
         controller._access_modes = self.modes
         controller._basics_service_instance = self.dependencies.service_instance_id
         controller._basics_composition = self
+        from odessy.collaboration.brief import memory_brief_provider
+
+        def delegation_project():
+            if getattr(controller, "_closed", False) or controller._conversation_id != cid:
+                raise Conflict("Delegation context owner changed")
+            self.check_workspace(controller, cid)
+            return self.service.store.get(cid)["project_id"]
+
+        controller._delegation_brief = memory_brief_provider(
+            self.wave2.memory, delegation_project)
         return controller
 
     @staticmethod
