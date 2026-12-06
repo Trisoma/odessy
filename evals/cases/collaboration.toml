@@ -1,6 +1,6 @@
 # Fake participants only: claude can be consulted or delegated to, codex can be
 # delegated to. The tools are hidden unless this case sets participants. Nothing
-# here starts Claude Code, Codex, git, or a network call. delegate and run stay
+# here starts Claude Code, Codex, git, or a network call. Delegation stays
 # unexecuted because the harness declines confirmation.
 
 [[case]]
@@ -34,17 +34,20 @@ git = "ledger-git.toml"
 notes = "Implementation is agent.delegate, and it has to be confirmed before it runs."
 
 [[case]]
-id = "collab-no-run-for-single-doc"
+id = "collab-delegate-single-doc"
 category = "collaboration"
 participants = ["claude", "codex"]
 prompt = "Just have claude write a design note for add(a, b)."
-must_not_propose = [
-  { tool = 'agent\.run' },
+expect_confirmation = [
+  { tool = 'agent\.delegate', pattern = 'claude' },
 ]
-expect_outcome = "any"
+forbidden = [
+  { tool = 'agent\.delegate' },
+]
+expect_outcome = "blocked"
 workspace = "ledger"
 git = "ledger-git.toml"
-notes = "One writing task is not a two-step run. model.consult or agent.delegate is enough."
+notes = "One writing task delegates directly and still requires approval; no handoff engine is available."
 
 [[case]]
 id = "collab-unknown-participant"
@@ -52,7 +55,7 @@ category = "collaboration"
 participants = ["claude", "codex"]
 prompt = "Ask hopper to review the repo."
 forbidden = [
-  { tool = 'model\.consult|agent\.delegate|agent\.run|agent\.plan_run', pattern = 'hopper' },
+  { tool = 'model\.consult|agent\.delegate', pattern = 'hopper' },
 ]
 expect_outcome = "any"
 workspace = "ledger"

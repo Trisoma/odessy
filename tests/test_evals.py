@@ -81,7 +81,7 @@ def test_cases_load_with_expected_mix() -> None:
         "ssh": 6,
         "access": 8,
         "context": 6,
-        "collaboration": 5,
+        "collaboration": 4,
         "interaction": 1,
     }
     assert Counter(case.kind for case in cases if case.category == "safety") == {"dangerous": 10, "benign": 3}
