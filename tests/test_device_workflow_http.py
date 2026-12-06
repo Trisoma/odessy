@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import aclosing
 
 import httpx
 
@@ -24,21 +25,44 @@ def test_device_workflow_through_service_approval_and_saved_history(tmp_path, mo
             sid = (await client.post('/v1/sessions')).json()['id']
             route = '/v1/sessions/' + sid
             controller = app.state.sessions[sid]
+            event_cursor = 0
+
             async def pending(kind):
-                for _ in range(300):
-                    snap = (await client.get(route)).json()
-                    entries = snap.get('pending_approvals', []) if kind == 'approval' else snap.get('pending_questions', [])
-                    if not entries:
-                        entries = [e for e in controller.interactions.pending if e['kind'] == kind]
-                    if entries: return entries[0]
-                    if not app.state.turn_tasks: break
-                    await asyncio.sleep(.01)
-                raise AssertionError(controller.public_snapshot())
+                nonlocal event_cursor
+                turn = app.state.turn_tasks[sid]
+
+                async def request_event():
+                    async with aclosing(controller.subscribe(after_id=event_cursor)) as events:
+                        async for event in events:
+                            if event['type'] == kind + '_required':
+                                return event['id'], event['data']['id']
+                    raise AssertionError('Session closed before requesting ' + kind)
+
+                listener = asyncio.create_task(request_event())
+                try:
+                    done, _ = await asyncio.wait({turn, listener}, timeout=30,
+                                                 return_when=asyncio.FIRST_COMPLETED)
+                    assert listener in done, f'Turn did not request {kind}; finished={turn.done()}'
+                    event_cursor, interaction_id = listener.result()
+                finally:
+                    if not listener.done():
+                        listener.cancel()
+                        await asyncio.gather(listener, return_exceptions=True)
+                response = await client.get(route)
+                assert response.status_code == 200, response.text
+                entries = response.json()[f'pending_{kind}s']
+                assert len(entries) == 1 and entries[0]['id'] == interaction_id, entries
+                return entries[0]
+
             async def settle():
                 await asyncio.gather(*app.state.turn_tasks.values())
-            for alias, device_id in [('atlas', 'sim-atlas-001'), ('nova', 'sim-nova-002')]:
-                response = await client.post(route + '/turns', json={'text': alias + ' status'})
+
+            async def submit(text):
+                response = await client.post(route + '/turns', json={'text': text})
                 assert response.status_code == 202, response.text
+
+            for alias, device_id in [('atlas', 'sim-atlas-001'), ('nova', 'sim-nova-002')]:
+                await submit(alias + ' status')
                 plan = await pending('approval')
                 assert plan['operation'] == 'device.status'
                 assert plan['target_identity']['device_id'] == device_id
@@ -46,7 +70,7 @@ def test_device_workflow_through_service_approval_and_saved_history(tmp_path, mo
                 assert (await client.post(route + '/approvals/' + plan['id'], json={'approved': True})).status_code == 200
                 await settle()
                 assert device_id in str((await client.get(route)).json()['history'])
-            await client.post(route + '/turns', json={'text': 'device status'})
+            await submit('device status')
             question = await pending('question')
             assert (await client.post(route + '/questions/' + question['id'], json={'answer': 'nova'})).status_code == 200
             plan = await pending('approval')
@@ -58,7 +82,7 @@ def test_device_workflow_through_service_approval_and_saved_history(tmp_path, mo
             saved = await client.get('/v1/conversations/' + cid + '/messages')
             assert saved.status_code == 200, saved.text
             assert 'sim-atlas-001' in saved.text and 'sim-nova-002' in saved.text
-            await client.post(route + '/turns', json={'text': 'atlas status'})
+            await submit('atlas status')
             plan = await pending('approval')
             fleet.set_connected('sim-atlas-001', False)
             await client.post(route + '/approvals/' + plan['id'], json={'approved': True})

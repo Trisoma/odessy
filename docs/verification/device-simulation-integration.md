@@ -135,3 +135,18 @@ The branch incorporates `develop` at `05d945f` without conflicts.
 
 After updating from `develop`, the combined device, approval, conversation and
 durable-session regression suite passed **234 tests, no skips**.
+
+The complete Windows Python 3.11 run passed 4,417 tests and 122 subtests, with
+53 environment/opt-in skips and one schema-coverage failure. That guard still
+combined only the pre-existing schema registries. It now includes the optional
+device registry while preserving the assertion that every built-in tool has a
+contract. The complete run is not recorded as an all-green run.
+
+After that test-only correction, the security, simulator, deployment, hard-eval
+and Ollama regression modules passed **118 tests with one live-Ollama skip**.
+Hosted CI must still verify its Linux/Windows Python matrix on the final head.
+
+Windows Python 3.13 finished the Atlas turn, but the test stopped polling before
+the next approval appeared. The test now waits for the session event, then checks
+that the HTTP snapshot contains that exact interaction. The affected device suite
+passed **16 tests** on Windows Python 3.11.
