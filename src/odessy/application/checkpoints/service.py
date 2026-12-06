@@ -554,6 +554,16 @@ class CheckpointService:
                 current[path] = None
         return current
 
+    def _created_hashes(self, binding, entry) -> dict[str, str]:
+        """Safe, snapshottable files created after this checkpoint was recorded."""
+        expected = entry['files_sha256']
+        unsupported = set(entry.get('unsupported') or ())
+        _, _, available, _ = self._collect(binding, self._repository_root(binding))
+        return {
+            path: digest for path, digest in available.items()
+            if path not in expected and path not in unsupported
+        }
+
     def _safe_path(self, binding, path, *, must_exist=False):
         context = _GRANT_LOOP.get()
         if context is not None and context[1].is_set():
@@ -583,9 +593,10 @@ class CheckpointService:
             raise CheckpointError(403, 'Checkpoint workspace path denied') from None
         return candidate
 
-    def _plan(self, binding, entry) -> dict[str, Any]:
+    def _plan(self, binding, entry, *, delete_created: bool = False) -> dict[str, Any]:
         expected = entry['files_sha256']
         current = self._current_hashes(binding, entry)
+        created = self._created_hashes(binding, entry) if delete_created else {}
         changes = []
         for path, recorded in expected.items():
             now = current.get(path)
@@ -596,6 +607,8 @@ class CheckpointService:
             else:
                 status = 'modified'
             changes.append({'path': path, 'status': status})
+        for path in created:
+            changes.append({'path': path, 'status': 'created'})
         changes.sort(key=lambda item: item['path'])
         unsupported = list(entry.get('unsupported', []))
         # The hash binds this exact working-tree content, not just the status list:
@@ -604,6 +617,8 @@ class CheckpointService:
                    'revision': entry['checkpoint']['revision'],
                    'changes': changes, 'unsupported': unsupported,
                    'current': current}
+        if delete_created:
+            payload['created'] = created
         return {'version': 1,
                 'checkpoint_id': entry['checkpoint']['id'],
                 'expected_revision': entry['checkpoint']['revision'],
@@ -611,7 +626,8 @@ class CheckpointService:
                 'changes': changes,
                 'unsupported': unsupported}
 
-    def restore_policy_requests(self, sid: str, checkpoint_id: str) -> list[dict[str, str]]:
+    def restore_policy_requests(self, sid: str, checkpoint_id: str, *,
+                                delete_created: bool = False) -> list[dict[str, str]]:
         """Trusted hook inputs for every file the exact restore will write."""
         binding = self._binding(sid)
         entry = self._entry(binding, checkpoint_id)
@@ -627,11 +643,15 @@ class CheckpointService:
             except UnicodeDecodeError:
                 raise CheckpointError(403, 'Checkpoint content cannot be screened safely') from None
             requests.append({'path': path, 'content': content})
+        if delete_created:
+            for path in sorted(self._created_hashes(binding, entry)):
+                self._safe_path(binding, path, must_exist=True)
+                requests.append({'path': path, 'content': ''})
         return requests
 
-    def preview(self, sid: str, checkpoint_id: str) -> dict[str, Any]:
+    def preview(self, sid: str, checkpoint_id: str, *, delete_created: bool = False) -> dict[str, Any]:
         binding = self._binding(sid)
-        plan = self._plan(binding, self._entry(binding, checkpoint_id))
+        plan = self._plan(binding, self._entry(binding, checkpoint_id), delete_created=delete_created)
         reason = _restore_unavailable_reason()
         return {**plan, 'restore_available': reason is None,
                 'restore_unavailable_reason': reason}
@@ -775,7 +795,7 @@ class CheckpointService:
             _GRANT_LOOP.reset(token)
 
     def restore(self, sid: str, checkpoint_id: str, *, preview_hash: str,
-                expected_revision: int,
+                expected_revision: int, delete_created: bool = False,
                 commit_restore: Callable[[Callable[[], dict[str, Any]]], dict[str, Any]] | None = None
                 ) -> dict[str, Any]:
         binding = self._binding(sid)
@@ -784,7 +804,7 @@ class CheckpointService:
         if isinstance(expected_revision, bool) or not isinstance(expected_revision, int):
             raise CheckpointError(400, 'expected_revision must be an integer')
         entry = self._entry(binding, checkpoint_id)
-        plan = self._plan(binding, entry)
+        plan = self._plan(binding, entry, delete_created=delete_created)
         if entry['checkpoint']['revision'] != expected_revision:
             raise CheckpointError(409, 'Checkpoint revision changed; preview again')
         if plan['preview_hash'] != preview_hash:
@@ -802,19 +822,24 @@ class CheckpointService:
         binding = self._binding(sid)
         with self._lock(binding):
             current = self._current_hashes(binding, entry)
-            if self._plan(binding, self._entry(binding, checkpoint_id))['preview_hash'] != preview_hash:
+            created = self._created_hashes(binding, entry) if delete_created else {}
+            if self._plan(binding, self._entry(binding, checkpoint_id),
+                          delete_created=delete_created)['preview_hash'] != preview_hash:
                 raise CheckpointError(409, 'Workspace changed during authorization')
             _, _, available, _ = self._collect(binding, self._repository_root(binding))
             if any(digest is not None and available.get(path) != digest
                    for path, digest in current.items()):
                 raise CheckpointError(409, 'Restore requires a recoverable safety copy of every target')
+            if any(available.get(path) != digest for path, digest in created.items()):
+                raise CheckpointError(409, 'Restore requires a recoverable safety copy of every created file')
             safety = self._snapshot(binding, f'pre-restore {entry["checkpoint"]["label"]}'[:MAX_LABEL],
                                     kind='safety', pinned=checkpoint_id)
-            if self._current_hashes(binding, entry) != current:
+            if (self._current_hashes(binding, entry) != current
+                    or (delete_created and self._created_hashes(binding, entry) != created)):
                 raise CheckpointError(409, 'Workspace changed during safety capture')
             def apply() -> dict[str, Any]:
                 try:
-                    self._apply(binding, entry, current=current)
+                    self._apply(binding, entry, current=current, created=created)
                     data = self._read_metadata(binding)
                     data['revision'] = int(data['revision']) + 1
                     self._write_metadata(binding, data)
@@ -831,7 +856,7 @@ class CheckpointService:
             # a conversation write transaction while waiting for user approval.
             return apply() if commit_restore is None else commit_restore(apply)
 
-    def _apply(self, binding, entry, *, current=None) -> None:
+    def _apply(self, binding, entry, *, current=None, created=None) -> None:
         reason = _restore_unavailable_reason()
         if reason is not None:
             raise CheckpointError(501, reason)
@@ -839,8 +864,8 @@ class CheckpointService:
         ref = f'{REF_PREFIX}{entry["checkpoint"]["id"]}'
         restored: list[str] = []
         try:
-            self._apply_files(binding, entry, current=current, root=root, ref=ref,
-                              restored=restored)
+            self._apply_files(binding, entry, current=current, created=created or {},
+                              root=root, ref=ref, restored=restored)
         except CheckpointError as exc:
             # A multi-file restore is not atomic. If any file was already
             # replaced, say so explicitly instead of silently leaving a partial
@@ -850,8 +875,8 @@ class CheckpointService:
                 exc.details.setdefault('restored_files', list(restored))
             raise
 
-    def _apply_files(self, binding, entry, *, current, root: Path, ref: str,
-                     restored: list[str]) -> None:
+    def _apply_files(self, binding, entry, *, current, created: Mapping[str, str],
+                     root: Path, ref: str, restored: list[str]) -> None:
         for path in sorted(entry['files_sha256']):
             if current is not None and current[path] == entry['files_sha256'][path]:
                 continue
@@ -887,6 +912,30 @@ class CheckpointService:
                     raise
                 except Exception:
                     raise CheckpointError(503, 'Windows anchored restore failed') from None
+            restored.append(path)
+        for path in sorted(created):
+            expected_digest = created[path]
+            try:
+                target = self._safe_path(binding, path, must_exist=True)
+                observed = _hash_bytes(target.read_bytes()) if target.is_file() else None
+                if observed != expected_digest:
+                    raise CheckpointError(409, 'Created file changed after approval')
+            except CheckpointError:
+                raise
+            except OSError:
+                raise CheckpointError(503, 'Created file could not be verified for removal') from None
+            if os.name != 'nt':
+                try:
+                    self._unlink_at_root(binding, path, expected_digest)
+                except CheckpointError:
+                    raise
+                except OSError:
+                    raise CheckpointError(503, 'Created file could not be removed') from None
+            else:
+                try:
+                    target.unlink()
+                except OSError:
+                    raise CheckpointError(503, 'Created file could not be removed') from None
             restored.append(path)
 
     def _replace_at_root(self, binding, path, data, current):
@@ -934,6 +983,30 @@ class CheckpointService:
                 os.unlink(temporary, dir_fd=fd)
             except FileNotFoundError:
                 pass
+            os.close(fd)
+
+    def _unlink_at_root(self, binding, path: str, expected_sha256: str) -> None:
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        fd = os.open(binding.root_path, flags)
+        try:
+            info = os.fstat(fd)
+            if (info.st_dev, info.st_ino) != binding.root_identity:
+                raise CheckpointError(409, 'Workspace root changed')
+            parts = Path(path).parts
+            for component in parts[:-1]:
+                next_fd = os.open(component, flags, dir_fd=fd)
+                os.close(fd)
+                fd = next_fd
+            try:
+                source = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
+            except FileNotFoundError:
+                raise CheckpointError(409, 'Created file changed after approval') from None
+            with os.fdopen(source, 'rb') as stream:
+                digest = _hash_bytes(stream.read(MAX_FILE_BYTES + 1))
+            if digest != expected_sha256:
+                raise CheckpointError(409, 'Created file changed after approval')
+            os.unlink(parts[-1], dir_fd=fd)
+        finally:
             os.close(fd)
 
     def delete(self, sid: str, checkpoint_id: str) -> None:
