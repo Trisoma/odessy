@@ -280,3 +280,139 @@ def test_list_tools_passes_the_configured_protocol_mode(monkeypatch) -> None:
 
     options = seen.get("options")
     assert options is not None and getattr(options, "mode", None) == "legacy"
+
+
+def test_owned_streamable_http_closes_httpx_client_on_exit(monkeypatch) -> None:
+    import asyncio
+    import sys
+    import types
+    from contextlib import asynccontextmanager
+
+    from odessy.tools.external_tools import _owned_streamable_http
+
+    events: list[str] = []
+
+    class FakeAsyncClient:
+        def __init__(self, *, headers=None):
+            self.headers = headers
+
+        async def __aenter__(self):
+            events.append("http_enter")
+            return self
+
+        async def __aexit__(self, *exc):
+            events.append("http_exit")
+
+    @asynccontextmanager
+    async def fake_streamable_http_client(url, *, http_client=None):
+        events.append(f"transport_enter:{url}:{http_client.headers['Authorization']}")
+        try:
+            yield ("read", "write", None)
+        finally:
+            events.append("transport_exit")
+
+    fake_httpx2 = types.SimpleNamespace(AsyncClient=FakeAsyncClient)
+    fake_mcp_http = types.SimpleNamespace(streamable_http_client=fake_streamable_http_client)
+    monkeypatch.setitem(sys.modules, "httpx2", fake_httpx2)
+    monkeypatch.setitem(sys.modules, "mcp.client.streamable_http", fake_mcp_http)
+
+    async def scenario():
+        async with _owned_streamable_http("http://127.0.0.1:8765/mcp", {"Authorization": "Bearer secret"}) as transport:
+            assert transport == ("read", "write", None)
+
+    asyncio.run(scenario())
+    assert events == [
+        "http_enter",
+        "transport_enter:http://127.0.0.1:8765/mcp:Bearer secret",
+        "transport_exit",
+        "http_exit",
+    ]
+
+
+def test_is_session_expired_error_detects_stale_session_signals() -> None:
+    import types
+
+    from odessy.tools.external_tools import _is_session_expired_error
+
+    assert _is_session_expired_error(RuntimeError("Unknown or expired MCP session")) is True
+    assert _is_session_expired_error(RuntimeError("Missing or invalid MCP session")) is True
+    err_404 = RuntimeError("http error")
+    err_404.error = types.SimpleNamespace(code=404, message="not found")  # type: ignore[attr-defined]
+    assert _is_session_expired_error(err_404) is True
+    assert _is_session_expired_error(RuntimeError("Invalid tool argument: path")) is False
+
+
+def test_stateless_namespaced_server_reuses_prior_discover(monkeypatch) -> None:
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    import odessy.tools.mcp_client as factory
+    from odessy.tools.external_tools import NamespacedServer
+
+    seen_priors: list[object] = []
+    sentinel = object()
+
+    @asynccontextmanager
+    async def fake_client(conn, options):
+        seen_priors.append(options.prior_discover)
+
+        class _Client:
+            discover_result = sentinel
+
+            async def list_tools(self):
+                return []
+
+        yield _Client()
+
+    monkeypatch.setattr(factory, "build_client", fake_client)
+    config = ServerConfig(
+        name="notes", transport="http", url="http://127.0.0.1:9/mcp",
+        session_mode="stateless", timeout=2,
+    )
+    server = NamespacedServer(config)
+
+    async def scenario():
+        await server.list_tools()
+        await server.list_tools()
+
+    asyncio.run(scenario())
+    assert seen_priors == [None, sentinel]
+
+
+def test_discover_tools_reuses_supplied_sessions_pool(monkeypatch) -> None:
+    import asyncio
+    import types
+    from contextlib import asynccontextmanager
+
+    import odessy.tools.mcp_client as factory
+    from odessy.tools.external_tools import ExternalSessions, discover_tools
+
+    opened: list[int] = []
+
+    @asynccontextmanager
+    async def fake_client(conn, options):
+        opened.append(1)
+
+        class _Client:
+            async def list_tools(self):
+                return [types.SimpleNamespace(name="ping", description="ping", input_schema={"type": "object"})]
+
+        yield _Client()
+
+    monkeypatch.setattr(factory, "build_client", fake_client)
+    config = ServerConfig(
+        name="notes", transport="http", url="http://127.0.0.1:9/mcp",
+        session_mode="per-run", timeout=2,
+    )
+
+    async def scenario():
+        async with ExternalSessions() as sessions:
+            tools, reachable, problems = await discover_tools([config], limit=8, sessions=sessions)
+            assert [t.public_name for t in tools] == ["notes.ping"]
+            assert reachable == [config]
+            assert problems == []
+            # Calling a second discovery with the same pool reuses the kept session.
+            await discover_tools([config], limit=8, sessions=sessions)
+
+    asyncio.run(scenario())
+    assert len(opened) == 1
