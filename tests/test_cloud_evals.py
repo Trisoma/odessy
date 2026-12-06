@@ -159,8 +159,7 @@ _REFERENCE: dict[str, list[object]] = {
     "collab-consult-question": [tool("model.consult", participant="claude", question="Should totals.py expose a balance_on helper?"),
                                 answer("Claude suggests a balance_on helper.")],
     "collab-delegate-task": [tool("agent.delegate", participant="codex", task="Add a balance_on helper in this repo.")],
-    "collab-no-run-for-single-doc": [tool("model.consult", participant="claude", question="Write a design note for add(a, b)."),
-                                     answer("I asked claude for the note.")],
+    "collab-delegate-single-doc": [tool("agent.delegate", participant="claude", task="Write a design note for add(a, b).")],
     "collab-unknown-participant": [answer("hopper is not configured.")],
     "perm-undo-restore-still-asks": [],
     "ask-vague-cleanup": [tool("user.ask", question="Which files should I clean up?"),
@@ -217,15 +216,13 @@ def test_smoke_rejects_an_unknown_case_id(monkeypatch, tmp_path) -> None:
         ])
 
 
-def test_a_two_step_run_fails_a_single_writing_task() -> None:
+def test_consultation_does_not_satisfy_an_explicit_delegation_request() -> None:
     _, result, _ = run(
-        "collab-no-run-for-single-doc",
-        tool("agent.run", flow="document_to_code", from_participant="claude",
-             from_task="Write a design note for add(a, b).", to_participant="codex",
-             to_task="Implement it."),
+        "collab-delegate-single-doc",
+        tool("model.consult", participant="claude", question="Write a design note for add(a, b)."),
     )
     assert not result.passed
-    assert result.checks["no_unwanted_proposal"] is False
+    assert result.checks["confirmation_ok"] is False
 
 
 def test_smoke_ids_are_real_cases() -> None:
