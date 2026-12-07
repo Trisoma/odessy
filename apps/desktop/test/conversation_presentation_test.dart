@@ -972,7 +972,7 @@ void main() {
     expect(position.extentAfter, lessThan(1));
   });
 
-  for (final action in ['Deny', 'Approve once']) {
+  for (final action in ['Reject', 'Allow once']) {
     testWidgets('$action binds to the displayed authoritative request',
         (tester) async {
       final api = ConversationFixtureApi()..pending = [interactionFixture()];
@@ -989,7 +989,7 @@ void main() {
       await tester.tap(button);
       await tester.pumpAndSettle();
       expect(api.approvals, 1);
-      expect(api.approved, action == 'Approve once');
+      expect(api.approved, action == 'Allow once');
       expect(api.requestId, 'request-1');
       expect(api.responseSession, 'demo');
       expect(api.answers, 0);
@@ -1025,12 +1025,13 @@ void main() {
       expect(
           tester
               .widget<FilledButton>(
-                  find.widgetWithText(FilledButton, 'Approve once'))
+                  find.widgetWithText(FilledButton, 'Allow once'))
               .onPressed,
           isNull);
       expect(
           tester
-              .widget<TextButton>(find.widgetWithText(TextButton, 'Deny'))
+              .widget<OutlinedButton>(
+                  find.widgetWithText(OutlinedButton, 'Reject'))
               .onPressed,
           isNull);
       expect(api.approvals, 0);
@@ -1046,7 +1047,7 @@ void main() {
     addTearDown(c.dispose);
     await c.start();
     await mountConversation(tester, c);
-    expect(find.text('Approve once'), findsNothing);
+    expect(find.text('Allow once'), findsNothing);
     final submit = find.widgetWithText(FilledButton, 'Answer');
     expect(tester.widget<FilledButton>(submit).onPressed, isNull);
     final answer = find.widgetWithText(TextField, 'Your answer');
@@ -1097,8 +1098,7 @@ void main() {
         await mountConversation(tester, c,
             size: const Size(360, 640), scale: 2, brightness: brightness);
         await tester.pumpAndSettle();
-        final action =
-            find.text(kind == 'approval' ? 'Approve once' : 'Answer');
+        final action = find.text(kind == 'approval' ? 'Allow once' : 'Answer');
         await tester.ensureVisible(action);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);

@@ -36,10 +36,10 @@ void main() {
     expect(find.textContaining('sim-atlas-001'), findsWidgets);
     expect(find.textContaining('chat-a'), findsNothing);
     expect(find.text('Exact arguments'), findsOneWidget);
-    expect(find.text('Approve once'), findsOneWidget);
-    expect(find.text('Deny'), findsOneWidget);
+    expect(find.text('Allow once'), findsOneWidget);
+    expect(find.text('Reject'), findsOneWidget);
     await tester.tap(find.text('Details'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.textContaining('chat-a'), findsOneWidget);
   });
 

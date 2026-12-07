@@ -1314,6 +1314,12 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 if action=='cancel_capture' and not isinstance(data.get('capture_id'),str):raise VoiceError('capture_id is required',400)
                 if action=='stop_playback':return await desktop_voice.stop_playback(controller)
                 return await desktop_voice.cancel(controller,data.get('capture_id'))
+            if action=='speak_approval':
+                if not desktop_voice.inline_approval_enabled:raise VoiceError('Approval voice is not enabled; use the card.',503)
+                if voice_configuration is not None:await voice_configuration.refresh(app)
+                identifier=data.get('expected_interaction_id')
+                if not isinstance(identifier,str):raise VoiceError('Exact approval is required',400)
+                return await desktop_voice.prompt_approval(controller,identifier)
             if action=='test_output':
                 if voice_configuration is not None:await voice_configuration.refresh(app)
                 admission_open()

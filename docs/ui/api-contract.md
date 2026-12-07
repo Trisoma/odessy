@@ -420,3 +420,22 @@ an existing conversation and matching recorded `conversation_id`; they preserve
 session-job route to read the prior owner's job. No mutation, approval, dispatch,
 image upload or replay route is added. The Dart client refuses redirects and
 foreign owner rows, and checks the PNG reference, size and signature before use.
+
+## Inline approval voice
+
+GET `/v1/sessions/{sid}/voice` adds optional `approval_voice_supported` and
+`output_active` booleans; absence means approval voice is unavailable. POST the
+same path with `action: "speak_approval"` and `expected_interaction_id` to request
+a bounded prompt for that exact pending approval. Capture and completion retain
+the existing voice actions and capture IDs. The service enforces allowed channels
+and the complete approval binding; the client cannot supply a different action
+summary as authority.
+
+In wake mode, the service owns prompt playback and automatic recording. The
+`voice_approval` session event identifies `interaction_id`; subsequent
+`voice_transcript` events for approval speech carry the same ID. These transcripts
+belong on the card, not in ordinary dictation. `voice_state` supplies speaking,
+recording and transcribing status. Buttons retain the authenticated approval
+endpoint and the broker's first-valid-decision semantics. See
+[inline approval verification](../verification/inline-chat-approval.md) for
+supported actions, audio failure behavior and native preview reproduction.

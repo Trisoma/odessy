@@ -109,7 +109,7 @@ void main() {
               child: InteractionCard(
                   entry: c.session!.pending.single, controller: c)),
           brightness);
-      verifyPaintColors(tester, find.text('Approve once'),
+      verifyPaintColors(tester, find.text('Allow once'),
           '${brightness.name}: approval action');
       verifyPaintColors(tester, find.text('Exact arguments'),
           '${brightness.name}: request label');
@@ -143,7 +143,7 @@ void main() {
           SingleChildScrollView(
               child: InteractionCard(
                   entry: c.session!.pending.single, controller: c)),
-          'Approval required'
+          'Waiting for approval'
         ),
         (
           MonitoringDetails(
