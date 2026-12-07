@@ -111,10 +111,12 @@ requests and writes the theme screenshots. Stop the task-owned simulator after
 testing. It never opens hardware. The preview audio controls exist only in this
 explicitly launched script; the normal service does not expose them.
 
-From `apps/desktop`, run `flutter analyze --no-pub` and `flutter test --no-pub`.
-Run `dart test` and `dart analyze` from `packages/odessy_client`. From the root,
-run `python scripts/check_desktop_contracts.py --check` and the affected Python
-approval/interaction/audio tests.
+From `apps/desktop`, run `dart format --output=none --set-exit-if-changed lib test`,
+then `flutter analyze --no-pub` and `flutter test --no-pub`. Run the same format
+check, `dart analyze` and `dart test` from `packages/odessy_client`. Formatting
+is a separate CI gate; clean analysis and passing tests do not replace it. From
+the root, run `python scripts/check_desktop_contracts.py --check` and the affected
+Python approval/interaction/audio tests.
 
 The existing checkouts, DSH source and installed `D:\Odessy` were not changed.
 No PR merge, installer build or installed-app update was performed. Hosted CI and

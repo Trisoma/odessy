@@ -1030,7 +1030,8 @@ void main() {
           isNull);
       expect(
           tester
-              .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Reject'))
+              .widget<OutlinedButton>(
+                  find.widgetWithText(OutlinedButton, 'Reject'))
               .onPressed,
           isNull);
       expect(api.approvals, 0);
@@ -1097,8 +1098,7 @@ void main() {
         await mountConversation(tester, c,
             size: const Size(360, 640), scale: 2, brightness: brightness);
         await tester.pumpAndSettle();
-        final action =
-            find.text(kind == 'approval' ? 'Allow once' : 'Answer');
+        final action = find.text(kind == 'approval' ? 'Allow once' : 'Answer');
         await tester.ensureVisible(action);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
