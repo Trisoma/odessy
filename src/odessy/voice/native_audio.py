@@ -311,14 +311,10 @@ class NativePlayer:
     def generation(self):
         with self.lock:return self._generation
     def stop(self):
-        with _using_backend():
-            self._stop()
-    def _stop(self):
+        # Let playback abort and close after the in-flight native call returns.
+        # Closing the stream here can race PortAudio's blocking write.
         with self.lock:
-            self._generation+=1;stream=self.stream;self.stream=None
-        if stream is not None:
-            try:stream.abort()
-            finally:stream.close()
+            self._generation += 1
     def sequence(self, *, generation=None):
         return _NativePlayback(self, self.generation if generation is None else generation)
 
@@ -384,7 +380,6 @@ class _NativePlayback:
             with player.lock:
                 if player.stream is stream:
                     player.stream = None
-            # Stop may have detached the handle while start() was still blocked.
             try:
                 if not drain or self.generation != player.generation:
                     stream.abort()
