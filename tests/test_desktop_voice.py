@@ -343,9 +343,19 @@ def test_cancelled_request_retains_audio_lease_until_worker_finishes(stage):
         await entered.wait();task.cancel()
         with pytest.raises(asyncio.CancelledError):await task
         with pytest.raises(VoiceError):await v.start(b)
-        release.set();await asyncio.sleep(.02)
-        assert not v.busy
-        await v.close();await a.close();await b.close()
+        draining = v._draining
+        assert draining is not None and not draining.done()
+        try:
+            release.set()
+            # The lease ends when cleanup finishes, not after a scheduler-dependent delay.
+            await asyncio.wait_for(asyncio.shield(draining), timeout=5)
+            assert not v.busy
+            fresh = await v.start(b)
+            assert fresh['state'] == 'recording'
+            await v.cancel(b, fresh['capture_id'])
+        finally:
+            release.set()
+            await v.close();await a.close();await b.close()
     asyncio.run(run())
 
 

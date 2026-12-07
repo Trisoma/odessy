@@ -90,6 +90,31 @@ Windows x64 Debug preview passed the native approval integration test and
 refreshed all four light/dark captures. Audio remained synthetic; no physical
 microphone, audible TTS or installed application was exercised.
 
+## Inherited CI failure audit on December 8, 2026
+
+The audit covered the most recent 100 develop workflow runs. Three failed runs
+were associated with merged changes:
+
+- Merge #94 (`47866614900`): Windows Python 3.12 failed the audio-lease regression
+  because it assumed cancellation cleanup completed within 20 ms. The test now
+  awaits the actual drain task with a five-second failure bound, checks that the
+  competing session is refused before cleanup, and verifies it can capture after
+  cleanup. Production authorization and audio ownership are unchanged.
+- Merge #135 (`47738449626`): the Harness question fixture's released-port race
+  was already corrected by `35e5fc8`. The current fixture reserves its listener
+  before runtime startup. Its regression was rerun with the voice tests.
+- Merge #139 (`47845818270`): the macOS sandbox runner was cancelled; the strict
+  CI gate correctly rejected its abandoned result. Later develop runs passed the
+  macOS job. No sandbox check or gate was weakened.
+
+The PR's separate Flutter failure (`47868986132`) was a formatting mismatch in
+`conversation_presentation_test.dart`, fixed by `0dee328`. The replacement
+Desktop preview run `47870516195` passed. Local formatting and analysis were
+clean, and the Flutter run with the service-view opt-in enabled passed **766
+tests** with **15 skips**. The combined voice, inline approval and Harness question
+regressions passed **81 tests**. Hosted verification for the final PR head must
+still be checked separately; earlier green runs do not qualify a later commit.
+
 ## Reproduce the native preview
 
 From the repository root, use the existing Python environment with Odessy's
