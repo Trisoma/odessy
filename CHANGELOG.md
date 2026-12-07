@@ -17,6 +17,7 @@ User-visible changes are recorded here, starting with the next release.
 - Add an optional embedding back end for document retrieval, fused with the keyword ranking so a document that uses different words can still be found. No back end ships: without one, retrieval and every citation score are exactly as before.
 - Estimate Chinese, Japanese and Korean text at up to 1.5 characters per token in the optional cloud input guard. The guard also honors stricter user settings.
 - Add project memory candidates: a proposed fact stays invisible to the prompt until someone approves it, near-duplicates are flagged instead of duplicated, and an approved fact is stored with `source=extracted`. Facts injected into a request are now the ones relevant to the question instead of the newest 100.
+- Let a summarizer rewrite a conversation checkpoint into the four slots a later prompt can reuse (goal, verified facts, decisions, open questions), after the turn rather than during context assembly. Without a summarizer the summary stays extractive and nothing changes.
 
 - Update the pinned OpenTelemetry API to 1.45.2 and Node HTTP adapter to 2.1.6 for denial-of-service and request-path security fixes.
 - Keep backend exception text out of desktop audio errors while preserving device-selection guidance.
