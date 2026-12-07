@@ -127,6 +127,13 @@ SCHEMA = """
         dims INTEGER NOT NULL,
         vector BLOB NOT NULL,
         created_at TEXT NOT NULL);
+    -- v4: optional embeddings for hybrid lexical + vector memory recall.
+    CREATE TABLE IF NOT EXISTS memory_fact_vectors (
+        fact_id TEXT PRIMARY KEY REFERENCES memory_facts(id) ON DELETE CASCADE,
+        model_id TEXT NOT NULL,
+        dims INTEGER NOT NULL,
+        vector BLOB NOT NULL,
+        created_at TEXT NOT NULL);
 """
 
 

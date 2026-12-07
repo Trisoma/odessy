@@ -11,8 +11,10 @@ expired facts disappear from :meth:`MemoryService.select_for_query`.
 from __future__ import annotations
 
 import difflib
+import math
 import re
 import sqlite3
+import struct
 import uuid
 from odessy.authority.redaction import redact_text
 
@@ -85,10 +87,66 @@ def _query_words(query):
     return terms[:32]
 
 
+def _pack_vector(values):
+    floats = [float(v) for v in values]
+    return struct.pack(f'<{len(floats)}f', *floats), len(floats)
+
+
+def _unpack_vector(blob, dims):
+    if not blob or dims <= 0:
+        return None
+    try:
+        return struct.unpack(f'<{dims}f', blob)
+    except struct.error:
+        return None
+
+
+def _cosine(vec_a, vec_b):
+    if not vec_a or not vec_b or len(vec_a) != len(vec_b):
+        return 0.0
+    dot = sum(a * b for a, b in zip(vec_a, vec_b))
+    na = math.sqrt(sum(a * a for a in vec_a))
+    nb = math.sqrt(sum(b * b for b in vec_b))
+    if na == 0.0 or nb == 0.0:
+        return 0.0
+    return dot / (na * nb)
+
+
 class MemoryService:
-    def __init__(self, store: ConversationStore, *, clock=utc_now):
+    def __init__(self, store: ConversationStore, *, clock=utc_now, embedding_provider=None):
         self.store = store
         self.clock = clock
+        self.embedding_provider = embedding_provider
+
+    def _embed_text(self, text):
+        provider = self.embedding_provider
+        if provider is None:
+            return None, None
+        try:
+            if callable(provider):
+                vec = provider(text)
+                model_id = getattr(provider, 'model_id', 'custom')
+            else:
+                vectors = provider.embed([text])
+                vec = vectors[0] if vectors else None
+                model_id = getattr(provider, 'model_id', type(provider).__name__)
+            if not vec:
+                return None, None
+            return [float(v) for v in vec], str(model_id)
+        except Exception:
+            return None, None
+
+    def _store_fact_vector(self, db, fact_id, text, now):
+        vec, model_id = self._embed_text(text)
+        if vec is None:
+            return
+        blob, dims = _pack_vector(vec)
+        db.execute(
+            'INSERT INTO memory_fact_vectors (fact_id, model_id, dims, vector, created_at) '
+            'VALUES (?,?,?,?,?) '
+            'ON CONFLICT(fact_id) DO UPDATE SET model_id=excluded.model_id, '
+            'dims=excluded.dims, vector=excluded.vector, created_at=excluded.created_at',
+            (fact_id, model_id, dims, blob, now))
 
     def _project(self, db, project_id):
         _check_id(project_id, 'project_id')
@@ -149,6 +207,7 @@ class MemoryService:
                 'INSERT INTO memory_facts (id, project_id, scope, text, enabled, revision, '
                 'source, kind, expires_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
                 (fact_id, pid, resolved_scope, text, 1, 0, 'user', kind, expires_at, now, now))
+            self._store_fact_vector(db, fact_id, text, now)
             return self._wire(db.execute('SELECT * FROM memory_facts WHERE id = ?',
                                          (fact_id,)).fetchone())
 
@@ -187,6 +246,8 @@ class MemoryService:
                 (text if text is not None else row['text'],
                  int(enabled) if enabled is not None else row['enabled'],
                  next_expires, now, fact_id))
+            if text is not None:
+                self._store_fact_vector(db, fact_id, text, now)
             return self._wire(db.execute('SELECT * FROM memory_facts WHERE id = ?',
                                          (fact_id,)).fetchone())
 
@@ -232,7 +293,7 @@ class MemoryService:
             return work(db)
 
     def select_for_query(self, project_id, query, *, limit=MAX_ENABLED, include_global=True):
-        """Enabled, non-expired facts ranked with preference priority and lexical relevance.
+        """Enabled, non-expired facts ranked with preference priority and lexical+vector relevance.
 
         Global and project preferences are prioritized so durable user habits stay
         pinned across conversations; expired task facts are filtered out, and
@@ -259,19 +320,38 @@ class MemoryService:
                     (project_id,)).fetchall()
             rows = [dict(row) for row in raw_rows if not _is_expired(row['expires_at'], now)]
 
+            query_vec, query_model = self._embed_text(query) if query else (None, None)
+            vectors_by_id = {}
+            if query_vec and rows:
+                fact_ids = [row['id'] for row in rows]
+                placeholders = ','.join('?' for _ in fact_ids)
+                for vrow in db.execute(
+                    f'SELECT fact_id, model_id, dims, vector FROM memory_fact_vectors '
+                    f'WHERE fact_id IN ({placeholders})',
+                    fact_ids,
+                ):
+                    if vrow['model_id'] == query_model:
+                        vec = _unpack_vector(vrow['vector'], vrow['dims'])
+                        if vec is not None:
+                            vectors_by_id[vrow['fact_id']] = vec
+
             scored = []
             for index, row in enumerate(rows):
                 lowered = row['text'].casefold()
                 hits = sum(1 for word in words if word in lowered) if words else 0
+                sim = 0.0
+                if query_vec and row['id'] in vectors_by_id:
+                    sim = max(0.0, _cosine(query_vec, vectors_by_id[row['id']]))
+                combined = float(hits) + (2.0 * sim)
                 kind = row.get('kind') or 'fact'
                 scope = row.get('scope') or 'project'
-                # Preferences stay pinned first; within equal tier, higher lexical hits,
+                # Preferences stay pinned first; within equal tier, higher hybrid score,
                 # project scope before global, and recency win.
                 tier = 0 if kind == 'preference' else 1
                 scope_rank = 0 if scope == 'project' else 1
-                scored.append((tier, -hits, scope_rank, index, row))
+                scored.append((tier, -combined, scope_rank, index, row))
             scored.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
-            selected = [row for _tier, _hits, _scope_rank, _idx, row in scored[:limit]]
+            selected = [row for _tier, _score, _scope_rank, _idx, row in scored[:limit]]
             return selected
 
         with self.store.connection() as db:
@@ -420,6 +500,7 @@ class MemoryService:
                     'VALUES (?,?,?,?,1,0,?,?,?,?,?,?)',
                     (fact_id, pid, resolved_scope, candidate['text'], source, candidate['kind'],
                      candidate['conversation_id'], candidate.get('expires_at'), now, now))
+            self._store_fact_vector(db, fact_id, candidate['text'], now)
             db.execute('UPDATE memory_candidates SET status = ? WHERE id = ?',
                        ('approved', candidate_id))
             fact_row = db.execute('SELECT * FROM memory_facts WHERE id = ?', (fact_id,)).fetchone()
