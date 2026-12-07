@@ -74,7 +74,35 @@ class DesktopVoice:
                 try:
                     if not voice_allowed(entry):raise AudioUnavailable('This action requires keyboard or authenticated UI confirmation.')
                     if self.wake is None:raise AudioUnavailable('Wake audio stopped; answer in the application.')
-                    await self.wake.handle_interaction(entry)
+                    if entry['kind']=='approval':
+                        from .inline_approval import binding, spoken_review
+                        from odessy.interaction.phrases import normalize_answer
+                        prompt=spoken_review(entry)
+                        if not self.inline_approval_enabled or prompt is None:
+                            raise AudioUnavailable('Review this request with the buttons in chat.')
+                        stamp=binding(entry)
+                        ready_stamp=None
+                        def on_ready():
+                            nonlocal ready_stamp
+                            current=self._entry(c,entry['id'])
+                            if current is not None and binding({**current,'ready':entry['ready'],
+                                    'expires_at':entry['expires_at']})==stamp:
+                                ready_stamp=binding(current)
+                        c.emit('voice_approval',{'interaction_id':entry['id']})
+                        def resolve(text):
+                            current=self._entry(c,entry['id'])
+                            if (epoch!=self._epoch or self.owner!=c.id or self.wake is None
+                                    or current is None or len(c.interactions.pending)!=1
+                                    or ready_stamp is None or binding(current)!=ready_stamp or not voice_allowed(current)):
+                                return False
+                            c.emit('voice_transcript',{'text':c._public(text),'interaction_id':entry['id']})
+                            answer=normalize_answer(text)
+                            if answer not in ('allow once','reject'):return False
+                            c.interactions.resolve_approval(entry['id'],answer=='allow once',channel='voice')
+                            return True
+                        await self.wake.handle_interaction(entry,prompt=prompt,resolve=resolve,on_ready=on_ready)
+                    else:
+                        await self.wake.handle_interaction(entry)
                 except AudioUnavailable as error:
                     # Preserve the same pending request and stronger-channel gate.
                     if c.interactions.is_pending(entry['id']):c.interactions.mark_ready(entry['id'])

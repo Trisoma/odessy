@@ -64,3 +64,31 @@ never opens hardware. Stop the task-owned process after testing.
 
 Human visual review and hosted CI remain pending. No merge, installed-app update,
 publication or installer work was performed.
+
+
+## Automatic responses with wake listening (December 7 follow-up)
+
+When wake listening is active and approval voice is explicitly enabled, the service
+uses the existing `VoiceSession` interaction path: speak the bounded request,
+finish playback, wait for audio settling and the cue, then start recording without
+a microphone click or another wake word. The inline card shows the listening and
+transcription states and the request-bound transcript. Buttons remain available.
+Outside wake mode, the explicit microphone control is unchanged.
+
+Wake approval accepts only normalized exact “Allow once” or “Reject”. The service
+checks the current owner, epoch, single pending request, arguments and deadline
+before calling the existing broker. The readiness transition alone may update the
+deadline; changes after readiness invalidate the voice decision. Playback audio is
+excluded by the session admission boundary. Approval transcripts do not populate
+the ordinary chat composer. Stronger-channel and non-reviewable actions stay in
+the card. The production gate also applies to wake mode; it cannot fall back to
+legacy unrestricted approval speech.
+
+Follow-up automated checks: 156 Python approval/wake/audio tests passed; 61 focused
+Flutter tests passed and Flutter analysis was clean. The full desktop rerun passed
+747 tests with 16 existing opt-in skips (before the additional listening-widget test). These exercise the real wake
+session and STT dispatch with synthetic audio, not a physical microphone. The
+follow-up automatic wake path has not been exercised in the native desktop preview;
+the previous native screenshots and button/manual-voice acceptance remain valid
+only for the earlier revision. Production approval voice remains disabled pending
+hardware and native chat-switch qualification. The installed app is unchanged.

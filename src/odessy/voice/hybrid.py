@@ -461,7 +461,7 @@ class HybridAudioAdapter:
 
     # -- interactions ------------------------------------------------------------
 
-    async def handle_interaction(self, entry: dict) -> None:
+    async def handle_interaction(self, entry: dict, **review) -> None:
         """Serve one pending prompt by voice, through the injected broker.
 
         Raises :class:`AudioUnavailable` when voice cannot serve it, *before* touching
@@ -482,7 +482,7 @@ class HybridAudioAdapter:
         session = self._session
         if session is None:
             raise AudioUnavailable("the voice session is not running")
-        await session.handle_interaction(entry, self.interactions)
+        await session.handle_interaction(entry, self.interactions, **review)
 
     # -- input construction ------------------------------------------------------
 

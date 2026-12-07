@@ -60,11 +60,11 @@ class VoiceController extends ChangeNotifier {
   final _observedApprovals = <String>{};
   final _activeApprovalSessions = <String>{};
   bool get approvalVoiceAvailable =>
-      supported && snapshot?.approvalVoiceSupported == true && !wakeMode;
+      supported && snapshot?.approvalVoiceSupported == true;
 
   void _observeApprovals() {
     final sid = _sid;
-    if (sid == null) return;
+    if (sid == null || wakeMode) return;
     if (approvalId != null &&
         hasCapture &&
         !(session.session?.pending.any((e) =>
@@ -100,6 +100,7 @@ class VoiceController extends ChangeNotifier {
 
   Future<void> approvalCommand(Json entry, String action) async {
     if (!approvalVoiceAvailable ||
+        wakeMode ||
         session.session?.pending.length != 1 ||
         !session.session!.pending.any((e) => identical(e, entry)) ||
         speaking ||
@@ -224,12 +225,27 @@ class VoiceController extends ChangeNotifier {
         } catch (_) {
           /* Unknown event remains in activity. */
         }
+      } else if (event.type == 'voice_approval') {
+        final id = event.data['interaction_id'];
+        if (wakeMode &&
+            id is String &&
+            (session.session?.pending.any((e) => e['id'] == id) ?? false)) {
+          approvalId = id;
+          approvalHeard = '';
+        }
       } else if (event.type == 'voice_transcript') {
         final text = event.data['text'], captured = _sid;
         if (captured != null && text is String && text.trim().isNotEmpty) {
           if (approvalId != null &&
-              event.data['capture_id'] == snapshot?.captureId) {
+              ((wakeMode && event.data['interaction_id'] == approvalId) ||
+                  (!wakeMode &&
+                      snapshot?.captureId != null &&
+                      event.data['capture_id'] == snapshot?.captureId))) {
             approvalHeard = text.trim();
+          }
+          if (event.data['interaction_id'] != null) {
+            if (!_disposed) notifyListeners();
+            continue;
           }
           transcript = VoiceTranscript(
             sessionId: captured,
@@ -279,7 +295,8 @@ class VoiceController extends ChangeNotifier {
 
   Future<void> command(String action) async {
     if (const {'start_capture', 'finish_capture'}.contains(action) &&
-        (session.session?.pending.any((e) => e['kind'] == 'approval') ?? false)) {
+        (session.session?.pending.any((e) => e['kind'] == 'approval') ??
+            false)) {
       return;
     }
     if (session.promptBlocked &&

@@ -167,6 +167,8 @@ class VoiceSession:
     _audio_generation: int = 0
     _captured_index: int = -1
     _admit_after_index: int = -1
+    _interaction_resolve: Callable[[str], bool] | None = field(default=None, repr=False)
+    _interaction_ready: bool = False
     _interaction_attempts: int = 0
     _interaction_retry_task: asyncio.Task | None = field(default=None, repr=False)
     _input_suspended: bool = False
@@ -181,19 +183,23 @@ class VoiceSession:
             await self.handle_interaction(entry, broker)
         return handle
 
-    async def handle_interaction(self, entry: dict, broker) -> None:
+    async def handle_interaction(self, entry: dict, broker, *, prompt: str | None = None, resolve=None, on_ready=None) -> None:
         from odessy.voice.interaction import interaction_prompt, voice_allowed
 
         self._interaction = entry
+        self._interaction_resolve = resolve
+        self._interaction_ready = False
         self._interaction_broker = broker
         self._interaction_done = asyncio.get_running_loop().create_future()
         self._interaction_attempts = 0
         turn_id = self._turn_id
         try:
-            await self._interaction_cue(interaction_prompt(entry))
+            await self._interaction_cue(prompt if prompt is not None else interaction_prompt(entry))
             if self._closing or turn_id != self._turn_id:
                 return
             broker.mark_ready(entry['id'])
+            if on_ready is not None:
+                on_ready()
             if not voice_allowed(entry):
                 self.status('This action requires keyboard or authenticated UI confirmation.')
                 self.state = 'THINKING'
@@ -208,6 +214,8 @@ class VoiceSession:
                     with contextlib.suppress(Exception):
                         self.stop_speaking()
                 self._interaction = None
+                self._interaction_resolve = None
+                self._interaction_ready = False
                 self._interaction_broker = None
                 self._interaction_done = None
                 self._audio_generation += 1
@@ -217,6 +225,7 @@ class VoiceSession:
                     self.state = 'THINKING'
 
     async def _interaction_cue(self, prompt: str) -> None:
+        self._interaction_ready = False
         self._audio_generation += 1
         self._capture_pending = None
         self.state = 'INTERACTION_PROMPT'
@@ -224,7 +233,9 @@ class VoiceSession:
         if self._interaction and self._interaction['kind'] == 'approval':
             from odessy.voice.interaction import interaction_details
             self.status(interaction_details(self._interaction))
-            self.status('Approval phrase: approve this action')
+            self.status('Approval phrase: Allow once or Reject' if self._interaction_resolve is not None else 'Approval phrase: approve this action')
+        if self._interaction_resolve is not None:
+            self.status('Speaking')
         await self.speak(prompt)
         await asyncio.sleep(self.options.settling_ms / 1000)
         if self.options.cue and self.cue is not None:
@@ -234,6 +245,8 @@ class VoiceSession:
         self._vad_frames.reset()
         self.segmenter.begin()
         self.state = 'RECORDING'
+        self._interaction_ready = True
+        self.status('Recording speech')
 
     def _cancel_interaction(self, reason: str) -> None:
         if self._interaction_broker is not None:
@@ -574,7 +587,11 @@ class VoiceSession:
 
         if self._interaction is not None:
             from odessy.voice.interaction import resolve_spoken_answer
-            if resolve_spoken_answer(self._interaction, self._interaction_broker, text):
+            if not self._interaction_ready:
+                return
+            resolved = (self._interaction_resolve(text) if self._interaction_resolve is not None
+                        else resolve_spoken_answer(self._interaction, self._interaction_broker, text))
+            if resolved:
                 if self._interaction_done is not None and not self._interaction_done.done():
                     self._interaction_done.set_result(None)
                 self.state = 'THINKING'
@@ -617,6 +634,7 @@ class VoiceSession:
             self.status('This action requires keyboard or authenticated UI confirmation.')
             self.state = 'THINKING'
             return
+        self._interaction_ready = False
         self._interaction_attempts += 1
         if self._interaction_attempts <= 2:
             await self._interaction_cue('I could not use that response. Please answer the pending prompt after the cue.')

@@ -229,7 +229,18 @@ class _InteractionCardState extends State<InteractionCard> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (allowed && voice.approvalVoiceAvailable)
+            if (allowed &&
+                voice.approvalVoiceAvailable &&
+                voice.wakeMode &&
+                active)
+              Text(voice.speaking
+                  ? 'Reading the request…'
+                  : voice.recording
+                      ? 'Listening. Say “Allow once” or “Reject”.'
+                      : voice.transcribing
+                          ? 'Transcribing your decision…'
+                          : 'Review the request or use the buttons.'),
+            if (allowed && voice.approvalVoiceAvailable && !voice.wakeMode)
               TextButton.icon(
                 onPressed: enabled && !voice.speaking && !voice.busy
                     ? () => voice.approvalCommand(
@@ -255,7 +266,8 @@ class _InteractionCardState extends State<InteractionCard> {
               Text('Heard: “${voice.approvalHeard}”'),
             if (active && voice.error.isNotEmpty) Text(voice.error),
             if (allowed && !voice.approvalVoiceAvailable)
-              Text('Voice responses are unavailable. Use the buttons.', style: Theme.of(context).textTheme.bodySmall),
+              Text('Voice responses are unavailable. Use the buttons.',
+                  style: Theme.of(context).textTheme.bodySmall),
             if (!allowed)
               Text(
                 'Use the buttons for this request. Voice approval is not permitted.',

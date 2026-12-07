@@ -63,3 +63,77 @@ def test_stale_and_playback_never_authorize(change):
 def test_secret_or_shell_is_card_only():
     assert spoken_review({**DETAILS,'operation':'run_command','arguments':{'command':'secret'}}) is None
     assert spoken_review({**DETAILS,'arguments':{'device_id':'sim-atlas-001','token':'secret'}}) is None
+
+
+@pytest.mark.parametrize('answer,expected', [('Allow once', True), ('Reject', False), ('yes', None), ('hey odessy', None)])
+def test_wake_automatically_listens_after_prompt_and_binds_decision(answer, expected):
+    async def run():
+        from dataclasses import replace
+        from test_wake_session import Harness
+        h=Harness([]); session=h.build()
+        session.options=replace(session.options,settling_ms=0)
+        class Wake:
+            async def start(self):return True
+            async def handle_interaction(self,entry,**review):
+                await session.handle_interaction(entry,c.interactions,**review)
+            async def aclose(self,**kw):session._closing=True
+        class Adapter(Audio):
+            def make_wake(self,**kw):return Wake()
+        c=controller();v=DesktopVoice(lambda:Adapter(''),host='fixture',inline_approval_enabled=True)
+        await v.start_wake(c,lambda *a:None,lambda:None)
+        c.interactions.start_turn()
+        task=asyncio.create_task(c.interactions.request_approval(DETAILS))
+        for _ in range(30):
+            await asyncio.sleep(0)
+            if c.interactions.pending and c.interactions.pending[0]['ready']:break
+        assert session.state=='RECORDING'
+        assert h.spoken and 'sim-atlas-001' in h.spoken[0]
+        assert 'allow once' not in h.spoken[0].lower()
+        h.transcripts=[answer]
+        session._capture_pending=(b'synthetic speech',session._turn_id)
+        await session._transcribe_pending()
+        assert h.transcribed==[b'synthetic speech']
+        if expected is None:
+            assert c.interactions.pending
+            c.interactions.cancel_pending()
+        else:assert await task is expected
+        await task;await v.close();await c.close()
+    asyncio.run(run())
+
+@pytest.mark.parametrize('change',['arguments','expiry','owner','playback'])
+def test_wake_stale_or_own_playback_never_grants_permission(change):
+    async def run():
+        from dataclasses import replace
+        from test_wake_session import Harness
+        h=Harness([]);session=h.build();session.options=replace(session.options,settling_ms=0)
+        playing=asyncio.Event();release=asyncio.Event()
+        original=session.speak
+        async def speak(text):
+            playing.set()
+            if change=='playback':await release.wait()
+            await original(text)
+        session.speak=speak
+        class Wake:
+            async def start(self):return True
+            async def handle_interaction(self,entry,**review):await session.handle_interaction(entry,c.interactions,**review)
+            async def aclose(self,**kw):session._closing=True
+        class Adapter(Audio):
+            def make_wake(self,**kw):return Wake()
+        c=controller();v=DesktopVoice(lambda:Adapter(''),host='fixture',inline_approval_enabled=True)
+        await v.start_wake(c,lambda *a:None,lambda:None);c.interactions.start_turn()
+        task=asyncio.create_task(c.interactions.request_approval(DETAILS));await playing.wait()
+        if change=='playback':
+            await session._submit('Allow once',session._turn_id)
+            assert c.interactions.pending
+            release.set()
+        for _ in range(30):
+            await asyncio.sleep(0)
+            if c.interactions.pending and c.interactions.pending[0]['ready']:break
+        entry=c.interactions.pending[0]
+        if change=='arguments':c.interactions._pending[entry['id']][0]['arguments']={'device_id':'other'}
+        if change=='expiry':c.interactions._pending[entry['id']][0]['expires_at']=0
+        if change=='owner':v.owner='another-chat'
+        if change!='playback':await session._submit('Allow once',session._turn_id)
+        assert not task.done() or await task is False
+        c.interactions.cancel_pending();await task;await v.close();await c.close()
+    asyncio.run(run())
