@@ -76,6 +76,21 @@ Future<void> mountAccessible(
 }
 
 void main() {
+  test('text fields show a focus ring in light and dark themes', () {
+    for (final brightness in Brightness.values) {
+      final theme = odessyTheme(brightness);
+      final input = theme.inputDecorationTheme;
+      final normal = input.border! as OutlineInputBorder;
+      final focused = input.focusedBorder! as OutlineInputBorder;
+      final focusedError = input.focusedErrorBorder! as OutlineInputBorder;
+      expect(normal.borderSide, BorderSide.none);
+      expect(focused.borderSide,
+          BorderSide(color: theme.colorScheme.primary, width: 2));
+      expect(focusedError.borderSide,
+          BorderSide(color: theme.colorScheme.error, width: 2));
+    }
+  });
+
   tearDownAll(() {
     Directory('build/review').createSync(recursive: true);
     File('build/review/paint-color-contrast.json').writeAsStringSync(
