@@ -27,6 +27,7 @@ import uuid
 from ..agent_basics import PreparedContext
 from ..conversations.store import (Conflict, ConversationStore, Invalid, NotFound,
                                    _check_id, _check_int, utc_now)
+from ..conversations.undo_filter import filter_undone_events
 from .render import CITATION_LABEL, FACT_LABEL, HEADER, SUMMARY_LABEL
 from ...runtime.types import ConversationTurn
 
@@ -41,9 +42,9 @@ def _sha(text):
 
 
 def _turns_from_events(events):
-    """Completed exchanges in order, with the sequence that settled each answer."""
+    """Completed exchanges in order, excluding turns invalidated by undo events."""
     turns, pending = [], None
-    for event in events:
+    for event in filter_undone_events(events):
         payload = event['payload'] if isinstance(event.get('payload'), dict) else {}
         text = payload.get('text')
         if event['kind'] == 'user':
@@ -127,33 +128,45 @@ class ContextService:
 
     # -- summaries -------------------------------------------------------
 
-    def _summary_row(self, db, conversation_id):
+    def _summary_row(self, db, conversation_id, through_sequence):
         return db.execute(
-            'SELECT * FROM context_summaries WHERE conversation_id = ? '
-            'ORDER BY through_sequence DESC, created_at DESC LIMIT 1',
-            (conversation_id,)).fetchone()
+            'SELECT * FROM context_summaries WHERE conversation_id = ? AND through_sequence = ? '
+            'ORDER BY created_at DESC LIMIT 1',
+            (conversation_id, through_sequence)).fetchone()
 
     def summarize(self, conversation_id, *, keep_recent=RECENT_TURNS):
         """Create/reuse the durable extractive summary of older completed turns.
 
-        ``keep_recent`` is a step, not a count: the summary covers whole checkpoints,
-        so repeated calls between two of them reuse one row instead of inserting a
-        new one per turn (and rewriting the prompt prefix with it).
+        ``keep_recent`` advances in checkpoint steps so the summary stays stable
+        between checkpoints. Read events and insert inside one write transaction
+        so a concurrent undo cannot leave a summary covering undone turns.
         """
         _check_id(conversation_id)
         keep_recent = _check_int(keep_recent, 'keep_recent', 0)
-        events = self.store.raw_events(conversation_id)
-        turns = _turns_from_events(events)
-        older, _ = _split_turns(turns, keep_recent)
-        row = self.store.get(conversation_id)
-        if not older:
-            return None
-        text = _extractive(older)
-        source_hash = _sha('\n'.join(turn['user'] + '\n' + turn['assistant'] for turn in older))
-        through = older[-1]['through_sequence']
 
         def work(db):
-            existing = self._summary_row(db, conversation_id)
+            row = db.execute('SELECT * FROM conversations WHERE id = ?',
+                             (conversation_id,)).fetchone()
+            if row is None:
+                raise NotFound('Conversation not found')
+            raw_rows = db.execute(
+                'SELECT sequence, event_id, kind, created_at, payload_json '
+                'FROM conversation_events WHERE conversation_id = ? ORDER BY sequence',
+                (conversation_id,)).fetchall()
+            events = tuple(
+                {'sequence': r['sequence'], 'event_id': r['event_id'],
+                 'kind': r['kind'], 'created_at': r['created_at'],
+                 'payload': json.loads(r['payload_json'])}
+                for r in raw_rows
+            )
+            turns = _turns_from_events(events)
+            older, _ = _split_turns(turns, keep_recent)
+            if not older:
+                return None
+            text = _extractive(older)
+            source_hash = _sha('\n'.join(turn['user'] + '\n' + turn['assistant'] for turn in older))
+            through = older[-1]['through_sequence']
+            existing = self._summary_row(db, conversation_id, through)
             if (existing is not None and existing['through_sequence'] == through
                     and existing['source_hash'] == source_hash):
                 return dict(existing)
@@ -168,8 +181,7 @@ class ContextService:
                         source_hash, text, METHOD, summary['created_at']))
             return summary
 
-        with self.store.connection() as db, db:
-            return work(db)
+        return self.store._write('extension', work)
 
     def _wire_summary(self, row):
         if row is None:
@@ -335,6 +347,21 @@ class ContextService:
                 'citations': json.loads(used['citations_json']),
                 'chars_used': used['chars_used'],
                 'budget_chars': used['budget_chars'], 'method': used['method']}
+
+    def invalidate_summaries_from(self, conversation_id, from_sequence):
+        """Drop persisted summaries covering sequences invalidated by an undo."""
+        _check_id(conversation_id)
+        from_sequence = _check_int(from_sequence, 'from_sequence', 0)
+
+        def work(db):
+            summaries = db.execute(
+                'DELETE FROM context_summaries WHERE conversation_id = ? AND through_sequence >= ?',
+                (conversation_id, from_sequence)).rowcount
+            db.execute('DELETE FROM context_usage WHERE conversation_id = ?', (conversation_id,))
+            return summaries
+
+        with self.store.connection() as db, db:
+            return work(db)
 
     def forget_conversation(self, conversation_id):
         _check_id(conversation_id)

@@ -37,6 +37,7 @@ KINDS = ('task-start', 'critical-before', 'critical-after', 'step', 'timer', 'in
 MAX_EXCERPT = 200
 MAX_ARG_VALUE = 256
 MAX_FILES = 1000
+MAX_CONSECUTIVE_ERRORS = 3
 
 
 class Unsupported(StorageError):
@@ -105,12 +106,14 @@ class BreakpointService:
         request_grant: Callable[[str, Mapping[str, Any]], Any] | None = None,
         clock: Callable[[], str] | None = None,
         check_owner: Callable[[str, str | None], None] | None = None,
+        on_undo: Callable[[str, Mapping[str, Any]], None] | None = None,
     ) -> None:
         self.store = store
         self.checkpoints = checkpoints
         self.request_grant = request_grant
         self._clock = clock or utc_now
         self._check_owner = check_owner or (lambda cid, sid: None)
+        self._on_undo = on_undo
 
     # -- recording -------------------------------------------------------
 
@@ -333,6 +336,11 @@ class BreakpointService:
                                       {'safety_checkpoint_id': receipts['safety_checkpoint_id'],
                                        'restored_files': rollback['files']}) from None
             raise
+        if self._on_undo is not None:
+            try:
+                self._on_undo(cid, event['payload'])
+            except Exception:
+                pass  # Undo is already durable; downstream cache sync is best-effort.
         return {'version': 1, 'conversation_id': cid, 'undo_id': payload['id'],
                 'undo_of': payload['undo_of'], 'breakpoint_id': breakpoint_id,
                 'invalidates_through_sequence': payload['invalidates_through_sequence'],
@@ -387,9 +395,10 @@ class BreakpointService:
 def build_service(store: ConversationStore, *, checkpoints: Any | None = None,
                   request_grant: Callable[[str, Mapping[str, Any]], Any] | None = None,
                   clock: Callable[[], str] | None = None,
-                  check_owner: Callable[[str, str | None], None] | None = None) -> BreakpointService:
+                  check_owner: Callable[[str, str | None], None] | None = None,
+                  on_undo: Callable[[str, Mapping[str, Any]], None] | None = None) -> BreakpointService:
     return BreakpointService(store, checkpoints=checkpoints, request_grant=request_grant,
-                             clock=clock, check_owner=check_owner)
+                             clock=clock, check_owner=check_owner, on_undo=on_undo)
 
 class BreakpointHook:
     """Per-live-session adapter the runtime agent loop calls at dispatch points.
@@ -419,6 +428,7 @@ class BreakpointHook:
         self._clock = clock or time.monotonic
         self._last_breakpoint_at = self._clock()
         self._error: str = ''
+        self._consecutive_errors: int = 0
         self._file_hashes: dict[str, str] = {}
         self._step = 0
         self._task_start_breakpoint: str = ''
@@ -473,9 +483,12 @@ class BreakpointHook:
             self._auto_snapshot_files = {str(k): str(v) for k, v in hashes.items()}
             self._file_hashes.update(self._auto_snapshot_files)
 
+    def _undo_boundaries(self) -> list[str]:
+        return [self._task_start_breakpoint] if self._task_start_breakpoint else []
+
     def _write(self, *, kind: str, **kwargs: Any) -> dict[str, Any] | None:
         if self._error:
-            return None  # one failure per session; do not spam the stream
+            return None  # tripped for this turn after consecutive failures
         ctx = self._ctx()
         payload: dict[str, Any] = {
             'kind': kind,
@@ -489,9 +502,12 @@ class BreakpointHook:
         try:
             result = self.service.record(self.conversation_id, **payload)
             self._last_breakpoint_at = self._clock()
+            self._consecutive_errors = 0
             return result
         except (StorageError, Invalid, ValueError) as exc:
-            self._error = f'{type(exc).__name__}: {exc}'
+            self._consecutive_errors += 1
+            if self._consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
+                self._error = f'{type(exc).__name__}: {exc}'
             return None
 
     def tick(self) -> dict[str, Any] | None:
@@ -522,8 +538,8 @@ class BreakpointHook:
         self._user_prompt = str(user_prompt or '')
         self._auto_snapshot_ref = ''
         self._auto_snapshot_files = {}
-        if self._error:
-            return None
+        self._error = ''
+        self._consecutive_errors = 0
         # Baseline capture before any tool can mutate the workspace.
         self._capture('task start')
         ctx = self._ctx()
@@ -580,6 +596,7 @@ class BreakpointHook:
         if status == 'ok' and call_id and call_id not in ok:
             ok.append(call_id)
         completed['ok_tool_calls'] = ok
+        context.setdefault('undo_boundaries', self._undo_boundaries())
         return self._write(
             kind='critical-after', call_id=call_id, tool=tool,
             completed=completed, pending=self._pending(ctx, []),
@@ -595,6 +612,7 @@ class BreakpointHook:
         # step does not consume a retention slot.
         self._capture(f'step {self._step}')
         ctx = self._ctx()
+        context.setdefault('undo_boundaries', self._undo_boundaries())
         return self._write(
             kind='step', step_index=self._step,
             completed=self._completed(ctx), pending=self._pending(ctx, []),
@@ -605,6 +623,7 @@ class BreakpointHook:
         # Idle timer capture for general tasks with no critical/step activity.
         self._capture('idle timer')
         ctx = self._ctx()
+        context.setdefault('undo_boundaries', self._undo_boundaries())
         return self._write(
             kind='timer', completed=self._completed(ctx),
             pending=self._pending(ctx, ctx.get('in_flight') or []),

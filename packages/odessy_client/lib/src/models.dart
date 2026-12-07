@@ -1,22 +1,34 @@
+import 'device_jobs.dart';
+
 typedef Json = Map<String, dynamic>;
 
 class ChatMessage {
-  const ChatMessage(this.role, this.text);
+  const ChatMessage(this.role, this.text, {this.sentAt});
   final String role, text;
+  final DateTime? sentAt;
 }
 
 class Session {
   Session(this.id,
       {this.conversationId,
+      this.sshCommandTarget,
+      List<Json>? sshCommandTargets,
+      List<ChatDevice> chatDevices = const [],
+      this.reportsSshCommandTarget = false,
       this.selectedProfile = 'auto',
       this.activeProfile,
       this.running = false,
       List<String>? availableProfiles,
       this.engine,
+      this.handoffsAvailable = true,
       List<ChatMessage> messages = const [],
       List<Json> pending = const [],
       List<SessionEvent> events = const []})
-      : availableProfiles = availableProfiles == null
+      : chatDevices = List.unmodifiable(chatDevices),
+        sshCommandTargets = sshCommandTargets == null
+            ? null
+            : List.unmodifiable(sshCommandTargets.map(freezeJson)),
+        availableProfiles = availableProfiles == null
             ? null
             : List.unmodifiable(availableProfiles),
         messages = List.unmodifiable(messages),
@@ -24,6 +36,10 @@ class Session {
         events = List.unmodifiable(events);
   final String id, selectedProfile;
   final String? conversationId;
+  final Json? sshCommandTarget;
+  final List<Json>? sshCommandTargets;
+  final List<ChatDevice> chatDevices;
+  final bool reportsSshCommandTarget;
   final String? activeProfile;
   final bool running;
 
@@ -33,6 +49,7 @@ class Session {
   /// Which backend runs this session and what it can actually do. Null for an older
   /// service; diagnostics only — a conversation must render without it.
   final EngineInfo? engine;
+  final bool handoffsAvailable;
   final List<ChatMessage> messages;
   final List<Json> pending;
   final List<SessionEvent> events;
@@ -52,16 +69,58 @@ class Session {
     // Events include the in-flight user message that isn't in bounded memory yet.
     final transcripts = events.where((e) => e.type == 'transcript').toList();
     if (messages.isEmpty) {
-      messages.addAll(transcripts.map((e) =>
-          ChatMessage(e.data['role'] as String, e.data['text'] as String)));
+      messages.addAll(transcripts.map((e) => ChatMessage(
+          e.data['role'] as String, e.data['text'] as String,
+          sentAt: e.occurredAt)));
     } else if (json['running'] == true &&
         transcripts.isNotEmpty &&
         transcripts.last.data['role'] == 'user') {
-      messages
-          .add(ChatMessage('user', transcripts.last.data['text'] as String));
+      messages.add(ChatMessage('user', transcripts.last.data['text'] as String,
+          sentAt: transcripts.last.occurredAt));
+    }
+    // Match backwards: history and event windows can have different bounds, and
+    // repeated prompts must retain the most recent matching occurrence.
+    var eventIndex = transcripts.length - 1;
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final message = messages[i];
+
+      for (var j = eventIndex; j >= 0; j--) {
+        final event = transcripts[j];
+        if (event.data['role'] == message.role &&
+            event.data['text'] == message.text) {
+          messages[i] =
+              ChatMessage(message.role, message.text, sentAt: event.occurredAt);
+          eventIndex = j - 1;
+          break;
+        }
+      }
+    }
+    final targets = json['ssh_command_targets'];
+    if (targets != null &&
+        (targets is! List ||
+            targets.any((v) =>
+                v is! Map<String, dynamic> ||
+                v['target'] is! String ||
+                v['connection_id'] is! String ||
+                v['execution'] is! bool))) {
+      throw const FormatException('Invalid SSH device list');
     }
     return Session(json['id'] as String,
         conversationId: json['conversation_id'] as String?,
+        chatDevices: (json['chat_devices'] as List? ?? const [])
+            .map(
+                (v) => ChatDevice.fromJson(Map<String, dynamic>.from(v as Map)))
+            .toList(),
+        reportsSshCommandTarget: json.containsKey('ssh_command_target'),
+        sshCommandTargets: targets == null
+            ? null
+            : (targets as List)
+                .map((v) => Map<String, dynamic>.from(v as Map))
+                .toList(),
+        sshCommandTarget: json['ssh_command_target'] is Map
+            ? freezeJson(
+                Map<String, dynamic>.from(json['ssh_command_target'] as Map))
+            : null,
         selectedProfile: json['selected_profile'] as String,
         activeProfile: json['active_profile'] as String?,
         running: json['running'] == true,
@@ -74,6 +133,7 @@ class Session {
             ? EngineInfo.fromJson(
                 Map<String, dynamic>.from(json['engine'] as Map))
             : null,
+        handoffsAvailable: json['handoffs_available'] != false,
         pending: List<Json>.unmodifiable([
           ...(json['pending_approvals'] as List? ?? [])
               .map((e) => Map<String, dynamic>.from(e)),
@@ -84,14 +144,17 @@ class Session {
 }
 
 class SessionEvent {
-  SessionEvent(this.id, this.type, Json data) : data = freezeJson(data);
+  SessionEvent(this.id, this.type, Json data, {this.occurredAt})
+      : data = freezeJson(data);
+  final DateTime? occurredAt;
   final int id;
   final String type;
   final Json data;
   factory SessionEvent.fromJson(Json value) => SessionEvent(
       value['id'] as int,
       value['type'] as String,
-      Map<String, dynamic>.from(value['data'] as Map? ?? {}));
+      Map<String, dynamic>.from(value['data'] as Map? ?? {}),
+      occurredAt: _eventTime(value['time']));
 }
 
 /// Which backend runs a session, and what it can actually do (prompt 12).
@@ -164,6 +227,10 @@ Session reduceSessionSnapshot(Session? current, Session incoming) {
     ..sort((a, b) => a.id.compareTo(b.id));
   return Session(incoming.id,
       conversationId: incoming.conversationId,
+      chatDevices: incoming.chatDevices,
+      reportsSshCommandTarget: incoming.reportsSshCommandTarget,
+      sshCommandTarget: incoming.sshCommandTarget,
+      sshCommandTargets: incoming.sshCommandTargets,
       selectedProfile: incoming.selectedProfile,
       activeProfile: incoming.activeProfile,
       running: incoming.running,
@@ -171,5 +238,15 @@ Session reduceSessionSnapshot(Session? current, Session incoming) {
       messages: incoming.messages,
       pending: incoming.pending,
       engine: incoming.engine,
+      handoffsAvailable: incoming.handoffsAvailable,
       events: events);
+}
+
+// The service uses Unix seconds. Missing or malformed legacy metadata must not
+// turn into a fabricated current time or prevent the message from rendering.
+DateTime? _eventTime(Object? value) {
+  if (value is! num || !value.isFinite || value <= 0 || value > 253402300799)
+    return null;
+  return DateTime.fromMillisecondsSinceEpoch((value * 1000).round(),
+      isUtc: true);
 }

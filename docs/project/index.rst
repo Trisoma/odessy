@@ -24,6 +24,7 @@ Release records, planned work, and project-level notes.
    ../coding-agent-worker
    ../current-status
    ../jetson-wake-testing
+   ../devices/job-lifecycle
    ../database/README
    ../view/README
    ../view/verification/README

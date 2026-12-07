@@ -1,3 +1,4 @@
+import 'view_menu_helper.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -173,7 +174,35 @@ class WiredCaptureApi extends ConversationFixtureApi
       });
 }
 
+class NoHandoffsApi extends WiredCaptureApi {
+  @override
+  Future<Session> snapshot(String sid) async =>
+      Session('demo', handoffsAvailable: false);
+}
+
 void main() {
+  testWidgets('disabled handoffs disappear from navigation but Jobs remains',
+      (tester) async {
+    tester.view.physicalSize = const Size(1600, 1050);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(OdessyApp(
+        api: NoHandoffsApi(),
+        projectStore: CaptureProjects(),
+        setupBackend: SavedComponents()));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('nav-Handoffs')), findsNothing);
+    await tester.tap(find.widgetWithText(SubmenuButton, 'View'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('menu-Handoffs')), findsNothing);
+    expect(find.byKey(const ValueKey('menu-Jobs')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('menu-Jobs')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('offline-fixture'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('production composition navigation inspector and capture',
       (tester) async {
     for (final (family, asset) in [
@@ -260,6 +289,11 @@ void main() {
     }
 
     Future<void> nav(String name) async {
+      if (const {'Activity & usage', 'Jobs', 'Handoffs'}.contains(name)) {
+        await openViewDestination(tester, name);
+        await tester.pumpAndSettle();
+        return;
+      }
       final f = find.byKey(ValueKey('nav-$name'));
       if (f.evaluate().isEmpty || f.hitTestable().evaluate().isEmpty) {
         await tester.scrollUntilVisible(f, -200,
@@ -317,7 +351,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Close workspace panel'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Activity & usage'), findsOneWidget);
+    expect(find.widgetWithText(SubmenuButton, 'View'), findsOneWidget);
     await tester.enterText(
         find.byKey(const Key('composer')), 'My retained draft');
     await tester.ensureVisible(find.byTooltip('Voice options'));
@@ -381,10 +415,10 @@ void main() {
       await tester.pumpAndSettle();
       await capture('settings-${i + 1}');
       if (i == 0) {
-        await tester.tap(find.byTooltip('Toggle light / dark theme'));
+        await tester.tap(find.byKey(const Key('workspace-theme-switch')));
         await tester.pumpAndSettle();
         await capture('settings-light');
-        await tester.tap(find.byTooltip('Toggle light / dark theme'));
+        await tester.tap(find.byKey(const Key('workspace-theme-switch')));
         await tester.pumpAndSettle();
       }
     }

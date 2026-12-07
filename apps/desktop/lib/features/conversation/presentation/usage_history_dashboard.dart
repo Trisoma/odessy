@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../../app/session_controller.dart';
+import '../../../app/theme.dart';
 import '../controllers/usage_history_controller.dart';
 import 'session_activity.dart';
 
@@ -129,10 +130,7 @@ class _UsageHistoryDashboardState extends State<UsageHistoryDashboard> {
                                       const SizedBox(height: 4),
                                       Text(
                                           'Understand your model activity at a glance',
-                                          style: theme.textTheme.bodyMedium
-                                              ?.copyWith(
-                                                  color: theme.colorScheme
-                                                      .onSurfaceVariant)),
+                                          style: theme.voyageSubtitle),
                                     ]),
                                 OutlinedButton.icon(
                                     onPressed: history.loading
@@ -232,6 +230,7 @@ class _UsageHistoryDashboardState extends State<UsageHistoryDashboard> {
                                         _cost(summary['cost'],
                                             summary['currency']),
                                         Icons.account_balance_wallet_outlined,
+                                        theme.voyageHighlight,
                                         summary['cost'] == null &&
                                                 (summary['requests'] as int? ??
                                                         0) >
@@ -244,6 +243,7 @@ class _UsageHistoryDashboardState extends State<UsageHistoryDashboard> {
                                         'Reported requests',
                                         _number(summary['requests']),
                                         Icons.bolt_outlined,
+                                        theme.voyagePrimaryText,
                                         'With provider usage'),
                                     _summary(
                                         context,
@@ -251,6 +251,7 @@ class _UsageHistoryDashboardState extends State<UsageHistoryDashboard> {
                                         'Total tokens',
                                         _number(tokens),
                                         Icons.toll_outlined,
+                                        theme.voyageSuccess,
                                         'Input + output'),
                                     _summary(
                                         context,
@@ -258,6 +259,7 @@ class _UsageHistoryDashboardState extends State<UsageHistoryDashboard> {
                                         'Cached input',
                                         _number(summary['cached']),
                                         Icons.cached,
+                                        theme.colorScheme.onSurface,
                                         'Provider reported'),
                                   ]);
                             }),
@@ -448,7 +450,7 @@ class _UsageHistoryDashboardState extends State<UsageHistoryDashboard> {
       child: Padding(padding: const EdgeInsets.all(20), child: child));
 
   Widget _summary(BuildContext context, double width, String title,
-          String value, IconData icon, String detail) =>
+          String value, IconData icon, Color ink, String detail) =>
       SizedBox(
           width: width,
           child: _panel(context,
@@ -459,16 +461,12 @@ class _UsageHistoryDashboardState extends State<UsageHistoryDashboard> {
                       Expanded(
                           child: Text(title,
                               style: Theme.of(context).textTheme.bodySmall)),
-                      Icon(icon,
-                          size: 18,
-                          color: Theme.of(context).colorScheme.primary)
+                      Icon(icon, size: 18, color: ink)
                     ]),
                     const SizedBox(height: 12),
                     Text(value,
                         style: Theme.of(context)
-                            .textTheme
-                            .headlineSmall
-                            ?.copyWith(fontWeight: FontWeight.w700)),
+                            .voyageNumber(color: ink, size: 22)),
                     const SizedBox(height: 5),
                     Text(detail,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -511,7 +509,12 @@ class _UsageHistoryDashboardState extends State<UsageHistoryDashboard> {
           child: Center(child: Text('This metric was not reported.')));
     }
     final maxValue = valid.fold<num>(0, math.max);
-    final color = Theme.of(context).colorScheme.primary;
+    final theme = Theme.of(context);
+    final color = switch (metric) {
+      'Cost' => theme.voyageHighlight,
+      'Tokens' => theme.voyageSuccess,
+      _ => theme.extension<VoyageActions>()?.base ?? theme.voyagePrimaryText,
+    };
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SizedBox(
           height: 150,
@@ -556,6 +559,15 @@ class _UsageHistoryDashboardState extends State<UsageHistoryDashboard> {
     ]);
   }
 
+  Widget _tableValue(BuildContext context, String value,
+      {bool emphasis = false}) {
+    final theme = Theme.of(context);
+    return Text(value,
+        style: theme.voyageNumber(
+          color: emphasis ? theme.voyageSuccess : null,
+        ));
+  }
+
   Widget _requests(BuildContext context, List<Map> rows) =>
       SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -572,13 +584,16 @@ class _UsageHistoryDashboardState extends State<UsageHistoryDashboard> {
               DataRow(
                   onSelectChanged: (_) => _showRequest(context, row),
                   cells: [
-                    DataCell(Text(_formatTime(row['recorded_at']))),
+                    DataCell(
+                        _tableValue(context, _formatTime(row['recorded_at']))),
                     DataCell(Text(_label(row['provider']))),
                     DataCell(Text(_label(row['model']))),
-                    DataCell(Text(_number(row['prompt']))),
-                    DataCell(Text(_number(row['completion']))),
-                    DataCell(Text(_number(row['cached']))),
-                    DataCell(Text(_cost(row['cost'], row['currency']))),
+                    DataCell(_tableValue(context, _number(row['prompt']))),
+                    DataCell(_tableValue(context, _number(row['completion']))),
+                    DataCell(_tableValue(context, _number(row['cached']),
+                        emphasis: true)),
+                    DataCell(_tableValue(
+                        context, _cost(row['cost'], row['currency']))),
                   ])
           ]));
 
@@ -598,10 +613,11 @@ class _UsageHistoryDashboardState extends State<UsageHistoryDashboard> {
               DataRow(cells: [
                 DataCell(Text(_label(row['provider']))),
                 if (showModel) DataCell(Text(_label(row['model']))),
-                DataCell(Text(_number(row['requests']))),
-                DataCell(Text(_number(row['prompt']))),
-                DataCell(Text(_number(row['completion']))),
-                DataCell(Text(_cost(row['cost'], row['currency']))),
+                DataCell(_tableValue(context, _number(row['requests']))),
+                DataCell(_tableValue(context, _number(row['prompt']))),
+                DataCell(_tableValue(context, _number(row['completion']))),
+                DataCell(
+                    _tableValue(context, _cost(row['cost'], row['currency']))),
               ])
           ]));
 

@@ -4,6 +4,25 @@ import 'package:odessy_client/odessy_client.dart';
 import 'package:odessy_desktop/app/session_controller.dart';
 
 void main() {
+  test('sidebar labels survive chat switches and reset on service replacement',
+      () async {
+    final api = LabelApi();
+    final c = DesktopSession(api);
+    await c.start();
+    expect(c.sessionLabel('owned'), 'New chat');
+    expect(c.sessionLabel('undiscovered'), 'Chat');
+    api.prompted = true;
+    await c.refresh();
+    await c.newSession(retainCurrent: true);
+    expect(c.sessionLabel('owned'), 'Check the lab');
+    expect(c.savedConversationFor('owned'), 'saved-chat');
+    expect(c.sessionLabel('owned2'), 'New chat');
+    await c.replace(ResumeApi());
+    expect(c.savedConversationFor('owned'), isNull);
+    expect(c.sessionLabel('owned2'), 'Chat');
+    await c.shutdown();
+    c.dispose();
+  });
   test('resume selects a live session without create delete or replay',
       () async {
     final api = ResumeApi();
@@ -302,4 +321,14 @@ class ResumeApi extends LifecycleApi {
     deleted.add(sid);
     await super.deleteSession(sid);
   }
+}
+
+class LabelApi extends ResumeApi {
+  bool prompted = false;
+  @override
+  Future<Session> snapshot(String sid) async => Session(sid,
+      conversationId: prompted ? 'saved-chat' : null,
+      messages: prompted
+          ? const [ChatMessage('user', '  Check\n the lab  ')]
+          : const []);
 }

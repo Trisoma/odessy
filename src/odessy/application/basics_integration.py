@@ -4,7 +4,9 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
 import os
+import threading
 import shutil
 import uuid
 from pathlib import Path
@@ -21,6 +23,8 @@ from .conversations.store import Conflict, NotFound, _check_int, default_store_p
 class PersistentComposition:
     def __init__(self, app, find, factory, *, config_path=None):
         self.app, self.factory = app, factory
+        self._undo_sync_locks: dict[str, threading.Lock] = {}
+        self._undo_sync_locks_guard = threading.Lock()
         self.dependencies = BasicsDependencies(app.state.service_instance_id, find)
         path = Path(config_path).parent / 'conversations.sqlite3' if config_path else default_store_path()
         self.resume_allowed = lambda: True
@@ -65,7 +69,8 @@ class PersistentComposition:
         from .breakpoints.routes import register as register_breakpoints
         self.breakpoints = build_breakpoints(
             self.service.store, checkpoints=self.checkpoints,
-            request_grant=self.request_grant, check_owner=self.check_undo_owner)
+            request_grant=self.request_grant, check_owner=self.check_undo_owner,
+            on_undo=self.sync_after_undo)
         register_breakpoints(app, self.dependencies, service=self.breakpoints)
         # Now that the breakpoint service exists, restart settlement can also record
         # interrupted breakpoints for work left open by a previous process.
@@ -255,6 +260,16 @@ class PersistentComposition:
         controller._access_modes = self.modes
         controller._basics_service_instance = self.dependencies.service_instance_id
         controller._basics_composition = self
+        from odessy.collaboration.brief import memory_brief_provider
+
+        def delegation_project():
+            if getattr(controller, "_closed", False) or controller._conversation_id != cid:
+                raise Conflict("Delegation context owner changed")
+            self.check_workspace(controller, cid)
+            return self.service.store.get(cid)["project_id"]
+
+        controller._delegation_brief = memory_brief_provider(
+            self.wave2.memory, delegation_project)
         return controller
 
     @staticmethod
@@ -316,6 +331,37 @@ class PersistentComposition:
             db.execute('UPDATE conversations SET revision=revision+1,profile=? WHERE id=?', (profile, cid))
         self.service.store._write('bind_workspace', write)
         return self.service.get(cid)
+
+    def _undo_sync_lock(self, cid):
+        guard = getattr(self, '_undo_sync_locks_guard', None)
+        if guard is None:
+            guard = threading.Lock()
+            self._undo_sync_locks_guard = guard
+            self._undo_sync_locks = {}
+        with guard:
+            return self._undo_sync_locks.setdefault(cid, threading.Lock())
+
+    def sync_after_undo(self, cid, undo_payload):
+        """Invalidate stale context summaries and rebuild live session memory after undo.
+
+        Summary invalidation and live-memory rebuild run independently so a failure
+        in summary cleanup never leaves undone turns in live session memory. A
+        per-conversation lock serializes projection loading and memory replacement.
+        """
+        start_seq = undo_payload.get('invalidates_from_sequence', 0)
+        if not isinstance(start_seq, bool) and isinstance(start_seq, int) and start_seq >= 0:
+            try:
+                self.wave2.context.invalidate_summaries_from(cid, start_seq)
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    'Failed to invalidate context summaries after undo for %s', cid, exc_info=True)
+        with self._undo_sync_lock(cid):
+            resumed = self.service.store.prepare_resume(cid)
+            for controller in tuple(self.app.state.sessions.values()):
+                if not controller._closed and getattr(controller, '_conversation_id', None) == cid:
+                    controller.memory.clear()
+                    for turn in resumed['turns']:
+                        controller.memory.add(turn['user'], turn['assistant'])
 
     def check_undo_owner(self, cid, sid):
         owners = tuple(value for value in self.app.state.sessions.copy().values()

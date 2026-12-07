@@ -12,7 +12,7 @@
 | --- | --- |
 | Ejecutar | [Inicio desde código en Windows](getting-started.md) · [Primer comando local](GOLDEN_PATH.md) · [Descarga para Windows](https://github.com/Trisoma/odessy/releases/tag/v0.5.0-alpha) |
 | Contribuir | [Archivos y pruebas](CONTRIBUTING.md) · [Hoja de ruta](../ROADMAP.md) · [Arquitectura](ARCHITECTURE.md) |
-| Usar la aplicación | [Escritorio](../ui/README.md) · [Voz](../ui/desktop-voice.md) · [SSH](../setup/ssh-computers.md) |
+| Usar la aplicación | [Escritorio](../ui/README.md) · [Voz](../ui/desktop-voice.md) · [SSH](../setup/ssh-computers.md) · [Dispositivos en el chat (inglés)](../verification/chat-device-controls.md) |
 | Consultar compatibilidad | [Estado actual](current-status.md) · [Límites conocidos](LIMITATION.md) |
 | Referencia | [Asistente de instalación](../setup/wizard.md) · [Credenciales](../setup/secure-model-credentials.md) · [Permisos](../reference/permissions.mdx) · [Verificación de versiones](../release-verification.md) |
 

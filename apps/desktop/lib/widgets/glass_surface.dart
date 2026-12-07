@@ -13,12 +13,14 @@ class GlassSurface extends StatelessWidget {
     this.padding = EdgeInsets.zero,
     this.radius = OdessyTokens.radiusLarge,
     this.reduceTransparency = false,
+    this.satin = false,
   });
 
   final Widget child;
   final EdgeInsetsGeometry padding;
   final double radius;
   final bool reduceTransparency;
+  final bool satin;
 
   @override
   Widget build(BuildContext context) {
@@ -26,14 +28,36 @@ class GlassSurface extends StatelessWidget {
     final opaque = reduceTransparency ||
         (media?.highContrast ?? false) ||
         (media?.disableAnimations ?? false);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final base = dark ? const Color(0xff15252e) : const Color(0xfff8faf9);
+    final scheme = Theme.of(context).colorScheme;
+    final base = scheme.surfaceContainer;
     final panel = DecoratedBox(
       decoration: BoxDecoration(
-        color: base.withValues(alpha: opaque ? 1 : .86),
+        color: base.withValues(
+            alpha: opaque
+                ? 1
+                : satin
+                    ? .18
+                    : .86),
+        gradient: satin && !opaque
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                    scheme.onSurface.withValues(alpha: .075),
+                    Colors.transparent,
+                    scheme.primary.withValues(alpha: .04),
+                  ],
+                stops: const [
+                    0,
+                    .45,
+                    1
+                  ])
+            : null,
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(
-          color: dark ? const Color(0xff36515e) : const Color(0xffd6ded9),
+          color: satin && !opaque
+              ? scheme.onSurface.withValues(alpha: .18)
+              : scheme.outlineVariant,
         ),
       ),
       child: Material(
@@ -45,7 +69,8 @@ class GlassSurface extends StatelessWidget {
       child: opaque
           ? panel
           : BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+              filter: ImageFilter.blur(
+                  sigmaX: satin ? 3 : 10, sigmaY: satin ? 3 : 10),
               child: panel,
             ),
     );

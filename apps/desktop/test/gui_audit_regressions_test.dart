@@ -140,7 +140,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.text('Unsaved changes'), findsNothing);
-      expect(tester.widget<IconButton>(trigger).focusNode?.hasPrimaryFocus,
+      expect(tester.widget<TextButton>(trigger).focusNode?.hasPrimaryFocus,
           isTrue);
       expect(
           tester
@@ -154,7 +154,7 @@ void main() {
       expect(focusedInside(keep), isTrue);
       await tester.tap(keep);
       await tester.pumpAndSettle();
-      expect(tester.widget<IconButton>(trigger).focusNode?.hasPrimaryFocus,
+      expect(tester.widget<TextButton>(trigger).focusNode?.hasPrimaryFocus,
           isTrue);
       if (width < 900) {
         tester.state<ScaffoldState>(find.byType(Scaffold).first).closeDrawer();

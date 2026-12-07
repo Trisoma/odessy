@@ -457,6 +457,22 @@ class SessionController:
             'capabilities': public(capabilities),
         }
 
+    def chat_devices(self):
+        provider = getattr(self, '_device_inventory', None)
+        if provider is not None:
+            return provider()
+        from odessy.tools.ssh_executor import connections
+        devices = [{'id': 'local-laptop', 'name': 'This laptop', 'connected': True,
+                    'kind': 'local', 'simulated': False}]
+        connection = getattr(self, '_ssh_command_connection', None)
+        attached = (connections() if getattr(self, '_ssh_command_fleet', False)
+                    else (connection,) if connection is not None else ())
+        for item in attached:
+            public = item.public()
+            devices.append({'id': item.connection_id, 'name': public.get('name') or public['target'],
+                            'connected': not item.revoked, 'kind': 'ssh', 'simulated': False})
+        return devices
+
     def public_snapshot(self):
         """The transport-neutral session snapshot; the API and the runtime share one shape.
 
@@ -464,7 +480,13 @@ class SessionController:
         envelope a client receives.
         """
         restored = dict(self._restore) if self._restore else {}
-        return {'id': self.id, 'selected_profile': self.selected_profile,
+        ssh_connection = getattr(self, '_ssh_command_connection', None)
+        from odessy.tools.ssh_executor import connections
+        ssh_fleet = getattr(self, '_ssh_command_fleet', False)
+        return {'id': self.id,
+                'chat_devices': self.chat_devices(), 'selected_profile': self.selected_profile,
+                'ssh_command_target': ssh_connection.public() if ssh_connection else None,
+                **({'ssh_command_targets': [c.public() for c in connections()]} if ssh_fleet else {}),
                 'available_profiles': list(self.profiles),
                 'active_profile': self.active_profile, 'running': self.running,
                 # The model's history belongs to the engine; this is the bounded projection a
@@ -478,6 +500,7 @@ class SessionController:
                 # surface, not conversation content; a client must not depend on it to render
                 # a turn.
                 'engine': self.engine_public(),
+                'handoffs_available': self.runs is not None,
                 'events': [event.public() for event in self.runtime.events()]}
 
     def _validate_profile_name(self, name):
@@ -897,36 +920,9 @@ class SessionController:
         return self.interactions.resolve_question(question_id, answer, channel=channel)
 
     async def submit_plan(self, intent, workspace=''):
-        """Turn ``intent`` into a role-based plan and submit it for approval.
-
-        The plan is an untrusted proposal built from configured roles; it is
-        mapped to an ``agent.run`` request so the ordinary high-risk approval
-        path (preflight, SHA-256 binding, typed confirmation) is reused. This
-        method does not start any work — approval only authorizes the request;
-        execution belongs to the caller via the existing run tools.
-        """
-        from odessy.collaboration.planner import (
-            plan_from_intent, to_run_arguments, validate_plan,
-        )
-        from odessy.runtime.types import PolicyDecision
-
-        collaboration = self.collaboration
-        config = getattr(collaboration, 'config', None)
-        if config is None or not isinstance(intent, str) or not intent.strip():
-            return {'status': 'error', 'reason': 'planning unavailable'}
-        plan = plan_from_intent(config, intent, workspace=workspace or '')
-        if plan is None:
-            return {'status': 'error', 'reason': 'intent does not describe a supported two-step handoff'}
-        okay, reason = validate_plan(plan, config)
-        if not okay:
-            return {'status': 'error', 'reason': reason}
-        if self.runs is None:
-            return {'status': 'error', 'reason': 'handoff runs are unavailable'}
-        arguments = to_run_arguments(plan, config)
-        decision = PolicyDecision('confirm', 'Submit a planned agent handoff', 'high')
-        request = ToolRequest('agent.run', arguments)
-        approved = await self.confirm(decision, request)
-        return {'status': 'approved' if approved else 'declined', 'plan': plan.public_dict()}
+        """Multi-step handoff planning has been removed; return an explicit error."""
+        del intent, workspace
+        return {'status': 'error', 'reason': 'multi-step handoff planning is unavailable'}
 
     async def _consult_participant(self, participant, text):
         """One explicit consultation, on the engine-independent product path.

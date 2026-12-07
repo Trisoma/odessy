@@ -43,7 +43,7 @@ void main() {
     await tester.runAsync(() => capture('sidebar-short-dark'));
     tester.view.physicalSize = const Size(1200, 850);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Toggle light / dark theme'));
+    await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('conversation-light'));
     await tester.tap(find.byKey(const ValueKey('nav-Devices')).hitTestable());
@@ -56,10 +56,10 @@ void main() {
     await tester.tap(find.widgetWithText(OutlinedButton, 'History'));
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('integrated-history-light'));
-    await tester.tap(find.byTooltip('Toggle light / dark theme'));
+    await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('integrated-history-dark'));
-    await tester.tap(find.byTooltip('Toggle light / dark theme'));
+    await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('nav-Settings')).hitTestable());
     await tester.pumpAndSettle();
@@ -75,16 +75,16 @@ void main() {
     await tester.runAsync(() => capture('settings-leave-light'));
     await tester.tap(find.widgetWithText(TextButton, 'Keep editing'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Toggle light / dark theme'));
+    await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('nav-Assistant')).hitTestable());
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('settings-leave-dark'));
     await tester.tap(find.widgetWithText(TextButton, 'Discard'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Toggle light / dark theme'));
+    await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Settings').first);
+    await tester.tap(find.byKey(const ValueKey('nav-Settings')).hitTestable());
     await tester.pumpAndSettle();
     await tester
         .tap(find.byKey(const ValueKey('settings-section-Installation')));
@@ -93,7 +93,7 @@ void main() {
     await tester.tap(find.text('Install Odessy'));
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('setup-welcome-light'));
-    await tester.tap(find.byTooltip('Toggle light / dark theme'));
+    await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('setup-welcome-dark'));
   });

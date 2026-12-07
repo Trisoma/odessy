@@ -2,17 +2,75 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:odessy_client/odessy_client.dart';
 
-/// Presentation state for one SSH computer. SSH trust, readiness and monitoring
-/// stay in the backend; this controller only sequences user actions.
+/// Sequences SSH setup and command grants; the backend owns trust and execution.
 class SshConnectionController extends ChangeNotifier {
   SshConnectionController(this.api,
       {this.onExecutionChanged, this.beforeExecutionChange});
   final Future<void> Function()? onExecutionChanged;
   final void Function(bool enabled)? beforeExecutionChange;
   Json? execution;
+  List<Json> connections = const [];
+  bool multiHost = false;
+
+  void _readConnections(Json result) {
+    multiHost = result['multi_host'] == true;
+    connections = List.unmodifiable((result['connections'] as List? ?? const [])
+        .whereType<Map>()
+        .map((row) => Map<String, dynamic>.from(row)));
+  }
+
+  Future<void> disconnectDevice(String connectionId) async {
+    final client = api;
+    if (client is! MultiHostSshApi || busy || _disposed) return;
+    final epoch = _epoch;
+    busy = true;
+    error = '';
+    _notify();
+    try {
+      beforeExecutionChange?.call(false);
+      final result =
+          await (client as MultiHostSshApi).disconnectSshDevice(connectionId);
+      if (_disposed || epoch != _epoch) return;
+      _readConnections(result);
+      execution = result['execution'] is Map
+          ? Map<String, dynamic>.from(result['execution'] as Map)
+          : null;
+      await onExecutionChanged?.call();
+    } catch (failure) {
+      if (!_disposed && epoch == _epoch) _fail(failure);
+    } finally {
+      if (!_disposed && epoch == _epoch) {
+        busy = false;
+        _notify();
+      }
+    }
+  }
+
+  Json? get selectedExecution {
+    if (!multiHost) return execution;
+    final selectedTarget = target?['target'] as Map?;
+    final alias = selectedTarget?['alias'];
+    for (final connection in connections) {
+      if ((connection['alias'] ?? connection['target']) == alias &&
+          (selectedTarget?['port'] == null ||
+              connection['port'] == target?['target']['port'])) {
+        return connection;
+      }
+    }
+    return null;
+  }
+
+  Future<void> setSelectedExecution(bool enabled) async {
+    if (!enabled && multiHost && selectedExecution != null) {
+      await disconnectDevice(selectedExecution!['connection_id'] as String);
+    } else {
+      await setExecution(enabled);
+    }
+  }
+
   bool executionNeedsReconciliation = false;
 
-  Future<void> setExecution(bool enabled) async {
+  Future<void> setExecution(bool enabled, {bool reloadSession = true}) async {
     final client = api;
     if (client is! SshExecutionApi ||
         busy ||
@@ -31,13 +89,14 @@ class SshConnectionController extends ChangeNotifier {
           ? await (client as SshExecutionApi).enableSshExecution()
           : await (client as SshExecutionApi).disableSshExecution();
       if (_disposed || epoch != _epoch) return;
+      _readConnections(result);
       execution = result['execution'] is Map
           ? Map<String, dynamic>.from(result['execution'] as Map)
           : null;
       message = enabled
-          ? 'SSH command target selected. Each command requires approval. Open Chat and ask for hostname, whoami and pwd.'
+          ? 'SSH commands enabled. Name this device in Chat; each command needs approval.'
           : 'SSH command execution disconnected.';
-      await onExecutionChanged?.call();
+      if (reloadSession) await onExecutionChanged?.call();
     } catch (failure) {
       if (!_disposed && epoch == _epoch) _fail(failure);
     } finally {
@@ -47,7 +106,7 @@ class SshConnectionController extends ChangeNotifier {
         await load();
         if (!_disposed && identical(api, client)) {
           executionNeedsReconciliation = false;
-          await onExecutionChanged?.call();
+          if (reloadSession) await onExecutionChanged?.call();
           _notify();
         }
       }
@@ -106,6 +165,8 @@ class SshConnectionController extends ChangeNotifier {
     _poll?.cancel();
     _poll = null;
     aliases = const [];
+    connections = const [];
+    multiHost = false;
     selected = null;
     identity = test = target = status = execution = null;
     busy = removing = statusRefreshing = false;
@@ -134,6 +195,7 @@ class SshConnectionController extends ChangeNotifier {
           final selectedExecution =
               await (client as SshExecutionApi).sshExecutionStatus();
           if (_disposed || epoch != _epoch) return;
+          _readConnections(selectedExecution);
           execution = selectedExecution['execution'] is Map
               ? Map<String, dynamic>.from(selectedExecution['execution'] as Map)
               : null;
@@ -193,7 +255,7 @@ class SshConnectionController extends ChangeNotifier {
   }
 
   Future<void> connect(String address,
-      {int? port, String password = ''}) async {
+      {int? port, String password = '', bool reloadSession = true}) async {
     final client = api;
     if (client == null || busy || _disposed) return;
     if (address.trim().isEmpty) {
@@ -249,6 +311,7 @@ class SshConnectionController extends ChangeNotifier {
           final current =
               await (client as SshExecutionApi).sshExecutionStatus();
           if (!_disposed && epoch == _epoch) {
+            _readConnections(current);
             execution = current['execution'] is Map
                 ? Map<String, dynamic>.from(current['execution'] as Map)
                 : null;
@@ -256,7 +319,10 @@ class SshConnectionController extends ChangeNotifier {
         } catch (_) {
           if (!_disposed && epoch == _epoch) execution = null;
         }
-        if (!_disposed && epoch == _epoch && !mapEquals(previous, execution)) {
+        if (reloadSession &&
+            !_disposed &&
+            epoch == _epoch &&
+            !mapEquals(previous, execution)) {
           try {
             await onExecutionChanged?.call();
           } catch (failure) {
