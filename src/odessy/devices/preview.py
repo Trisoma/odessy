@@ -93,6 +93,8 @@ def create_preview_app(state_dir: Path, token: str, *, fleet: SimulatedFleet, de
         if device_id not in fleet.devices:
             raise HTTPException(404, 'Unknown simulated device')
         fleet.set_connected(device_id, False)
+        for controller in tuple(app.state.sessions.values()):
+            controller.emit('devices_changed', {})
         return {'device_id': device_id, 'connected': False}
 
     return app

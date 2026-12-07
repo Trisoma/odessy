@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:odessy_client/odessy_client.dart';
 import '../controllers/basics_controller.dart';
+import '../../conversation/controllers/device_results_controller.dart';
+import '../../conversation/presentation/device_progress.dart';
 
 /// Right click and the keyboard-accessible overflow share the same real actions.
 class SavedChatMenu extends StatelessWidget {
@@ -183,7 +185,8 @@ class SavedChatView extends StatelessWidget {
                       child: const Text('Load older messages'))),
             if (c.events.isEmpty) const Text('No recorded messages.'),
             for (final e in c.events)
-              if (e.kind != 'assistant_delta' || !settled.contains(turn(e)))
+              if (const ['user', 'assistant', 'interrupted'].contains(e.kind) ||
+                  e.kind == 'assistant_delta' && !settled.contains(turn(e)))
                 Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Column(
@@ -207,8 +210,88 @@ class SavedChatView extends StatelessWidget {
                                       const JsonEncoder.withIndent('  ')
                                           .convert(e.payload))
                                 ])
-                        ]))
+                        ])),
+            SavedDeviceResults(
+                api: c.session.api,
+                conversationId: row.id,
+                connected: c.session.connected),
+            if (c.events.any((e) => !const [
+                  'user',
+                  'assistant',
+                  'assistant_delta',
+                  'interrupted'
+                ].contains(e.kind)))
+              ExpansionTile(
+                title: const Text('Details · recorded activity'),
+                children: [
+                  for (final e in c.events)
+                    if (!const [
+                      'user',
+                      'assistant',
+                      'assistant_delta',
+                      'interrupted'
+                    ].contains(e.kind))
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: SelectableText(
+                            const JsonEncoder.withIndent('  ').convert({
+                          'kind': e.kind,
+                          ...e.payload,
+                        })),
+                      ),
+                ],
+              ),
           ])),
         ]);
       });
+}
+
+class SavedDeviceResults extends StatefulWidget {
+  const SavedDeviceResults(
+      {super.key,
+      required this.api,
+      required this.conversationId,
+      required this.connected});
+  final OdessyApi api;
+  final String conversationId;
+  final bool connected;
+  @override
+  State<SavedDeviceResults> createState() => _SavedDeviceResultsState();
+}
+
+class _SavedDeviceResultsState extends State<SavedDeviceResults> {
+  final results = DeviceResultsController();
+  void observe() => results.observe(
+      widget.api,
+      Session('saved-history', conversationId: widget.conversationId),
+      widget.connected);
+  void changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    results.addListener(changed);
+    observe();
+  }
+
+  @override
+  void didUpdateWidget(covariant SavedDeviceResults oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    observe();
+  }
+
+  @override
+  void dispose() {
+    results.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(children: [
+        if (results.error != null) Text(results.error!),
+        for (final job in results.jobs)
+          DeviceResultCard(job: job, image: results.images[job.id]),
+      ]);
 }

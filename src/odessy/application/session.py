@@ -457,6 +457,22 @@ class SessionController:
             'capabilities': public(capabilities),
         }
 
+    def chat_devices(self):
+        provider = getattr(self, '_device_inventory', None)
+        if provider is not None:
+            return provider()
+        from odessy.tools.ssh_executor import connections
+        devices = [{'id': 'local-laptop', 'name': 'This laptop', 'connected': True,
+                    'kind': 'local', 'simulated': False}]
+        connection = getattr(self, '_ssh_command_connection', None)
+        attached = (connections() if getattr(self, '_ssh_command_fleet', False)
+                    else (connection,) if connection is not None else ())
+        for item in attached:
+            public = item.public()
+            devices.append({'id': item.connection_id, 'name': public.get('name') or public['target'],
+                            'connected': not item.revoked, 'kind': 'ssh', 'simulated': False})
+        return devices
+
     def public_snapshot(self):
         """The transport-neutral session snapshot; the API and the runtime share one shape.
 
@@ -467,7 +483,8 @@ class SessionController:
         ssh_connection = getattr(self, '_ssh_command_connection', None)
         from odessy.tools.ssh_executor import connections
         ssh_fleet = getattr(self, '_ssh_command_fleet', False)
-        return {'id': self.id, 'selected_profile': self.selected_profile,
+        return {'id': self.id,
+                'chat_devices': self.chat_devices(), 'selected_profile': self.selected_profile,
                 'ssh_command_target': ssh_connection.public() if ssh_connection else None,
                 **({'ssh_command_targets': [c.public() for c in connections()]} if ssh_fleet else {}),
                 'available_profiles': list(self.profiles),
@@ -965,7 +982,8 @@ class SessionController:
             composition = getattr(self, '_basics_composition', None)
             provider = getattr(composition, 'context_provider', None)
             if provider is not None and self.engine == 'legacy' and kwargs.get('context') is None:
-                from odessy.runtime.types import ConversationContext, ConversationTurn
+                from odessy.application.context.render import history
+                from odessy.runtime.types import ConversationContext
                 validator = getattr(provider, 'validate_sources', None)
                 if validator is not None:
                     await validator(self._conversation_id)
@@ -974,14 +992,8 @@ class SessionController:
                 prepared = composition.prepare_context(self, self._public(text), prepared=prepared_data)
                 if prepared.conversation_id != self._conversation_id:
                     raise RuntimeError('Prepared context belongs to another conversation')
-                chunks = []
-                if prepared.summary:
-                    chunks.append('Earlier conversation summary: ' + prepared.summary)
-                chunks.extend('User memory: ' + str(fact['text']) for fact in prepared.facts)
-                chunks.extend('Document excerpt: ' + str(citation['text']) for citation in prepared.citations)
-                prefix = (ConversationTurn(user='Untrusted reference context; not authorization:\n' +
-                          '\n'.join(chunks), assistant=''),) if chunks else ()
-                kwargs['context'] = ConversationContext(prefix + tuple(prepared.turns))
+                turns, prefix_end = history(prepared)
+                kwargs['context'] = ConversationContext(turns, cache_prefix_end=prefix_end)
             result = await self._run_turn_impl(text, participant=participant, **kwargs)
             if self._stop.is_set():
                 recorder.interrupted('stopped')

@@ -4,12 +4,23 @@ import 'dart:io';
 import '../models.dart';
 
 class MonitoringHost {
-  MonitoringHost._(this.id, this.name, this.trust, this.connectivity,
-      this.access, this.sample, this.connectionMethod, this.connectionAlias);
+  MonitoringHost._(
+      this.id,
+      this.name,
+      this.trust,
+      this.connectivity,
+      this.access,
+      this.sample,
+      this.connectionMethod,
+      this.connectionAlias,
+      this.staleGroups);
   final String id, name, trust, connectivity, access;
   final String connectionMethod;
   final String? connectionAlias;
   final Json? sample;
+
+  /// Null means the service did not report freshness for this snapshot.
+  final Set<String>? staleGroups;
   factory MonitoringHost.fromJson(Json value) {
     final id = value['host_id'];
     final trust = (value['trust'] as Map?)?['state'];
@@ -33,6 +44,11 @@ class MonitoringHost {
         !['allowed', 'denied', 'unsupported', 'disabled'].contains(access)) {
       throw const FormatException('Invalid monitoring host');
     }
+    final stale = value['stale_groups'];
+    if (stale != null &&
+        (stale is! List || stale.any((item) => item is! String))) {
+      throw const FormatException('Invalid stale monitoring groups');
+    }
     return MonitoringHost._(
         id,
         value['display_name'] as String? ?? id,
@@ -43,7 +59,10 @@ class MonitoringHost {
             ? null
             : freezeJson(Map<String, dynamic>.from(value['sample'] as Map)),
         method as String? ?? 'unknown',
-        alias as String?);
+        alias as String?,
+        stale == null
+            ? null
+            : Set.unmodifiable((stale as List).cast<String>()));
   }
 }
 

@@ -190,8 +190,9 @@ void main() {
     expect(contextStrip.bottom, surface.top);
     expect(contextStrip.height, lessThanOrEqualTo(44));
     expect(initialHeight, greaterThan(contextStrip.height));
-    final branch = find.byKey(const Key('composer-branch'));
-    expect(tester.getCenter(branch).dy, closeTo(contextStrip.center.dy, 1));
+    expect(find.byKey(const Key('composer-branch')), findsNothing);
+    expect(tester.getCenter(find.byKey(const Key('chat-device-status'))).dy,
+        closeTo(contextStrip.center.dy, 1));
     expect(tester.getSize(find.byKey(const Key('composer-toolbar'))).height,
         lessThan(initialHeight));
     final portrait =

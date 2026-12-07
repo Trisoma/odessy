@@ -134,3 +134,49 @@ def test_invalidate_summaries_deletes_rows_and_clears_usage_at_inclusive_boundar
     with store.connection() as db:
         assert db.execute('SELECT COUNT(*) FROM context_summaries WHERE conversation_id = ?', (cid,)).fetchone()[0] == 0
         assert db.execute('SELECT COUNT(*) FROM context_usage WHERE conversation_id = ?', (cid,)).fetchone()[0] == 0
+
+
+def test_checkpoint_summary_after_undo_stays_atomic_and_stable(tmp_path, monkeypatch):
+    store, cid, context, breakpoints, _, _, _, _ = _make_stack(tmp_path)
+    try:
+        for i in range(9):
+            store.append(cid, event_id=f't{i}:user', kind='user', payload={'text': f'User {i}'})
+            if i == 8:
+                breakpoint = breakpoints.record(
+                    cid, kind='task-start', session_id='s_match', turn_id=f't{i}')
+            store.append(cid, event_id=f't{i}:assistant', kind='assistant',
+                         payload={'text': f'Answer {i}'})
+        before = context.summarize(cid)
+        assert 'User 5' in before['text']
+        breakpoints.undo(cid, breakpoint['id'],
+                         expected_revision=store.get(cid)['revision'])
+
+        # Reading through raw_events would escape the serialized write transaction.
+        def outside_transaction(*args, **kwargs):
+            raise AssertionError('summary events must be read inside the write transaction')
+        with monkeypatch.context() as patch:
+            patch.setattr(store, 'raw_events', outside_transaction)
+            after = context.summarize(cid)
+        assert after['through_sequence'] < before['through_sequence']
+        assert 'User 2' in after['text']
+        assert 'User 3' not in after['text']
+        prepared = context.prepare(cid, query='next question')
+        assert [turn.user for turn in prepared.turns] == [f'User {i}' for i in range(3, 8)]
+        assert context.summarize(cid)['id'] == after['id']
+
+        checkpoint = None
+        for i in range(2):
+            store.append(cid, event_id=f'new-u{i}', kind='user',
+                         payload={'text': f'New user {i}'})
+            store.append(cid, event_id=f'new-a{i}', kind='assistant',
+                         payload={'text': f'New answer {i}'})
+            summary = context.summarize(cid)
+            if checkpoint is None:
+                checkpoint = summary
+            assert summary['id'] == checkpoint['id']
+            prepared = context.prepare(cid, query='next question')
+            assert prepared.summary == checkpoint['text']
+            assert all(turn.user not in ('User 8',)
+                       for turn in prepared.turns)
+    finally:
+        store.close()

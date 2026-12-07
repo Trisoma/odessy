@@ -313,6 +313,8 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
             collaboration=service, jobs=jobs, config=config, audit=audit,
             durable=store, session_id=restored_id, resume=restore_request,
             runtime_selection=runtime_selection)
+        if simulated_fleet is not None:
+            controller._device_inventory = simulated_fleet.inventory
         from odessy.tools.ssh_executor import SshFleetServer
         controller._ssh_command_fleet = any(
             isinstance(target, ExecutionTarget) and isinstance(target.server, SshFleetServer)

@@ -77,6 +77,19 @@ or access Raspberry Pi hardware. Hardware quality and human visual acceptance
 remain separate checks. Synthetic playback isolation does not prove acoustic
 isolation on every speaker/microphone combination.
 
+## Conflict-resolution verification on December 8, 2026
+
+Merged develop `6de164de490da1ddd9025d03dff815576fdec158` into the feature
+branch. The resolution preserves chat device inventory and saved evidence,
+keeps approval target metadata behind Details, and retains both API contracts.
+
+The merged source passed **338 focused backend tests**, **765 Flutter tests**
+with **16 existing opt-in skips**, **98 Dart client tests** with **2 opt-in
+skips**, and **112 desktop contracts**. Both analyzers were clean. A rebuilt
+Windows x64 Debug preview passed the native approval integration test and
+refreshed all four light/dark captures. Audio remained synthetic; no physical
+microphone, audible TTS or installed application was exercised.
+
 ## Reproduce the native preview
 
 From the repository root, use the existing Python environment with Odessy's
@@ -104,5 +117,5 @@ run `python scripts/check_desktop_contracts.py --check` and the affected Python
 approval/interaction/audio tests.
 
 The existing checkouts, DSH source and installed `D:\Odessy` were not changed.
-No merge, installer build or installed-app update was performed. Hosted CI and
+No PR merge, installer build or installed-app update was performed. Hosted CI and
 human review are reported on the PR separately from the local results above.

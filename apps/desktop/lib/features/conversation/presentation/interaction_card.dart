@@ -487,11 +487,18 @@ List<(String, String)> approvalFacts(Json e) {
     return raw.isEmpty ? 'not reported' : raw;
   }
 
+  final identity = e['target_identity'];
+  final visibleTarget = identity is Map && identity['device_id'] is String
+      ? {
+          for (final key in ['alias', 'device_id', 'host', 'fingerprint'])
+            if (identity[key] != null) key: identity[key]
+        }
+      : identity;
   return [
     ('Action', text(e['operation'] ?? e['tool_name'] ?? e['tool'])),
     (
       'Execution target',
-      text(e['target_identity'] ?? e['execution_target'] ?? e['host']),
+      text(visibleTarget ?? e['execution_target'] ?? e['host']),
     ),
     ('Permission scope', text(e['permission_scopes'] ?? e['scopes'])),
     ('Risk', text(e['risk'])),
