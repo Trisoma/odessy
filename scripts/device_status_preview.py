@@ -28,7 +28,7 @@ def main():
     import uvicorn
     from odessy.devices.preview import create_preview_app
     from odessy.devices.simulated import SimulatedFleet
-    fleet = SimulatedFleet(state / 'device-jobs.sqlite', latency=2.0)
+    fleet = SimulatedFleet(state / 'device-jobs.sqlite', latency=2.0, include_laptop=True)
     app = create_preview_app(state, token, fleet=fleet)
 
     try:

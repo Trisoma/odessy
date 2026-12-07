@@ -1,3 +1,4 @@
+import 'package:odessy_desktop/features/conversation/presentation/conversation.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -219,7 +220,7 @@ void main() {
   });
 
   for (final width in [420.0, 1200.0]) {
-    testWidgets('fleet devices retain the same chat and history at $width',
+    testWidgets('read-only device status retains fleet chat at $width',
         (tester) async {
       tester.view.physicalSize = Size(width, 900);
       tester.view.devicePixelRatio = 1;
@@ -228,37 +229,18 @@ void main() {
       final api = _FleetChatApi();
       await tester.pumpWidget(OdessyApp(api: api));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('This computer').hitTestable().last);
+      final desktop = tester
+          .widget<ConversationPage>(find.byType(ConversationPage))
+          .controller;
+      final originalSession = desktop.session!.id;
+      await tester.tap(find.byKey(const Key('chat-device-status')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Connect jetson'));
-      await tester.pumpAndSettle();
-      expect(api.grants.map((g) => g['target']), ['jetson']);
+      expect(find.byKey(const Key('chat-devices-menu')), findsNothing);
+      expect(find.text('Manage devices…'), findsNothing);
+      expect(desktop.session!.id, originalSession);
       expect(api.creates, 1);
       expect(api.deletes, 0);
-      expect(find.text('Kept conversation'), findsOneWidget);
-      await tester.tap(find.text('1 SSH devices'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Connect other'));
-      await tester.pumpAndSettle();
-      expect(api.grants, hasLength(2));
-      expect(api.creates, 1);
-      expect(find.text('2 SSH devices'), findsOneWidget);
-      await tester.tap(find.text('2 SSH devices'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Disconnect').first);
-      await tester.pumpAndSettle();
-      expect(api.grants.single['target'], 'other');
-      expect(api.creates, 1);
-      expect(api.deletes, 0);
-      expect(find.text('Kept conversation'), findsOneWidget);
-      api.failConnect = true;
-      await tester.tap(find.text('1 SSH devices'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Connect jetson'));
-      await tester.pumpAndSettle();
-      expect(api.grants.single['target'], 'other');
-      expect(find.text('SSH device unavailable'), findsOneWidget);
-      expect(api.creates, 1);
+      expect(api.grants, isEmpty);
       await tester.pumpWidget(const SizedBox());
     });
   }
@@ -291,7 +273,7 @@ void main() {
     expect(desktop.promptBlocked, isTrue);
   });
   for (final width in [420.0, 1200.0]) {
-    testWidgets('Chat switches SSH target and preserves the old chat at $width',
+    testWidgets('read-only device status never switches SSH target at $width',
         (tester) async {
       tester.view.physicalSize = Size(width, 900);
       tester.view.devicePixelRatio = 1;
@@ -300,26 +282,18 @@ void main() {
       final api = _ChatSshApi();
       await tester.pumpWidget(OdessyApp(api: api));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('This laptop'));
+      final desktop = tester
+          .widget<ConversationPage>(find.byType(ConversationPage))
+          .controller;
+      final originalSession = desktop.session!.id;
+      await tester.tap(find.byKey(const Key('chat-device-status')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Connect to other'));
-      await tester.pumpAndSettle();
-      expect(find.text('Start a new chat on other?'), findsOneWidget);
-      await tester.tap(find.text('Later'));
-      await tester.pumpAndSettle();
-      expect(find.text('Chat target changed'), findsOneWidget);
+      expect(find.byKey(const Key('chat-devices-menu')), findsNothing);
+      expect(find.text('Manage devices…'), findsNothing);
+      expect(desktop.session!.id, originalSession);
       expect(api.creates, 1);
       expect(api.deletes, 0);
-
-      api.failConnect = true;
-      await tester.tap(find.text('Chat target changed'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Connect to jetson'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Host key changed'), findsOneWidget);
-      expect(find.text('Chat target changed'), findsOneWidget);
       expect(api.grant, isNull);
-      expect(api.deletes, 0);
       await tester.pumpWidget(const SizedBox());
     });
   }

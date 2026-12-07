@@ -457,6 +457,22 @@ class SessionController:
             'capabilities': public(capabilities),
         }
 
+    def chat_devices(self):
+        provider = getattr(self, '_device_inventory', None)
+        if provider is not None:
+            return provider()
+        from odessy.tools.ssh_executor import connections
+        devices = [{'id': 'local-laptop', 'name': 'This laptop', 'connected': True,
+                    'kind': 'local', 'simulated': False}]
+        connection = getattr(self, '_ssh_command_connection', None)
+        attached = (connections() if getattr(self, '_ssh_command_fleet', False)
+                    else (connection,) if connection is not None else ())
+        for item in attached:
+            public = item.public()
+            devices.append({'id': item.connection_id, 'name': public.get('name') or public['target'],
+                            'connected': not item.revoked, 'kind': 'ssh', 'simulated': False})
+        return devices
+
     def public_snapshot(self):
         """The transport-neutral session snapshot; the API and the runtime share one shape.
 
@@ -467,7 +483,8 @@ class SessionController:
         ssh_connection = getattr(self, '_ssh_command_connection', None)
         from odessy.tools.ssh_executor import connections
         ssh_fleet = getattr(self, '_ssh_command_fleet', False)
-        return {'id': self.id, 'selected_profile': self.selected_profile,
+        return {'id': self.id,
+                'chat_devices': self.chat_devices(), 'selected_profile': self.selected_profile,
                 'ssh_command_target': ssh_connection.public() if ssh_connection else None,
                 **({'ssh_command_targets': [c.public() for c in connections()]} if ssh_fleet else {}),
                 'available_profiles': list(self.profiles),

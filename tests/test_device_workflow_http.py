@@ -19,7 +19,7 @@ def test_device_workflow_through_service_approval_and_saved_history(tmp_path, mo
             controller = await create_controller(workspace=tmp_path, model=DeviceFixtureModel(fleet),
                 use_fake_model=True, simulated_fleet=fleet, restore=restore, runtime_selection='legacy')
             return controller
-        app = create_app(factory, token='test-device-token', conversations_enabled=True)
+        app = create_app(factory, token='test-device-token', conversations_enabled=True, device_jobs=fleet.service)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
                                    headers={'Authorization': 'Bearer test-device-token'}) as client:
             sid = (await client.post('/v1/sessions')).json()['id']
@@ -69,7 +69,9 @@ def test_device_workflow_through_service_approval_and_saved_history(tmp_path, mo
                 assert plan['target_identity']['session_id'] == sid
                 assert (await client.post(route + '/approvals/' + plan['id'], json={'approved': True})).status_code == 200
                 await settle()
-                assert device_id in str((await client.get(route)).json()['history'])
+                assert alias in str((await client.get(route)).json()['history'])
+                jobs = (await client.get(route + '/device-jobs')).json()['jobs']
+                assert jobs[-1]['device_id'] == device_id and jobs[-1]['session_id'] == sid
             await submit('device status')
             question = await pending('question')
             assert (await client.post(route + '/questions/' + question['id'], json={'answer': 'nova'})).status_code == 200
@@ -81,7 +83,7 @@ def test_device_workflow_through_service_approval_and_saved_history(tmp_path, mo
             cid = (await client.get(route)).json()['conversation_id']
             saved = await client.get('/v1/conversations/' + cid + '/messages')
             assert saved.status_code == 200, saved.text
-            assert 'sim-atlas-001' in saved.text and 'sim-nova-002' in saved.text
+            assert 'atlas is connected' in saved.text and 'nova is connected' in saved.text
             await submit('atlas status')
             plan = await pending('approval')
             fleet.set_connected('sim-atlas-001', False)
@@ -92,7 +94,7 @@ def test_device_workflow_through_service_approval_and_saved_history(tmp_path, mo
             await client.delete(route)
             reopened = await client.get('/v1/conversations/' + cid + '/messages')
             assert reopened.status_code == 200
-            assert 'sim-atlas-001' in reopened.text and 'sim-nova-002' in reopened.text
+            assert 'atlas is connected' in reopened.text and 'nova is connected' in reopened.text
         for c in tuple(app.state.sessions.values()): await c.close()
         app.state.ssh_connections.close()
         app.state.conversations.store.close()

@@ -4,6 +4,8 @@ User-visible changes are recorded here, starting with the next release.
 
 ## Unreleased — v0.5.0-alpha (Developer Preview)
 
+- Show the connected-device count above the chat composer and keep device approvals, progress and saved results in the conversation. Add a standalone Devices monitor preview with simulated connection controls and Go telemetry.
+
 - Add opt-in simulated device-job cancellation, monotonic deadlines, persisted unconfirmed outcomes, and session-bound PNG artifact references. Real hardware and chat wiring remain separate qualification steps.
 
 - Record execution breakpoints and let API clients undo the latest task. Undo preserves the original history and checks the conversation revision again after file restore approval. Desktop controls are not included.

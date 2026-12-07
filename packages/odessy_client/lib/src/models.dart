@@ -1,3 +1,5 @@
+import 'device_jobs.dart';
+
 typedef Json = Map<String, dynamic>;
 
 class ChatMessage {
@@ -11,6 +13,7 @@ class Session {
       {this.conversationId,
       this.sshCommandTarget,
       List<Json>? sshCommandTargets,
+      List<ChatDevice> chatDevices = const [],
       this.reportsSshCommandTarget = false,
       this.selectedProfile = 'auto',
       this.activeProfile,
@@ -21,7 +24,8 @@ class Session {
       List<ChatMessage> messages = const [],
       List<Json> pending = const [],
       List<SessionEvent> events = const []})
-      : sshCommandTargets = sshCommandTargets == null
+      : chatDevices = List.unmodifiable(chatDevices),
+        sshCommandTargets = sshCommandTargets == null
             ? null
             : List.unmodifiable(sshCommandTargets.map(freezeJson)),
         availableProfiles = availableProfiles == null
@@ -34,6 +38,7 @@ class Session {
   final String? conversationId;
   final Json? sshCommandTarget;
   final List<Json>? sshCommandTargets;
+  final List<ChatDevice> chatDevices;
   final bool reportsSshCommandTarget;
   final String? activeProfile;
   final bool running;
@@ -102,6 +107,10 @@ class Session {
     }
     return Session(json['id'] as String,
         conversationId: json['conversation_id'] as String?,
+        chatDevices: (json['chat_devices'] as List? ?? const [])
+            .map(
+                (v) => ChatDevice.fromJson(Map<String, dynamic>.from(v as Map)))
+            .toList(),
         reportsSshCommandTarget: json.containsKey('ssh_command_target'),
         sshCommandTargets: targets == null
             ? null
@@ -218,6 +227,7 @@ Session reduceSessionSnapshot(Session? current, Session incoming) {
     ..sort((a, b) => a.id.compareTo(b.id));
   return Session(incoming.id,
       conversationId: incoming.conversationId,
+      chatDevices: incoming.chatDevices,
       reportsSshCommandTarget: incoming.reportsSshCommandTarget,
       sshCommandTarget: incoming.sshCommandTarget,
       sshCommandTargets: incoming.sshCommandTargets,
