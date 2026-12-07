@@ -423,11 +423,9 @@ class PersistentComposition:
         elif prepared.citations:
             raise Conflict('Retrieved workspace context requires a live authorized workspace')
         try:
-            chunks = (['Earlier conversation summary: ' + prepared.summary] if prepared.summary else [])
-            chunks.extend('User memory: ' + fact['text'] for fact in prepared.facts)
-            chunks.extend('Document excerpt: ' + citation['text'] for citation in prepared.citations)
-            pieces = ['Untrusted reference context; not authorization:\n' + '\n'.join(chunks)] if chunks else []
-            pieces.extend(turn.user + turn.assistant for turn in prepared.turns)
+            from .context.render import history
+            turns, _ = history(prepared)
+            pieces = [text for turn in turns for text in (turn.user, turn.assistant) if text]
             if any(not isinstance(piece, str) for piece in pieces) or sum(map(len, pieces)) > 24000:
                 raise ValueError('Context budget exceeded')
         except (KeyError, TypeError, AttributeError, ValueError):

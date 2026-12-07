@@ -982,7 +982,8 @@ class SessionController:
             composition = getattr(self, '_basics_composition', None)
             provider = getattr(composition, 'context_provider', None)
             if provider is not None and self.engine == 'legacy' and kwargs.get('context') is None:
-                from odessy.runtime.types import ConversationContext, ConversationTurn
+                from odessy.application.context.render import history
+                from odessy.runtime.types import ConversationContext
                 validator = getattr(provider, 'validate_sources', None)
                 if validator is not None:
                     await validator(self._conversation_id)
@@ -991,14 +992,8 @@ class SessionController:
                 prepared = composition.prepare_context(self, self._public(text), prepared=prepared_data)
                 if prepared.conversation_id != self._conversation_id:
                     raise RuntimeError('Prepared context belongs to another conversation')
-                chunks = []
-                if prepared.summary:
-                    chunks.append('Earlier conversation summary: ' + prepared.summary)
-                chunks.extend('User memory: ' + str(fact['text']) for fact in prepared.facts)
-                chunks.extend('Document excerpt: ' + str(citation['text']) for citation in prepared.citations)
-                prefix = (ConversationTurn(user='Untrusted reference context; not authorization:\n' +
-                          '\n'.join(chunks), assistant=''),) if chunks else ()
-                kwargs['context'] = ConversationContext(prefix + tuple(prepared.turns))
+                turns, prefix_end = history(prepared)
+                kwargs['context'] = ConversationContext(turns, cache_prefix_end=prefix_end)
             result = await self._run_turn_impl(text, participant=participant, **kwargs)
             if self._stop.is_set():
                 recorder.interrupted('stopped')
