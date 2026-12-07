@@ -62,6 +62,8 @@ def model_tool_scope(names: Iterable[str]) -> Iterator[None]:
 
 
 def tool_is_available(name: str) -> bool:
+    if name in {'device.status', 'device.image'} and _available_tools.get() is None:
+        return False
     if name == 'ssh.run':
         from odessy.tools.ssh_executor import current
         if current() is None:return False
@@ -148,12 +150,12 @@ def model_tool_names(mode: Deployment | None = None) -> list[str]:
     """The tools the model is offered in this deployment, in contract order."""
 
     # Imported here: tool_contracts imports this module for the same reason.
-    from odessy.tools.tool_contracts import TOOL_REQUEST_SCHEMAS, COLLABORATION_SCHEMAS, INTERACTION_SCHEMAS
+    from odessy.tools.tool_contracts import TOOL_REQUEST_SCHEMAS, COLLABORATION_SCHEMAS, INTERACTION_SCHEMAS, DEVICE_SCHEMAS
 
     resolved = mode or deployment_mode()
     return [
         name
-        for name in (TOOL_REQUEST_SCHEMAS | COLLABORATION_SCHEMAS | INTERACTION_SCHEMAS)
+        for name in (TOOL_REQUEST_SCHEMAS | COLLABORATION_SCHEMAS | INTERACTION_SCHEMAS | DEVICE_SCHEMAS)
         if (resolved == "split" or name not in SPLIT_ONLY_TOOLS) and tool_is_available(name)
     ]
 

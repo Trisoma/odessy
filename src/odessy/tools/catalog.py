@@ -31,20 +31,21 @@ READ_ONLY_TOOLS = frozenset({
 #: Tools served by the collaboration server.
 COLLABORATION_TOOLS = frozenset({
     "model.consult", "agent.delegate", "agent.job_status", "agent.cancel",
-    "agent.run", "agent.run_continue", "agent.run_status", "agent.run_cancel",
-    "agent.plan_run", "agent.plan_continue", "agent.plan_status", "agent.plan_cancel",
 })
 
 #: Collaboration tools that look at or stop work already authorized.
-COLLABORATION_INSPECT_TOOLS = frozenset({"agent.job_status", "agent.cancel", "agent.run_status", "agent.run_cancel",
-    "agent.plan_status", "agent.plan_cancel"})
+COLLABORATION_INSPECT_TOOLS = frozenset({"agent.job_status", "agent.cancel"})
 
-#: Collaboration tools that start or hand over work, and so need a person's yes.
-GRANTED_TOOLS = frozenset({"agent.delegate", "agent.run", "agent.run_continue",
-    "agent.plan_run", "agent.plan_continue"})
+#: Collaboration tools that start work, and so need a person's yes.
+GRANTED_TOOLS = frozenset({"agent.delegate"})
+
+#: Propose-only memory tools (write to pending candidates, never directly to memory_facts).
+MEMORY_TOOLS = frozenset({"memory.propose"})
 
 #: Every tool of Odessy's own the default policy knows.
 BUILTIN_TOOLS = frozenset({
+    "device.status",
+    "device.image",
     "ssh.run",
     "time.now",
     "user.ask",
@@ -73,6 +74,7 @@ __all__ = [
     "COLLABORATION_INSPECT_TOOLS",
     "COLLABORATION_TOOLS",
     "GRANTED_TOOLS",
+    "MEMORY_TOOLS",
     "PATH_ARGUMENTS",
     "PROCESS_TOOLS",
     "READ_ONLY_TOOLS",

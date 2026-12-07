@@ -10,10 +10,13 @@ What is pinned is the *observable* order: which events appear, in what order, an
 what each call's observation says. Timings and metric values are not, because they
 depend on the host.
 
-Two asymmetries are deliberately recorded as they are, not as they arguably should
-be: a batch call does not log ``schema_validated`` or ``policy_denied`` the way a
-single call does. Fixing that changes what users see in the log, so it belongs in
-its own change; a refactor must first prove it kept the current behaviour.
+A batch call now leaves the same audit entries a single call does — ``policy_denied``
+when the screen refuses it, ``schema_validated`` once it passes argument validation,
+and ``schema_rejected`` when it does not. One ordering difference remains and is
+recorded as it is: the single path logs ``policy_allowed`` right after validation,
+while a batch logs it later, when the scheduler prepares the call, so
+``schema_validated`` comes first here. Moving that entry would change the order a
+single call logs too, which is a separate decision.
 """
 
 from __future__ import annotations
@@ -73,6 +76,8 @@ async def test_a_two_call_batch_emits_the_recorded_event_sequence(tmp_path: Path
 
     assert [entry.event for entry in response.log] == [
         "user_input",
+        "schema_validated",
+        "schema_validated",
         "model_tool_request",
         "policy_allowed",
         "model_tool_request",
@@ -106,6 +111,8 @@ async def test_a_refused_call_in_a_batch_does_not_stop_the_others(tmp_path: Path
 
     assert [entry.event for entry in response.log] == [
         "user_input",
+        "policy_denied",
+        "schema_validated",
         "model_tool_request",
         "policy_allowed",
         "tool_observation",
@@ -119,3 +126,9 @@ async def test_a_refused_call_in_a_batch_does_not_stop_the_others(tmp_path: Path
     assert "reason" in observations["a"]
     assert observations["b"].get("iso_time")
     assert response.final_text == "partly done"
+
+    denied = next(entry for entry in response.log if entry.event == "policy_denied")
+    assert denied.detail["name"] == "filesystem.read"
+    assert (denied.detail["call_id"], denied.detail["batch_id"]) == ("a", "batch-1")
+    validated = [entry for entry in response.log if entry.event == "schema_validated"]
+    assert [entry.detail["name"] for entry in validated] == ["time.now"]

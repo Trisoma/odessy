@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -61,6 +62,9 @@ func jsonEncoder() func(protocol.WorkerResponse) {
 
 func handle(req protocol.WorkerRequest) (any, error) {
 	now := time.Now().UTC()
+	if os.Getenv("FAKEWORKER_DASHBOARD") == "1" {
+		return dashboard(req, now)
+	}
 	switch req.Op {
 	case protocol.OpInventory:
 		return protocol.Inventory{Revision: "rev-1", Hosts: []protocol.HostIdentity{{
@@ -93,4 +97,47 @@ func handle(req protocol.WorkerRequest) (any, error) {
 	default:
 		return nil, fmt.Errorf("unknown op")
 	}
+}
+
+// The dashboard fixture exercises the production monitor without opening any
+// real link or reusing enrolled devices. Only the fixture binary emits these values.
+func dashboard(req protocol.WorkerRequest, now time.Time) (any, error) {
+	const atlas = "host_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const nova = "host_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	if req.Op == protocol.OpInventory {
+		return protocol.Inventory{Revision: "dashboard-1", Hosts: []protocol.HostIdentity{
+			{HostID: atlas, InstallationID: "preview-atlas", FingerprintSHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Alias: "Atlas · Pi", TrustState: protocol.TrustPaired, MonitoringAccess: protocol.AccessAllowed, Generation: "g1"},
+			{HostID: nova, InstallationID: "preview-nova", FingerprintSHA256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Alias: "Nova", TrustState: protocol.TrustPaired, MonitoringAccess: protocol.AccessAllowed, Generation: "g1"},
+		}}, nil
+	}
+	if req.Op == protocol.OpCancel {
+		return map[string]any{"acknowledged": true, "target_id": req.TargetID}, nil
+	}
+	if req.HostID != atlas && req.HostID != nova {
+		return nil, fmt.Errorf("unknown dashboard fixture host")
+	}
+	if dir := os.Getenv("FAKEWORKER_DASHBOARD_SWITCHES"); dir != "" {
+		if _, err := os.Stat(filepath.Join(dir, req.HostID)); !os.IsNotExist(err) {
+			return nil, fmt.Errorf("dashboard fixture host is unavailable")
+		}
+	}
+	seq := uint64(now.UnixMilli())
+	if req.Op == protocol.OpHeartbeat {
+		return protocol.Heartbeat{HostID: req.HostID, Generation: req.Generation, BootID: "dashboard-boot", Sequence: seq, ObservedAt: now, ReceivedAt: now}, nil
+	}
+	if req.Op != protocol.OpSample {
+		return nil, fmt.Errorf("unknown dashboard fixture op")
+	}
+	cpu, memory := float64(29), float64(46)
+	if req.HostID == nova {
+		cpu, memory = 62, 73
+	}
+	// Convert two independent fixture readings to the collector contract.
+	group := protocol.Group{Status: protocol.CollectorOK, ObservedAt: &now}
+	return protocol.Observation{HostID: req.HostID, Generation: req.Generation, Sample: protocol.Sample{
+		ID: fmt.Sprintf("dashboard-%d", now.UnixNano()), BootID: "dashboard-boot", Sequence: seq,
+		ObservedAt: now, IntervalMS: 10000, Scope: "host",
+		CPU:    &protocol.CPUGroup{Group: group, UtilizationPercent: &cpu},
+		Memory: &protocol.MemoryGroup{Group: group, UtilizationPercent: &memory},
+	}}, nil
 }

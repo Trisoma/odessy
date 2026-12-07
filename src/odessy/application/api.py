@@ -110,7 +110,8 @@ def _factory_runtime_keyword(factory):
 
 def create_app(controller_factory, *, config=None, settings=None, jobs=None, token=None,
                config_path=None, profiles=None, monitoring=None, runtime_configuration=None, desktop_voice=None,
-               usage_history=None, agent_basics=None, conversations_enabled=False, voice_configuration=None):
+               usage_history=None, agent_basics=None, conversations_enabled=False, voice_configuration=None,
+               device_jobs=None):
     """Build an app; the caller owns loopback-only binding and displaying its token."""
     try:
         from fastapi import FastAPI, Request, HTTPException
@@ -146,9 +147,14 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
             except Exception:
                 pass  # Optional monitoring failure must not disable agent sessions.
         voice_watch = asyncio.create_task(voice_configuration.watch(app)) if voice_configuration is not None else None
+        device_job_watch = asyncio.create_task(device_jobs.watch_deadlines()) if device_jobs is not None else None
         try:
             yield
         finally:
+            if device_job_watch is not None:
+                device_job_watch.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await device_job_watch
             if voice_watch is not None:
                 voice_watch.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -710,7 +716,6 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
 
     @app.put('/v1/settings/roles')
     async def put_roles(request: Request):
-        from odessy.collaboration.roles import declared_roles, resolve_role
         data = await body(request)
         if (set(data) != {'instance_id', 'revision', 'roles'}
                 or not isinstance(data['instance_id'], str)
@@ -728,12 +733,22 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 saved = await save_coordinated(document)
             except (ValueError, TypeError) as exc:
                 raise HTTPException(400, str(exc))
+            known_roles = sorted({
+                *saved.settings.roles,
+                *(role for profile in saved.participants.values() for role in profile.roles),
+            })
+            resolved = {
+                role: saved.settings.roles.get(role) or next(
+                    (name for name, profile in sorted(saved.participants.items()) if role in profile.roles),
+                    None,
+                )
+                for role in known_roles
+            }
             return {'instance_id': app.state.runtime_instance_id,
                     'revision': settings_revision,
                     'roles': saved.settings.roles,
-                    'known_roles': declared_roles(saved),
-                    'resolved': {role: resolve_role(saved, role)
-                                 for role in declared_roles(saved)}}
+                    'known_roles': known_roles,
+                    'resolved': resolved}
 
     def editable_profiles():
         return [{'name': name, 'adapter': profile.adapter, 'provider': profile.provider,
@@ -1666,4 +1681,7 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
         except KeyError:
             raise HTTPException(404, 'Plan run not found')
 
+    if device_jobs is not None:
+        from odessy.devices.job_routes import register as register_device_jobs
+        register_device_jobs(app, device_jobs)
     return app

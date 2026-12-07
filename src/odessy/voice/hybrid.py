@@ -145,6 +145,7 @@ class HybridAudioAdapter:
     _output_failure: str | None = field(default=None, init=False, repr=False)
     _started: bool = field(default=False, init=False, repr=False)
     _speech_epoch: int = field(default=0, init=False, repr=False)
+    _speech_reads: set[asyncio.Task] = field(default_factory=set, init=False, repr=False)
     _closing: bool = field(default=False, init=False, repr=False)
     _initializing: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False)
 
@@ -276,12 +277,12 @@ class HybridAudioAdapter:
         """Stop playback now. Synchronous, matching the existing player seam."""
 
         self._speech_epoch += 1
+        for read in tuple(self._speech_reads):
+            read.get_loop().call_soon_threadsafe(read.cancel)
+        if self._player is not None:
+            with contextlib.suppress(Exception):
+                self._player.stop()
         cancel_provider(self._tts)
-        player = self._player
-        if player is None:
-            return
-        with contextlib.suppress(Exception):
-            player.stop()
 
     async def transcribe_pcm(self, pcm: bytes) -> str:
         """Explicit push-to-talk seam: no wake/VAD or background reader started."""
@@ -293,98 +294,146 @@ class HybridAudioAdapter:
     def cancel_transcription(self):
         cancel_provider(self._stt)
 
-    async def speak_once(self,text):
-        """Explicit playback using the same owned providers and cancellation guard."""
-        if self._closing:return
+    async def speak_once(self, text):
+        await self.speak_stream_once(self._phrases(text))
+
+    async def speak_stream_once(self, phrases, on_played=None):
+        if self._closing:
+            return
         from .native_audio import prepare_device
+
         preparing_epoch = self._speech_epoch
         await self._run_blocking(prepare_device, self.config.audio_output_device, 'output', self.config.audio_backend)
         if self._closing or preparing_epoch != self._speech_epoch:
             return
         self._speech_epoch += 1
-        epoch=self._speech_epoch
-        self._started=True
-        self._output_enabled=True
-        if await self._prepare_output() and epoch==self._speech_epoch and not self._closing:
-            await self.speak(text)
+        epoch = self._speech_epoch
+        self._started = True
+        self._output_enabled = True
+        if await self._prepare_output() and epoch == self._speech_epoch and not self._closing:
+            await self._speak_stream(phrases, on_played, lookahead=2 if on_played is not None else 1)
 
-    async def speak(self, text: str) -> None:
-        """Play bounded phrases with one synthesized phrase of lookahead.
-
-        The pipeline retains temporary files until their blocking owners finish.
-        Stop/cancellation invalidates its epoch before any later playback.
-        """
+    @staticmethod
+    async def _phrases(text):
         from odessy.runtime.speech import speech_phrases
 
-        if not text.strip() or not self.output_available:
+        for phrase in speech_phrases(text):
+            yield phrase
+
+    async def speak(self, text: str) -> None:
+        await self._speak_stream(self._phrases(text))
+
+    async def _speak_stream(self, phrases, on_played=None, *, lookahead=1):
+        if not self.output_available:
             return
         tts, player = self._tts, self._player
         if tts is None or player is None:
             return
         epoch = self._speech_epoch
-        generation = getattr(player, "generation", 0)
+        generation = getattr(player, 'generation', 0)
 
         def current():
             return epoch == self._speech_epoch and self.output_available
 
         async def pipeline():
-            phrases = iter(speech_phrases(text))
             paths = set()
-            pending = None
+            sequence = None
+            ready = asyncio.Queue()
+            slots = asyncio.Semaphore(lookahead)
 
-            def prepare(phrase):
-                path = self._audio_path("reply")
-                paths.add(path)
-                async def synthesize():
-                    return path, await self._run_blocking(tts.synthesize, phrase, path)
-                return asyncio.create_task(synthesize())
+            async def produce():
+                try:
+                    while current():
+                        await slots.acquire()
+                        if not current():
+                            return
 
+                        async def read_phrase():
+                            return await anext(phrases, None)
+
+                        read = asyncio.create_task(read_phrase())
+                        self._speech_reads.add(read)
+                        try:
+                            phrase = await read
+                        except asyncio.CancelledError:
+                            if current():
+                                raise
+                            return
+                        finally:
+                            self._speech_reads.discard(read)
+                        if phrase is None or not current():
+                            return
+                        path = self._audio_path('reply')
+                        paths.add(path)
+                        result = await self._run_blocking(tts.synthesize, phrase, path)
+                        ready.put_nowait((phrase, path, result))
+                        if result.status != 'ok':
+                            return
+                except Exception as error:
+                    ready.put_nowait(error)
+                finally:
+                    ready.put_nowait(None)
+
+            producer = asyncio.create_task(produce())
             try:
-                pending = prepare(next(phrases))
-                while pending is not None:
-                    try:
-                        path, result = await pending
-                    except Exception as error:
-                        if current():
-                            self._fail_output(SYNTHESIS, f"speech synthesis failed: {error}")
+                while current():
+                    item = await ready.get()
+                    slots.release()
+                    if not current() or item is None:
                         return
-                    pending = None
-                    if not current():
+                    if isinstance(item, Exception):
+                        self._fail_output(SYNTHESIS, f'speech synthesis failed: {item}')
                         return
-                    if result.status != "ok":
-                        self._fail_output(SYNTHESIS, result.error or f"speech synthesis returned {result.status}")
+                    phrase, path, result = item
+                    if result.status != 'ok':
+                        self._fail_output(SYNTHESIS, result.error or f'speech synthesis returned {result.status}')
                         return
-                    following = next(phrases, None)
-                    if following is not None:
-                        pending = prepare(following)
                     marked = self.timing.mark_first_audio()
                     if marked:
                         self._report_timing()
                     try:
-                        await self._run_blocking(player.play, path, generation=generation)
+                        if sequence is None and callable(getattr(player, 'sequence', None)):
+                            sequence = player.sequence(generation=generation)
+                            sequence.__enter__()
+                        if sequence is None:
+                            await self._run_blocking(player.play, path, generation=generation)
+                        else:
+                            await self._run_blocking(sequence.play, path)
                     except Exception as error:
                         if marked and self.timing.clear_first_audio():
                             self._report_timing()
                         if current():
-                            self._fail_output(PLAYBACK, f"speech playback failed: {error}")
+                            self._fail_output(PLAYBACK, f'speech playback failed: {error}')
                         return
+                    if current() and on_played is not None:
+                        on_played(phrase)
                     _unlink(path)
                     paths.discard(path)
-                    if not current():
-                        return
             finally:
-                # Never unlink a file while synthesis or playback still owns it.
-                if pending is not None:
-                    await asyncio.gather(pending, return_exceptions=True)
-                for path in paths:
-                    _unlink(path)
+                if not producer.done() and current():
+                    self.stop_speaking()
+                slots.release()
+                # Files stay alive until their synthesis and playback calls have returned.
+                try:
+                    if sequence is not None:
+                        try:
+                            await self._run_blocking(sequence.__exit__, None, None, None)
+                        except Exception as error:
+                            if current():
+                                self._fail_output(PLAYBACK, f'speech playback failed: {error}')
+                finally:
+                    await producer
+                    for path in paths:
+                        _unlink(path)
 
         task = asyncio.create_task(pipeline())
         self._blocking.add(task)
+
         def finished(done):
             self._blocking.discard(done)
             if not done.cancelled():
                 done.exception()
+
         task.add_done_callback(finished)
         try:
             await asyncio.shield(task)

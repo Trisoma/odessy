@@ -150,7 +150,38 @@ Future<void> settle(WidgetTester tester) async {
   }
 }
 
+class DisabledHandoffFixtureApi extends HandoffFixtureApi {
+  @override
+  Future<Session> snapshot(String sid) async =>
+      Session('demo', handoffsAvailable: false, events: activity);
+}
+
 void main() {
+  testWidgets('disabled service capability blocks handoff API calls',
+      (tester) async {
+    final api = DisabledHandoffFixtureApi()..emitRun(runFixture());
+    final session = DesktopSession(api);
+    await session.start();
+    final handoffs = HandoffController(session);
+    addTearDown(handoffs.dispose);
+    addTearDown(session.dispose);
+    expect(handoffs.available, isFalse);
+    await handoffs.start(
+        flow: 'document_to_code',
+        fromParticipant: 'claude',
+        fromTask: 'Write a plan',
+        toParticipant: 'codex',
+        toTask: 'Implement the plan');
+    await handoffs.handOver();
+    await handoffs.cancel();
+    expect(api.starts, 0);
+    expect(api.continued, isEmpty);
+    expect(api.cancels, 0);
+    await show(tester, handoffs);
+    expect(find.text('Handoffs are unavailable for this connection.'),
+        findsOneWidget);
+  });
+
   testWidgets('a run from session events shows both agents and the transfer',
       (tester) async {
     final (_, _, handoffs) = await connect(runs: [runFixture()]);
