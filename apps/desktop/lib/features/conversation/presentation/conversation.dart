@@ -346,6 +346,7 @@ class _ConversationPageState extends State<ConversationPage> {
         _content(InteractionCard(
             key: ValueKey(entry['id']),
             entry: entry,
+            voice: voice,
             controller: c,
             onInspectDiff: entry['proposed_change'] is Map &&
                     widget.onOpenInspector != null

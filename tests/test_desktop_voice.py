@@ -230,9 +230,10 @@ def test_bare_yes_and_stronger_channel_are_not_voice_authorizations():
     async def run():
         c=controller();voice=DesktopVoice(lambda:Audio('yes'),host='test')
         c.interactions.start_turn()
-        pending=asyncio.create_task(c.interactions.request_approval({'prompt':'Change file','risk':'medium','allowed_channels':['voice','authenticated_ui']}))
+        pending=asyncio.create_task(c.interactions.request_approval({'prompt':'Read status','operation':'device.status','target_identity':'atlas','arguments':{'device_id':'sim-atlas-001'},'risk':'medium'}))
         await asyncio.sleep(0)
         entry=c.interactions.pending[0]
+        await voice.prompt_approval(c,entry['id'])
         capture=await voice.start(c,entry['id'])
         with pytest.raises(VoiceError):await voice.finish(c,capture['capture_id'],None)
         assert c.interactions.is_pending(entry['id'])
@@ -272,13 +273,14 @@ def test_real_api_routes_speech_once_into_existing_session_and_keeps_text_availa
         await voice.close()
     asyncio.run(run())
 
-@pytest.mark.parametrize('text,approved',[('approve this action',True),('I deny.',False)])
+@pytest.mark.parametrize('text,approved',[('Allow once',True),('Reject',False)])
 def test_spoken_answers_resolve_only_the_bound_medium_request(text,approved):
     from odessy.application.desktop_voice import DesktopVoice,VoiceError
     async def run():
         c=controller();v=DesktopVoice(lambda:Audio(text),host='local');c.interactions.start_turn()
-        pending=asyncio.create_task(c.interactions.request_approval({'prompt':'Validated change','risk':'medium','allowed_channels':['voice','authenticated_ui']}))
+        pending=asyncio.create_task(c.interactions.request_approval({'prompt':'Read status','operation':'device.status','target_identity':'atlas','arguments':{'device_id':'sim-atlas-001'},'risk':'medium'}))
         await asyncio.sleep(0);entry=c.interactions.pending[0]
+        await v.prompt_approval(c,entry['id'])
         started=await v.start(c,entry['id']);await v.finish(c,started['capture_id'],None)
         assert await pending is approved
         strong=asyncio.create_task(c.interactions.request_approval({'prompt':'Validated high risk','risk':'high','allowed_channels':['authenticated_ui']}))

@@ -14,7 +14,7 @@ from odessy.application.bootstrap import create_controller
 from .simulated import DeviceFixtureModel, SimulatedFleet
 
 
-def create_preview_app(state_dir: Path, token: str, *, fleet: SimulatedFleet):
+def create_preview_app(state_dir: Path, token: str, *, fleet: SimulatedFleet, desktop_voice=None):
     state_dir = Path(state_dir).resolve()
     store = SessionStore(state_dir / 'sessions')
     marker = {'simulation': 'device-preview-v1'}
@@ -77,7 +77,7 @@ def create_preview_app(state_dir: Path, token: str, *, fleet: SimulatedFleet):
             await controller.close()
             raise
 
-    app = create_app(factory, token=token, conversations_enabled=True, device_jobs=fleet.service,
+    app = create_app(factory, token=token, desktop_voice=desktop_voice, conversations_enabled=True, device_jobs=fleet.service,
         profiles={'current': {'name': 'current', 'model': DeviceFixtureModel.model}})
 
     from dataclasses import asdict

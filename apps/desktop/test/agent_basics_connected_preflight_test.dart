@@ -317,7 +317,7 @@ void main() {
             await settleNetwork();
             await capture('04-terminal-pending-approval');
             expect(live.session!.pending, isNotEmpty);
-            await tester.tap(find.text('Approve once').first);
+            await tester.tap(find.text('Allow once').first);
             await settleNetwork();
             expect(live.error, isEmpty);
             expect(live.session!.pending, isEmpty);
@@ -367,7 +367,7 @@ void main() {
             });
             await settleNetwork();
             expect(live.session!.pending, isNotEmpty);
-            await tester.tap(find.text('Approve once').first);
+            await tester.tap(find.text('Allow once').first);
             for (var i = 0; i < 200 && history.controller.busy; i++) {
               await tester.runAsync(
                   () => Future<void>.delayed(const Duration(milliseconds: 50)));
