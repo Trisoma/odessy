@@ -163,18 +163,24 @@ class ManagedInstallation:
         self.runner=runner
         self.runtime_source=guard(runtime_source) if runtime_source else None
 
-    def record(self):
+    def record(self, *, active_only=False):
         data=read_json(self.root/'installation.json')
         if (not isinstance(data,dict) or data.get('schema_version')!=1 or data.get('root')!=str(self.root)
             or not re.fullmatch('[a-f0-9]{32}',str(data.get('id',''))) or not isinstance(data.get('versions'),dict)):
             raise ValueError('invalid ownership record')
+        active=data.get('active')
+        if active is not None and (not isinstance(active,str) or active not in data['versions']):
+            raise ValueError('invalid active version')
         for version,files in data['versions'].items():
             if not re.fullmatch('[a-f0-9]{32}',version) or not isinstance(files,dict): raise ValueError('invalid version record')
+            if active_only and version!=active:
+                continue
             for name,sha in files.items():
                 relative=Path(name)
                 if relative.is_absolute() or '..' in relative.parts or ':' in name or '\\' in name or not re.fullmatch('[a-f0-9]{64}',str(sha)):
                     raise ValueError('invalid owned file record')
-        if data.get('active') not in data['versions'] and data.get('active') is not None: raise ValueError('invalid active version')
+        if active_only:
+            data['versions']={} if active is None else {active:data['versions'][active]}
         return data
 
     def identity(self): return self.record()['id']
