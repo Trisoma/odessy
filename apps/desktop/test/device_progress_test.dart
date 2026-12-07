@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odessy_client/odessy_client.dart';
@@ -33,33 +34,68 @@ void main() {
     })))));
     expect(find.text('device.status'), findsOneWidget);
     expect(find.textContaining('sim-atlas-001'), findsWidgets);
-    expect(find.textContaining('chat-a'), findsOneWidget);
+    expect(find.textContaining('chat-a'), findsNothing);
     expect(find.text('Exact arguments'), findsOneWidget);
     expect(find.text('Approve once'), findsOneWidget);
     expect(find.text('Deny'), findsOneWidget);
+    await tester.tap(find.text('Details'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('chat-a'), findsOneWidget);
   });
 
-  testWidgets(
-      'inline progress preserves each target and hides unrelated activity',
+  testWidgets('device evidence hides raw IDs until Details is opened',
       (tester) async {
-    await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-            body: DeviceProgress(events: [
-      SessionEvent(1, 'progress', {
-        'message': 'device.status running on atlas (sim-atlas-001) · simulated'
-      }),
-      SessionEvent(2, 'progress', {
-        'message':
-            'device.status completed on nova (sim-nova-002) · health: ok · simulated'
-      }),
-      SessionEvent(3, 'progress', {
-        'message': 'device.image completed on nova (sim-nova-002) · simulated'
-      }),
-      SessionEvent(4, 'progress', {'message': 'unrelated progress'}),
-    ]))));
-    expect(find.textContaining('atlas (sim-atlas-001)'), findsOneWidget);
-    expect(find.textContaining('nova (sim-nova-002)'), findsNWidgets(2));
-    expect(find.text('unrelated progress'), findsNothing);
-    expect(find.byType(SelectableText), findsNWidgets(3));
+    final job = DeviceJob.fromJson({
+      'id': 'job-a',
+      'session_id': 'chat-a',
+      'device_id': 'sim-atlas-001',
+      'alias': 'atlas',
+      'operation': 'device.status',
+      'state': 'completed',
+      'generation': 1,
+      'dispatched': true,
+      'cancel_requested': false,
+      'result': {'health': 'ok', 'simulated': true},
+    });
+    await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: DeviceResultCard(job: job))));
+    expect(find.text('Simulated device jobs'), findsNothing);
+    expect(find.textContaining('sim-atlas-001'), findsNothing);
+    expect(find.text('atlas is connected and healthy.'), findsNothing);
+    await tester.tap(find.text('Details · atlas'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('sim-atlas-001'), findsOneWidget);
+    expect(find.textContaining('job-a'), findsOneWidget);
+    expect(find.textContaining('chat-a'), findsOneWidget);
   });
+
+  for (final simulated in [true, false, null]) {
+    testWidgets('image caption respects recorded simulated flag: $simulated',
+        (tester) async {
+      final job = DeviceJob.fromJson({
+        'id': 'job-image',
+        'session_id': 'chat-a',
+        'device_id': 'device-nova',
+        'alias': 'nova',
+        'operation': 'device.image',
+        'state': 'completed',
+        'generation': 1,
+        'dispatched': true,
+        'cancel_requested': false,
+        'result': {if (simulated != null) 'simulated': simulated},
+      });
+      final image = base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNQmXbnPwAFDgKWks+QpwAAAABJRU5ErkJggg==');
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(body: DeviceResultCard(job: job, image: image))));
+      await tester.pumpAndSettle();
+      expect(
+          find.byKey(const ValueKey('device-image-job-image')), findsOneWidget);
+      expect(find.text('Simulated test image'),
+          simulated == true ? findsOneWidget : findsNothing);
+      expect(find.bySemanticsLabel('Simulated test image from nova'),
+          simulated == true ? findsOneWidget : findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
