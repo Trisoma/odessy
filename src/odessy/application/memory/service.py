@@ -13,6 +13,7 @@ prepared request cannot include them; no separate request cache is kept.
 from __future__ import annotations
 
 import difflib
+import math
 import re
 import sqlite3
 import uuid
@@ -27,6 +28,14 @@ PROJECT_LIMIT = 500
 #: Candidates are judged against the facts already enabled: a near-duplicate is worth
 #: showing as a conflict instead of storing a second copy.
 CONFLICT_RATIO = 0.85
+TOPIC_CONFLICT_OVERLAP = 0.45
+SEMANTIC_CONFLICT_THRESHOLD = 0.82
+_STOP_WORDS = frozenset({
+    'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'are', 'was',
+    'were', 'will', 'should', 'would', 'could', 'have', 'has', 'had', 'not',
+    'always', 'never', 'prefer', 'prefers', 'use', 'uses', 'using', 'our', 'your',
+    'my', 'we', 'you', 'they', 'it', 'is', 'be', 'to', 'of', 'in', 'on', 'at',
+})
 CANDIDATE_KINDS = ('fact', 'preference', 'task')
 _WORD = re.compile(r'[A-Za-z0-9]+')
 _CJK_RUN = re.compile(r'[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]+')
@@ -67,10 +76,26 @@ def _query_words(query):
     return terms[:32]
 
 
+def _conflict_tokens(text):
+    return {term for term in _query_words(text) if term not in _STOP_WORDS}
+
+
+def _cosine_similarity(vec_a, vec_b):
+    if not vec_a or not vec_b or len(vec_a) != len(vec_b):
+        return 0.0
+    dot = sum(float(a) * float(b) for a, b in zip(vec_a, vec_b))
+    norm_a = math.sqrt(sum(float(a) * float(a) for a in vec_a))
+    norm_b = math.sqrt(sum(float(b) * float(b) for b in vec_b))
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
 class MemoryService:
-    def __init__(self, store: ConversationStore, *, clock=utc_now):
+    def __init__(self, store: ConversationStore, *, clock=utc_now, embedding_fn=None):
         self.store = store
         self.clock = clock
+        self.embedding_fn = embedding_fn
 
     def _project(self, db, project_id):
         _check_id(project_id, 'project_id')
@@ -224,6 +249,49 @@ class MemoryService:
                 'status': row['status'], 'conflict_with': row['conflict_with'],
                 'created_at': row['created_at']}
 
+    def _find_conflict(self, text, kind, enabled_rows):
+        lowered = text.casefold()
+        for row in enabled_rows:
+            if difflib.SequenceMatcher(None, lowered, row['text'].casefold()).ratio() >= CONFLICT_RATIO:
+                return row['id']
+
+        cand_tokens = _conflict_tokens(text)
+        best_id = None
+        best_score = 0.0
+        for row in enabled_rows:
+            row_kind = row.get('kind') or 'fact'
+            if row_kind != kind:
+                continue
+            row_tokens = _conflict_tokens(row['text'])
+            if cand_tokens and row_tokens:
+                shared = cand_tokens & row_tokens
+                denom = min(len(cand_tokens), len(row_tokens))
+                overlap = len(shared) / denom if denom else 0.0
+                if len(shared) >= 2 and overlap >= TOPIC_CONFLICT_OVERLAP and overlap > best_score:
+                    best_score = overlap
+                    best_id = row['id']
+        if best_id is not None:
+            return best_id
+
+        if self.embedding_fn is not None:
+            try:
+                cand_vec = self.embedding_fn(text)
+            except Exception:
+                cand_vec = None
+            if cand_vec:
+                for row in enabled_rows:
+                    if (row.get('kind') or 'fact') != kind:
+                        continue
+                    try:
+                        row_vec = self.embedding_fn(row['text'])
+                    except Exception:
+                        continue
+                    sim = _cosine_similarity(cand_vec, row_vec)
+                    if sim >= SEMANTIC_CONFLICT_THRESHOLD and sim > best_score:
+                        best_score = sim
+                        best_id = row['id']
+        return best_id
+
     def propose(self, project_id, text, *, kind='fact', confidence=0.7,
                 conversation_id=None):
         """Record a candidate fact. It stays inert until it is approved.
@@ -260,13 +328,13 @@ class MemoryService:
                 if difflib.SequenceMatcher(None, text.casefold(),
                                            pending['text'].casefold()).ratio() >= CONFLICT_RATIO:
                     raise Conflict('A similar pending memory candidate already exists')
-            conflict = None
-            for row in db.execute('SELECT id, text FROM memory_facts '
-                                  'WHERE project_id = ? AND enabled = 1', (project_id,)):
-                if difflib.SequenceMatcher(None, text.casefold(),
-                                           row['text'].casefold()).ratio() >= CONFLICT_RATIO:
-                    conflict = row['id']
-                    break
+            enabled_rows = [
+                dict(row) for row in db.execute(
+                    'SELECT id, text, kind FROM memory_facts '
+                    'WHERE project_id = ? AND enabled = 1 ORDER BY updated_at DESC, id DESC',
+                    (project_id,))
+            ]
+            conflict = self._find_conflict(text, kind, enabled_rows)
             db.execute('INSERT INTO memory_candidates (id, project_id, conversation_id, '
                        'kind, text, confidence, status, conflict_with, created_at) '
                        'VALUES (?,?,?,?,?,?,?,?,?)',
