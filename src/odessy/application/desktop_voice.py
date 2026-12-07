@@ -9,14 +9,14 @@ class VoiceError(RuntimeError):
     def __init__(self,message,code=409):super().__init__(message);self.code=code
 
 class DesktopVoice:
-    def __init__(self,audio_factory,*,host,inline_approval_enabled=False):
+    def __init__(self,audio_factory,*,host,inline_approval_enabled=True):
         self.inline_approval_enabled=inline_approval_enabled
         self.factory=audio_factory;self.host=host;self.audio=None
         self.owner=None;self.capture_id=None;self.expected=None;self.state='idle';self.error=''
         self._epoch=0;self._decoding=False;self._preparing=False;self._speaking=False;self._playback=None;self._draining=None
         self.wake=None;self._wake_controller=None;self._previous_handler=None;self._wake_handler=None
         self.enabled=True;self.reconfiguring=False;self._spoken_pause=None
-        self._approval_spoken=set();self._approval_binding=None;self._approval_prompted=set()
+        self._approval_spoken=set();self._approval_binding=None;self._approval_prompted={}
     @property
     def busy(self):
         return (self.reconfiguring or self.owner is not None or self._playback is not None
@@ -59,6 +59,8 @@ class DesktopVoice:
             self.audio=self.factory()
             def status(message):
                 if epoch!=self._epoch:return
+                if message=='Voice review unavailable. Use the approval card.':
+                    self.error=message;self.state='error';self._emit(c);return
                 self.state={'Listening':'listening','Recording speech':'recording','Transcribing speech':'transcribing','Speaking':'speaking'}.get(message,'listening')
                 self._emit(c)
             def failure(stage,message):
@@ -158,9 +160,14 @@ class DesktopVoice:
     def _entry(self,c,identifier):
         return next((e for e in c.interactions.pending if e['id']==identifier and c.interactions.is_pending(identifier)),None)
     async def prompt_approval(self,c,identifier):
-        from .inline_approval import spoken_review
+        from .inline_approval import binding, spoken_review
+        self._available()
+        if not self.inline_approval_enabled:raise VoiceError('Approval voice is not enabled; use the card.',503)
         entry=self._entry(c,identifier)
         if entry is None:raise VoiceError('Approval expired or changed',410)
+        if len(c.interactions.pending)!=1 or not voice_allowed(entry):
+            raise VoiceError('Review this request with the buttons in chat.',403)
+        stamp=binding(entry)
         key=(c.id,identifier)
         if key in self._approval_spoken:return self.snapshot(c)
         text=spoken_review(entry)
@@ -168,9 +175,11 @@ class DesktopVoice:
             raise VoiceError('Review the exact action and arguments in the approval card.',422)
         if self.busy:raise VoiceError('Finish playback or capture before reviewing approval',409)
         self._approval_spoken.add(key)
+        epoch=self._epoch
         await self.speak(c,text)
-        if not self.error and self._entry(c,identifier) is not None:
-            self._approval_prompted.add(key)
+        current=self._entry(c,identifier)
+        if epoch==self._epoch and not self.error and current is not None and binding(current)==stamp:
+            self._approval_prompted[key]=stamp
         return self.snapshot(c)
 
     async def start(self,c,expected=None,*,preview=False):
@@ -180,9 +189,10 @@ class DesktopVoice:
         entry=self._entry(c,expected) if expected else None
         if pending and entry is None:raise VoiceError('Select the exact pending question or approval before recording')
         if entry is not None and entry['kind']=='approval':
-            from .inline_approval import spoken_review
+            from .inline_approval import binding, spoken_review
+            if not self.inline_approval_enabled:raise VoiceError('Approval voice is not enabled; use the card.',503)
             if (len(pending)!=1 or spoken_review(entry) is None
-                    or (c.id,expected) not in self._approval_prompted):
+                    or self._approval_prompted.get((c.id,expected))!=binding(entry)):
                 raise VoiceError('Listen to the approval prompt, then use its microphone or the buttons.',403)
         if entry is not None and not voice_allowed(entry):raise VoiceError('This action requires keyboard or authenticated UI confirmation.',403)
         if self.busy:
@@ -223,7 +233,8 @@ class DesktopVoice:
             text=await self._owned(c,self.audio.finish())
             if epoch!=self._epoch:raise VoiceError('Transcription superseded',410)
             if not text.strip():raise VoiceError('No speech recognized. Retry recording or type instead.',422)
-            c.emit('voice_transcript',{'text':c._public(text),'capture_id':identifier})
+            c.emit('voice_transcript',{'text':c._public(text),'capture_id':identifier,
+                **({'interaction_id':self.expected} if self.expected else {})})
             if self.preview:
                 c.emit('voice_test_result',{'text':c._public(text),'source':'speech_input_test'})
             elif self.expected:

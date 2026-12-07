@@ -168,6 +168,7 @@ class VoiceSession:
     _captured_index: int = -1
     _admit_after_index: int = -1
     _interaction_resolve: Callable[[str], bool] | None = field(default=None, repr=False)
+    _interaction_admit: Callable[[], bool] | None = field(default=None, repr=False)
     _interaction_ready: bool = False
     _interaction_attempts: int = 0
     _interaction_retry_task: asyncio.Task | None = field(default=None, repr=False)
@@ -183,11 +184,12 @@ class VoiceSession:
             await self.handle_interaction(entry, broker)
         return handle
 
-    async def handle_interaction(self, entry: dict, broker, *, prompt: str | None = None, resolve=None, on_ready=None) -> None:
+    async def handle_interaction(self, entry: dict, broker, *, prompt: str | None = None, resolve=None, on_ready=None, can_listen=None) -> None:
         from odessy.voice.interaction import interaction_prompt, voice_allowed
 
         self._interaction = entry
         self._interaction_resolve = resolve
+        self._interaction_admit = can_listen
         self._interaction_ready = False
         self._interaction_broker = broker
         self._interaction_done = asyncio.get_running_loop().create_future()
@@ -215,6 +217,7 @@ class VoiceSession:
                         self.stop_speaking()
                 self._interaction = None
                 self._interaction_resolve = None
+                self._interaction_admit = None
                 self._interaction_ready = False
                 self._interaction_broker = None
                 self._interaction_done = None
@@ -240,6 +243,10 @@ class VoiceSession:
         await asyncio.sleep(self.options.settling_ms / 1000)
         if self.options.cue and self.cue is not None:
             await self.cue()
+        if self._interaction_admit is not None and not self._interaction_admit():
+            self.state = 'THINKING'
+            self.status('Voice review unavailable. Use the approval card.')
+            return
         self._admit_after_index = self._captured_index
         self.vad.reset()
         self._vad_frames.reset()
@@ -587,7 +594,7 @@ class VoiceSession:
 
         if self._interaction is not None:
             from odessy.voice.interaction import resolve_spoken_answer
-            if not self._interaction_ready:
+            if not self._interaction_ready or (self._interaction_admit is not None and not self._interaction_admit()):
                 return
             resolved = (self._interaction_resolve(text) if self._interaction_resolve is not None
                         else resolve_spoken_answer(self._interaction, self._interaction_broker, text))

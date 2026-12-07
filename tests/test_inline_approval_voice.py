@@ -16,7 +16,7 @@ def test_strict_bound_voice_response(text, decision):
         c=controller();c.interactions.start_turn();spoken=[]
         class Speech(Audio):
             async def speak(self,text):spoken.append(text)
-        audio=Speech(text);v=DesktopVoice(lambda:audio,host='fixture')
+        audio=Speech(text);v=DesktopVoice(lambda:audio,host='fixture',inline_approval_enabled=True)
         task=asyncio.create_task(c.interactions.request_approval(DETAILS));await asyncio.sleep(0)
         entry=c.interactions.pending[0]
         await v.prompt_approval(c,entry['id']);await v.prompt_approval(c,entry['id'])
@@ -39,7 +39,7 @@ def test_stale_and_playback_never_authorize(change):
         c=controller();other=controller();c.interactions.start_turn()
         class Delayed(Audio):
             async def speak(self,text):await asyncio.sleep(.04)
-        v=DesktopVoice(lambda:Delayed('Allow once'),host='fixture')
+        v=DesktopVoice(lambda:Delayed('Allow once'),host='fixture',inline_approval_enabled=True)
         task=asyncio.create_task(c.interactions.request_approval(DETAILS));await asyncio.sleep(0)
         e=c.interactions.pending[0]
         if change=='playback':
@@ -136,4 +136,91 @@ def test_wake_stale_or_own_playback_never_grants_permission(change):
         if change!='playback':await session._submit('Allow once',session._turn_id)
         assert not task.done() or await task is False
         c.interactions.cancel_pending();await task;await v.close();await c.close()
+    asyncio.run(run())
+
+
+def test_changed_request_after_speech_requires_card_and_disabled_gate_never_opens_audio():
+    async def run():
+        c=controller();c.interactions.start_turn();audio=Audio('Allow once')
+        task=asyncio.create_task(c.interactions.request_approval(DETAILS));await asyncio.sleep(0)
+        entry=c.interactions.pending[0]
+        disabled=DesktopVoice(lambda:audio,host='fixture',inline_approval_enabled=False)
+        with pytest.raises(VoiceError):await disabled.prompt_approval(c,entry['id'])
+        with pytest.raises(VoiceError):await disabled.start(c,entry['id'])
+        assert audio.started==0
+        voice=DesktopVoice(lambda:audio,host='fixture',inline_approval_enabled=True)
+        await voice.prompt_approval(c,entry['id'])
+        c.interactions._pending[entry['id']][0]['arguments']={'device_id':'changed'}
+        with pytest.raises(VoiceError):await voice.start(c,entry['id'])
+        assert audio.started==0 and c.interactions.is_pending(entry['id'])
+        c.interactions.cancel_pending();await task;await voice.close();await disabled.close();await c.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('failure',['playback_failed','playback_stopped'])
+def test_failed_or_interrupted_prompt_never_admits_a_voice_decision(failure):
+    async def run():
+        from dataclasses import replace
+        from test_wake_session import Harness
+        h=Harness([]);session=h.build();session.options=replace(session.options,settling_ms=0)
+        c=controller();c.interactions.start_turn();healthy=True
+        async def speak(text):
+            nonlocal healthy
+            await h.speak(text)
+            if failure=='playback_failed':healthy=False
+        session.speak=speak
+        decision=[]
+        task=asyncio.create_task(c.interactions.request_approval(DETAILS));await asyncio.sleep(0)
+        entry=c.interactions.pending[0]
+        review=asyncio.create_task(session.handle_interaction(entry,c.interactions,prompt='Bounded device request',
+            resolve=lambda text:decision.append(text) or True,can_listen=lambda:healthy))
+        for _ in range(5):await asyncio.sleep(0)
+        if failure=='playback_stopped':healthy=False
+        await session._submit('Allow once',session._turn_id)
+        assert not decision and c.interactions.is_pending(entry['id'])
+        review.cancel()
+        try:await review
+        except asyncio.CancelledError:pass
+        c.interactions.cancel_pending();await task;await c.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('failure',['synthesis','playback'])
+def test_real_adapter_failure_keeps_approval_pending(tmp_path,failure):
+    async def run():
+        from test_hybrid_audio import build,FakeTTS,FakePlayer,wait_until
+        c=controller()
+        rig=build(tmp_path,broker=c.interactions,
+            tts=FakeTTS(status='error' if failure=='synthesis' else 'ok'),
+            player=FakePlayer(fail='speaker unavailable' if failure=='playback' else None))
+        class Adapter(Audio):
+            def make_wake(self,**kwargs):return rig.adapter
+        voice=DesktopVoice(lambda:Adapter(''),host='fixture')
+        assert voice.snapshot(c)['approval_voice_supported'] is True
+        await voice.start_wake(c,lambda *a:None,lambda:None);c.interactions.start_turn()
+        task=asyncio.create_task(c.interactions.request_approval(DETAILS))
+        await wait_until(lambda:bool(c.interactions.pending and c.interactions.pending[0]['ready']))
+        session=rig.adapter._session
+        assert session.state=='THINKING'
+        await session._submit('Allow once',session._turn_id)
+        assert c.interactions.pending and rig.errors
+        c.interactions.cancel_pending();await task;await voice.close();await c.close()
+    asyncio.run(run())
+
+
+def test_stopping_manual_prompt_does_not_enable_capture():
+    async def run():
+        started=asyncio.Event();released=asyncio.Event()
+        class Speaker(Audio):
+            async def speak(self,text):started.set();await released.wait()
+            async def cancel(self):released.set()
+        c=controller();c.interactions.start_turn();audio=Speaker('Allow once')
+        voice=DesktopVoice(lambda:audio,host='fixture')
+        task=asyncio.create_task(c.interactions.request_approval(DETAILS));await asyncio.sleep(0)
+        entry=c.interactions.pending[0]
+        speech=asyncio.create_task(voice.prompt_approval(c,entry['id']));await started.wait()
+        await voice.stop_playback(c);await speech
+        with pytest.raises(VoiceError):await voice.start(c,entry['id'])
+        assert audio.started==0 and c.interactions.is_pending(entry['id'])
+        c.interactions.cancel_pending();await task;await voice.close();await c.close()
     asyncio.run(run())

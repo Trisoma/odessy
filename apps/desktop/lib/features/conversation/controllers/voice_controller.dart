@@ -85,7 +85,9 @@ class VoiceController extends ChangeNotifier {
     }
     for (final e in entries) {
       final key = '$sid/${e['id']}';
-      if (_observedApprovals.contains(key) ||
+      if (e['allowed_channels'] is! List ||
+          !(e['allowed_channels'] as List).contains('voice') ||
+          _observedApprovals.contains(key) ||
           !approvalVoiceAvailable ||
           snapshot?.outputActive != true ||
           busy ||

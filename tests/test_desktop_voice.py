@@ -228,7 +228,7 @@ def test_capture_is_one_use_session_owned_and_cancel_never_submits():
 def test_bare_yes_and_stronger_channel_are_not_voice_authorizations():
     from odessy.application.desktop_voice import DesktopVoice, VoiceError
     async def run():
-        c=controller();voice=DesktopVoice(lambda:Audio('yes'),host='test')
+        c=controller();voice=DesktopVoice(lambda:Audio('yes'),host='test',inline_approval_enabled=True)
         c.interactions.start_turn()
         pending=asyncio.create_task(c.interactions.request_approval({'prompt':'Read status','operation':'device.status','target_identity':'atlas','arguments':{'device_id':'sim-atlas-001'},'risk':'medium'}))
         await asyncio.sleep(0)
@@ -277,7 +277,7 @@ def test_real_api_routes_speech_once_into_existing_session_and_keeps_text_availa
 def test_spoken_answers_resolve_only_the_bound_medium_request(text,approved):
     from odessy.application.desktop_voice import DesktopVoice,VoiceError
     async def run():
-        c=controller();v=DesktopVoice(lambda:Audio(text),host='local');c.interactions.start_turn()
+        c=controller();v=DesktopVoice(lambda:Audio(text),host='local',inline_approval_enabled=True);c.interactions.start_turn()
         pending=asyncio.create_task(c.interactions.request_approval({'prompt':'Read status','operation':'device.status','target_identity':'atlas','arguments':{'device_id':'sim-atlas-001'},'risk':'medium'}))
         await asyncio.sleep(0);entry=c.interactions.pending[0]
         await v.prompt_approval(c,entry['id'])

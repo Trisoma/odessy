@@ -39,7 +39,9 @@ void main() {
     await c.start();
     final v = VoiceController(c);
     await v.refresh();
-    api.pending = [interactionFixture()];
+    api.pending = [
+      interactionFixture(channels: ['voice', 'authenticated_ui'])
+    ];
     await c.refresh();
     await Future<void>.delayed(Duration.zero);
     expect(api.actions, ['speak_approval']);
@@ -64,7 +66,9 @@ void main() {
     await c.start();
     final v = VoiceController(c);
     await v.refresh();
-    api.pending = [interactionFixture()];
+    api.pending = [
+      interactionFixture(channels: ['voice', 'authenticated_ui'])
+    ];
     await c.refresh();
     await Future<void>.delayed(Duration.zero);
     expect(v.approvalVoiceAvailable, isFalse);
@@ -143,6 +147,45 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     v.dispose();
     await tester.runAsync(c.shutdown);
+    c.dispose();
+  });
+  test('manual approval transcripts stay out of ordinary dictation', () async {
+    final api = ApprovalAudioApi();
+    final c = DesktopSession(api);
+    await c.start();
+    final v = VoiceController(c);
+    await v.refresh();
+    api.pending = [
+      interactionFixture(channels: ['voice', 'authenticated_ui'])
+    ];
+    await c.refresh();
+    await Future<void>.delayed(Duration.zero);
+    api.activity = [
+      SessionEvent(1, 'voice_transcript', {
+        'text': 'Allow once',
+        'capture_id': 'old',
+        'interaction_id': 'request-1'
+      })
+    ];
+    await c.refresh();
+    expect(v.transcript, isNull);
+    expect(api.approvals, 0);
+    v.dispose();
+    await c.shutdown();
+    c.dispose();
+  });
+  test('stronger-channel approval never schedules speech', () async {
+    final api = ApprovalAudioApi();
+    final c = DesktopSession(api);
+    await c.start();
+    final v = VoiceController(c);
+    await v.refresh();
+    api.pending = [interactionFixture()];
+    await c.refresh();
+    await Future<void>.delayed(Duration.zero);
+    expect(api.actions, isEmpty);
+    v.dispose();
+    await c.shutdown();
     c.dispose();
   });
 }

@@ -397,3 +397,23 @@ wrong-session reads/cancels return 404. There is no device submit, approval,
 transport-report or image-upload HTTP endpoint. The routes are absent by default.
 See [the lifecycle contract](../devices/job-lifecycle.md) for state transitions,
 simulator commands, limits and the pending Dec 5 chat integration seam.
+
+
+## Inline approval voice
+
+GET `/v1/sessions/{sid}/voice` adds optional `approval_voice_supported` and
+`output_active` booleans; absence means approval voice is unavailable. POST the
+same path with `action: "speak_approval"` and `expected_interaction_id` to request
+a bounded prompt for that exact pending approval. Capture and completion retain
+the existing voice actions and capture IDs. The service enforces allowed channels
+and the complete approval binding; the client cannot supply a different action
+summary as authority.
+
+In wake mode, the service owns prompt playback and automatic recording. The
+`voice_approval` session event identifies `interaction_id`; subsequent
+`voice_transcript` events for approval speech carry the same ID. These transcripts
+belong on the card, not in ordinary dictation. `voice_state` supplies speaking,
+recording and transcribing status. Buttons retain the authenticated approval
+endpoint and the broker's first-valid-decision semantics. See
+[inline approval verification](../verification/inline-chat-approval.md) for
+supported actions, audio failure behavior and native preview reproduction.

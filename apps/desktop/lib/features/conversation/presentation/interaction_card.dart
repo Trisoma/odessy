@@ -265,6 +265,15 @@ class _InteractionCardState extends State<InteractionCard> {
             if (active && voice.approvalHeard.isNotEmpty)
               Text('Heard: “${voice.approvalHeard}”'),
             if (active && voice.error.isNotEmpty) Text(voice.error),
+            if (active &&
+                voice.error.isEmpty &&
+                (voice.snapshot?.message.isNotEmpty ?? false))
+              Text(voice.snapshot!.message),
+            if (allowed &&
+                voice.approvalVoiceAvailable &&
+                voice.wakeMode &&
+                !active)
+              const Text('Review this request with the buttons.'),
             if (allowed && !voice.approvalVoiceAvailable)
               Text('Voice responses are unavailable. Use the buttons.',
                   style: Theme.of(context).textTheme.bodySmall),
