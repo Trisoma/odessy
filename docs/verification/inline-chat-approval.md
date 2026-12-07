@@ -103,9 +103,13 @@ were associated with merged changes:
 - Merge #135 (`47738449626`): the Harness question fixture's released-port race
   was already corrected by `35e5fc8`. The current fixture reserves its listener
   before runtime startup. Its regression was rerun with the voice tests.
-- Merge #139 (`47845818270`): the macOS sandbox runner was cancelled; the strict
-  CI gate correctly rejected its abandoned result. Later develop runs passed the
-  macOS job. No sandbox check or gate was weakened.
+- Merge #139 (`47845818270`): the macOS sandbox runner was never acquired;
+  GitHub reported ARM64 pool capacity constraints, and the strict CI gate
+  correctly rejected its abandoned result. The same queue delay recurred on
+  the PR. The live seatbelt job now pins the standard `macos-26-intel` runner
+  instead of the moving `macos-latest` label. Its live enforcement test,
+  mandatory status and fail-closed gate are unchanged. Regression checks verify
+  that the gate rejects failed, skipped, cancelled, abandoned and missing jobs.
 
 The PR's separate Flutter failure (`47868986132`) was a formatting mismatch in
 `conversation_presentation_test.dart`, fixed by `0dee328`. The replacement
