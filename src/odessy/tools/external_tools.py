@@ -183,8 +183,18 @@ class NamespacedServer:
     #: Private per-server credentials captured before a gateway scrubs its environment.
     #: Existing callers retain normal environment resolution when this is None.
     environ: Mapping[str, str] | None = field(default=None, compare=False, repr=False)
+    #: Optional process-lifetime ``PersistentSessions`` owner for ``session_mode="persistent"``.
+    persistent_sessions: Any | None = field(default=None, compare=False, repr=False)
     #: Cached discovery result reused across stateless calls to avoid redundant probes.
     _discover_cache: dict[str, Any] = field(default_factory=dict, init=False, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.persistent_sessions is None and self.config.session_mode == "persistent":
+            from odessy.tools.persistent_sessions import current_persistent_sessions
+
+            ambient = current_persistent_sessions()
+            if ambient is not None:
+                object.__setattr__(self, "persistent_sessions", ambient)
 
     @property
     def prefix(self) -> str:
@@ -202,8 +212,20 @@ class NamespacedServer:
         prior = cache.get("prior_discover") if isinstance(cache, dict) and not self._pooled else None
         return ClientOptions(mode=self.config.protocol_mode, prior_discover=prior)
 
+    def _persistent_owner(self) -> Any | None:
+        if self.config.session_mode != "persistent":
+            return None
+        explicit = getattr(self, "persistent_sessions", None)
+        if explicit is not None:
+            return explicit
+        from odessy.tools.persistent_sessions import current_persistent_sessions
+
+        return current_persistent_sessions()
+
     @property
     def _pooled(self) -> bool:
+        if self._persistent_owner() is not None:
+            return True
         if self.sessions is None:
             return False
         mode = self.config.session_mode
@@ -213,12 +235,21 @@ class NamespacedServer:
             return self.config.transport == "stdio"
         if mode == "stateless":
             return False
-        return True  # per-run and persistent both use the kept-session path
+        return True  # per-run and persistent fallback both use the kept-session path
 
     @asynccontextmanager
     async def session(self) -> AsyncIterator[Any]:
-        """A connected ``mcp.Client``: the run's kept session, or a fresh one."""
+        """A connected ``mcp.Client``: persistent, per-run pooled, or stateless."""
 
+        persistent = self._persistent_owner()
+        if persistent is not None:
+            yield await persistent.client(
+                self.config,
+                self.connection,
+                environ=self.environ,
+                options=self._client_options(),
+            )
+            return
         if self._pooled:
             assert self.sessions is not None
             yield await self.sessions.client(
@@ -304,6 +335,10 @@ class NamespacedServer:
                 )
 
     async def _discard_session(self) -> None:
+        persistent = self._persistent_owner()
+        if persistent is not None:
+            await persistent.revoke(self.config)
+            return
         if self._pooled:
             assert self.sessions is not None
             await self.sessions.discard(self.config.name, fingerprint=connection_fingerprint(self.config))
@@ -625,6 +660,7 @@ async def discover_tools(
     limit: int,
     list_tools: Any = None,
     sessions: ExternalSessions | None = None,
+    persistent_sessions: Any | None = None,
 ) -> tuple[list[ExternalTool], list[ServerConfig], list[str]]:
     """List every configured server's tools.
 
@@ -634,9 +670,13 @@ async def discover_tools(
     """
 
     async def _pooled_list_tools(server: ServerConfig) -> list[Any]:
-        return await NamespacedServer(server, sessions=sessions).list_tools()
+        return await NamespacedServer(
+            server, sessions=sessions, persistent_sessions=persistent_sessions,
+        ).list_tools()
 
-    lister = list_tools or (_pooled_list_tools if sessions is not None else _list_tools)
+    lister = list_tools or (
+        _pooled_list_tools if (sessions is not None or persistent_sessions is not None) else _list_tools
+    )
     tools: list[ExternalTool] = []
     reachable: list[ServerConfig] = []
     problems: list[str] = []
