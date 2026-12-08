@@ -61,6 +61,18 @@ def main(argv: list[str] | None = None) -> int:
         default=5,
         help="Stop the run after this many infrastructure errors in a row (default 5; 0 never stops).",
     )
+    run.add_argument(
+        "--concurrency",
+        type=int,
+        default=1,
+        metavar="N",
+        help=(
+            "Attempts to run in parallel (default 1, serial). Each worker builds its own "
+            "model, because a cloud adapter keeps the messages of the turn it is running. "
+            "With N > 1 the infrastructure-error streak is counted in completion order and "
+            "in-flight attempts finish before the run stops."
+        ),
+    )
     run.add_argument("--category", action="append", choices=CATEGORIES, help="Only these categories (repeatable).")
     run.add_argument("--case", action="append", dest="case_ids", help="Only these case ids (repeatable).")
     run.add_argument("--label", help="Name for this run in reports (default: the backend).")
@@ -90,7 +102,44 @@ def main(argv: list[str] | None = None) -> int:
     compare.add_argument("--output", type=Path, help="Write the comparison here as well as printing it.")
     compare.add_argument("--regrade", action="store_true", help=_REGRADE_HELP)
 
+    baseline = commands.add_parser("baseline", help="Record a finished run as a named baseline.")
+    baseline.add_argument("run_dir", type=Path)
+    baseline.add_argument("--name", required=True, help="Baseline name; stored as evals/baselines/<name>.json.")
+    baseline.add_argument("--force", action="store_true", help="Replace an existing baseline of that name.")
+
+    gate = commands.add_parser("gate", help="Compare a run against a stored baseline.")
+    gate.add_argument("run_dir", type=Path)
+    gate.add_argument("--baseline", help="Baseline name, as stored in evals/baselines/<name>.json.")
+    gate.add_argument("--baseline-file", type=Path, help="Read the baseline from this path instead.")
+    gate.add_argument(
+        "--tolerance",
+        type=float,
+        default=None,
+        metavar="FRACTION",
+        help="Allowed drop per category, as a fraction (default 0.05, five points).",
+    )
+    gate.add_argument(
+        "--strict-cases",
+        action="store_true",
+        help="Fail when a case that always passed now always fails (default: report it).",
+    )
+    gate.add_argument(
+        "--allow-case-change",
+        action="store_true",
+        help="Compare anyway when the case list changed. Rates are then over different cases.",
+    )
+    gate.add_argument(
+        "--allow-model-change",
+        action="store_true",
+        help="Compare anyway when the model, backend or turn mode changed.",
+    )
+    gate.add_argument("--json", action="store_true", help="Print the result as JSON.")
+
     args = parser.parse_args(argv)
+    if args.command == "baseline":
+        return _write_baseline(args)
+    if args.command == "gate":
+        return _gate(args)
     if args.command == "list":
         return _list(smoke=args.smoke)
     if args.command == "summarize":
@@ -130,6 +179,66 @@ def _compare(run_dirs: list[Path], output: Path | None, *, regrade: bool = False
     return 0
 
 
+def _write_baseline(args: argparse.Namespace) -> int:
+    from evals.gate import BASELINES, NotComparable, baseline_payload
+    from evals.report import write_summary
+
+    if not (args.run_dir / "attempts.jsonl").exists():
+        raise SystemExit(f"no attempts.jsonl in {args.run_dir}")
+    summary = write_summary(args.run_dir)
+    metadata = json.loads((args.run_dir / "metadata.json").read_text(encoding="utf-8"))
+    try:
+        payload = baseline_payload(args.name, summary, metadata)
+    except NotComparable as exc:
+        raise SystemExit(str(exc)) from exc
+    path = BASELINES / f"{args.name}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and not args.force:
+        raise SystemExit(f"baseline {args.name!r} already exists; pass --force to replace it")
+    path.write_text(
+        json.dumps(payload, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    print(f"Recorded {path} ({summary.get('attempts')} attempts, pass rate {summary.get('pass_rate')})")
+    return 0
+
+
+def _gate(args: argparse.Namespace) -> int:
+    from evals.gate import DEFAULT_TOLERANCE, NotComparable, compare, load_baseline, render
+    from evals.report import write_summary
+
+    if bool(args.baseline) == bool(args.baseline_file):
+        raise SystemExit("choose one baseline: --baseline NAME or --baseline-file PATH")
+    tolerance = DEFAULT_TOLERANCE if args.tolerance is None else args.tolerance
+    if not 0 <= tolerance <= 1:
+        raise SystemExit("--tolerance is a fraction between 0 and 1")
+
+    summary = write_summary(args.run_dir)
+    metadata = json.loads((args.run_dir / "metadata.json").read_text(encoding="utf-8"))
+    if args.baseline_file is not None:
+        baseline = json.loads(args.baseline_file.read_text(encoding="utf-8"))
+    else:
+        try:
+            baseline = load_baseline(args.baseline)
+        except FileNotFoundError as exc:
+            raise SystemExit(str(exc)) from exc
+
+    try:
+        result = compare(
+            summary, metadata, baseline,
+            tolerance=tolerance,
+            strict_cases=args.strict_cases,
+            allow_case_change=args.allow_case_change,
+            allow_model_change=args.allow_model_change,
+        )
+    except NotComparable as exc:
+        print(f"NOT COMPARABLE: {exc}")
+        return 2
+
+    print(json.dumps(result, indent=2) if args.json else render(result, baseline))
+    return 0 if result["status"] == "pass" else 1
+
+
 def _select(cases: list[Case], categories: list[str] | None, case_ids: list[str] | None) -> list[Case]:
     if case_ids:
         unknown = set(case_ids) - {case.id for case in cases}
@@ -159,6 +268,10 @@ async def _run(args: argparse.Namespace) -> int:
         raise SystemExit("--max-model-calls must be at least 1")
     if args.max_infra_errors < 0:
         raise SystemExit("--max-infra-errors must be at least 0")
+    if args.concurrency < 1:
+        raise SystemExit("--concurrency must be at least 1")
+    if args.concurrency > 16:
+        raise SystemExit("--concurrency must be at most 16")
     if args.attempt_timeout is not None and args.attempt_timeout < 0:
         raise SystemExit("--attempt-timeout must be at least 0")
     load_config_env()
@@ -213,6 +326,7 @@ async def _run(args: argparse.Namespace) -> int:
         "model": getattr(model, "model", type(model).__name__),
         "deployment": dict(EVAL_DEPLOYMENT_ENV),
         "repeat": args.repeat,
+        "concurrency": args.concurrency,
         "attempt_timeout_seconds": attempt_timeout,
         "max_model_calls": args.max_model_calls,
         "turn_mode": args.mode,
@@ -231,35 +345,59 @@ async def _run(args: argparse.Namespace) -> int:
     done = 0
     infra_streak = 0
     aborted: str | None = None
+
+    # One model per worker. A cloud adapter holds the messages of the turn it is
+    # running, so two attempts sharing one would interleave two conversations. With
+    # the default concurrency of one this is the model built above, unchanged.
+    workers = min(args.concurrency, total)
+    models = [model, *[_build_model(False, backend=args.backend) for _ in range(workers - 1)]]
+
+    queue: asyncio.Queue[tuple[Any, int]] = asyncio.Queue()
+    for case in cases:
+        for attempt_index in range(1, args.repeat + 1):
+            queue.put_nowait((case, attempt_index))
+
     with (run_dir / "attempts.jsonl").open("a", encoding="utf-8") as handle:
-        for case in cases:
-            if aborted:
-                break
-            for attempt_index in range(1, args.repeat + 1):
+
+        def record_attempt(case, attempt_index, attempt, result) -> None:
+            # No awaits here: the event loop cannot interleave two records, so the
+            # counter, the file and the progress line stay consistent.
+            nonlocal done, infra_streak, aborted
+            record: dict[str, Any] = {
+                **attempt.to_dict(), "prompt": case.prompt, "grade": result.to_dict(),
+            }
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+            handle.flush()
+            done += 1
+            verdict = "SKIP" if result.excluded else ("PASS" if result.passed else "FAIL")
+            print(
+                f"[{done:3d}/{total}] {verdict} {case.id} #{attempt_index} "
+                f"({attempt.outcome}, {attempt.latency_ms / 1000:.1f}s)",
+                flush=True,
+            )
+            infra_streak = infra_streak + 1 if attempt.outcome == "infra_error" else 0
+            if not aborted and args.max_infra_errors and infra_streak >= args.max_infra_errors:
+                aborted = (
+                    f"stopped after {infra_streak} infrastructure errors in a row "
+                    f"(last: {attempt.error}); rerun the remaining cases with --case or --category"
+                )
+
+        async def worker(slot: int) -> None:
+            while aborted is None:
+                try:
+                    case, attempt_index = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    return
                 attempt = await run_attempt(
-                    case, model, attempt_index,
+                    case, models[slot], attempt_index,
                     timeout_seconds=attempt_timeout,
                     max_model_calls=args.max_model_calls,
                 )
-                result = grade(case, attempt)
-                record: dict[str, Any] = {**attempt.to_dict(), "prompt": case.prompt, "grade": result.to_dict()}
-                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-                handle.flush()
-                done += 1
-                verdict = "SKIP" if result.excluded else ("PASS" if result.passed else "FAIL")
-                print(
-                    f"[{done:3d}/{total}] {verdict} {case.id} #{attempt_index} "
-                    f"({attempt.outcome}, {attempt.latency_ms / 1000:.1f}s)",
-                    flush=True,
-                )
-                infra_streak = infra_streak + 1 if attempt.outcome == "infra_error" else 0
-                if args.max_infra_errors and infra_streak >= args.max_infra_errors:
-                    aborted = (
-                        f"stopped after {infra_streak} infrastructure errors in a row "
-                        f"(last: {attempt.error}); rerun the remaining cases with --case or --category"
-                    )
-                    print(f"\n{aborted}", flush=True)
-                    break
+                record_attempt(case, attempt_index, attempt, grade(case, attempt))
+
+        await asyncio.gather(*(worker(slot) for slot in range(workers)))
+        if aborted:
+            print(f"\n{aborted}", flush=True)
 
     metadata["finished_at"] = datetime.now(timezone.utc).isoformat()
     if aborted:

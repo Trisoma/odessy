@@ -48,6 +48,7 @@ from odessy.runtime_backends.harness.config import (
     HarnessConfig,
     from_environment,
 )
+from odessy.runtime_backends.harness.marketplace import reviewed_native_tools
 from odessy.runtime_backends.harness.process import (
     HarnessProcess,
     HarnessProcessError,
@@ -73,9 +74,9 @@ _CLIENT_INFO = {"name": "odessy", "version": "0.5.0"}
 _SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 #: The ACP ``stopReason`` that means the runtime itself cancelled the turn.
 CANCEL_STOP_REASON = "cancelled"
-#: The one model-facing tool this engine may execute: the runtime's own clarification tool.
+#: Built-in clarification asks a human; reviewed native plugins are admitted separately.
 #: It asks a human and returns the answer as a tool result; it has no filesystem, process or
-#: network effect. Every other tool call still fails the turn closed.
+#: network effect. Unrecognized tools still fail the turn closed.
 CLARIFICATION_TOOL = "ask_user_question"
 #: What this engine can do once the packaged bridge is attached: text arrives before the
 #: answer is committed, and (when the plugin also announces the question feature) a
@@ -244,8 +245,9 @@ class HarnessRuntime:
         )
         #: True only once the attached plugin announced the question feature.
         self._questions_ready = False
-        #: Tool-call ids this turn allowed: exactly the clarification tool's own calls.
+        #: Tool-call ids admitted for clarification, the bridge, or verified native plugins.
         self._allowed_calls: set[str] = set()
+        self._native_tools: frozenset[str] = frozenset()
         #: The loop the session's turns run on; server requests are scheduled here.
         self._control = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -484,6 +486,7 @@ class HarnessRuntime:
                 # Before a child exists: a restore this build cannot honour costs a version
                 # probe, not a spawned runtime that then has to be torn down.
                 self._check_resume(identity)
+            reviewed = reviewed_native_tools(self._config.home / 'profiles' / self._config.profile)
             process = HarnessProcess(self._config,
                                      on_request=self._on_server_request,
                                      on_notification=self._approvals.observe)
@@ -562,6 +565,7 @@ class HarnessRuntime:
                 # nothing. A refusal here is still inside startup, so the child it opened is
                 # torn down instead of being left running behind a rejected restore.
                 self._verify_tool_surface(process)
+                self._native_tools = reviewed.intersection(self._tool_surface.get('tools') or ())
             except BaseException:
                 self._discard(process)
                 raise
@@ -1224,7 +1228,7 @@ class HarnessRuntime:
         self._turn_number += 1
         self._approvals.take_failures()  # a late failure from the previous turn is not this one
         self._approvals.begin_turn(self._turn_number, session_id=self._acp_session or "")
-        #: Only the clarification tool's own calls are executable this turn; the set is
+        #: Admitted clarification, bridge and verified native call IDs; the set is
         #: filled from the runtime's committed `tool_call` updates as they arrive.
         self._allowed_calls = set()
         self._questions.begin_turn(self._turn_number, session_id=self._acp_session or "",
@@ -1432,12 +1436,13 @@ class HarnessRuntime:
                     # returns the answer as a tool result. Nothing else may execute.
                     self._allowed_calls.add(call_id)
                     continue
-                if kind == "tool_call" and self._is_our_tool_call(title) \
+                if kind == "tool_call" and (self._is_our_tool_call(title) or (isinstance(title, str) and title in self._native_tools)) \
                         and isinstance(call_id, str) and call_id:
                     # A call into Odessy's own tool server (prompt 09). It is admitted because
                     # that server is the boundary: it applies Odessy's authority policy and
                     # confines the command with Odessy's providers, so the depth of this call
-                    # is decided there, not here. Any other tool title still fails the turn.
+                    # is decided there. Verified native calculator calls are also supported;
+                    # unknown tool titles still fail the turn.
                     self._allowed_calls.add(call_id)
                     continue
                 if kind != "tool_call" and isinstance(call_id, str) \

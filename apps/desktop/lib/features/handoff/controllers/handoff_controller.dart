@@ -41,7 +41,10 @@ class HandoffController extends ChangeNotifier {
   final List<String> _order = [];
 
   bool get available =>
-      session.connected && _sid != null && _api is HandoffRunsApi;
+      session.connected &&
+      _sid != null &&
+      _api is HandoffRunsApi &&
+      (session.session?.handoffsAvailable ?? true);
 
   /// Newest first.
   List<Json> get runs =>

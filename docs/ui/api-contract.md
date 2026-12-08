@@ -41,7 +41,7 @@ an implicit request target. There are no direct provider/native calls in widgets
 | Monitoring events | GET `/v1/monitoring/events`, `Last-Event-ID: epoch:sequence` |
 | SSH connection actions | POST `/v1/ssh/connect`, GET `/v1/ssh/aliases`, GET `/v1/ssh/target`, POST `/v1/ssh/inspect`, POST `/v1/ssh/test`, POST/DELETE `/v1/ssh/target` |
 | SSH typed readiness | GET `/v1/ssh/computer` |
-| Explicit temporary Custom SSH execution selection | GET/POST/DELETE `/v1/ssh/execution`; POST requires `{"confirmed":true}` |
+| Explicit temporary Custom SSH execution selection | GET/POST/DELETE `/v1/ssh/execution`; POST requires `{"confirmed":true}`; DELETE accepts `?connection_id=...` to revoke one device |
 
 Stop returns HTTP 200 with a body that says what was actually established, not merely that the
 request was accepted:
@@ -339,3 +339,103 @@ history only. If the baseline has been pruned, `file_rollback.status` is
 Undo restores eligible text files from the snapshot. It cannot undo external
 effects or delete files created after the snapshot. The desktop has no
 breakpoint or undo controls yet.
+
+## SSH devices in one Custom chat
+
+A Custom session with fleet support includes `ssh_command_targets` in every
+snapshot, including an empty list before connection. Each entry has `target`,
+`alias`, `name`, `connection_id`, `port`, `fingerprint` and `execution`.
+Absence means the older single-target protocol; clients keep its reconnect flow.
+The legacy `ssh_command_target` and execution-status `execution` fields remain
+for compatibility. Fleet clients use the full `connections` list and `multi_host`
+flag from GET/POST/DELETE `/v1/ssh/execution`.
+
+Adding or revoking a grant refreshes the current session. It does not create or
+delete a chat. `ssh.run` accepts `{target, command, timeout?}`; `target` is the exact
+listed identifier. A single device permits the older omitted-target call. Direct
+addresses include the port in the identifier so forwarded hosts remain distinct.
+Typed and transcribed voice requests use the same tool and approval path. Every
+SSH command requires approval bound to its connection identity and exact arguments;
+a disconnected device never falls back to local execution. High-risk approvals
+still require the keyboard or authenticated UI.
+
+Monitoring continues to describe the latest selected monitoring target. It does
+not enumerate all command grants and is not evidence of their execution status.
+
+## Third-party plugin marketplace
+
+The authenticated local transport exposes read-only `GET /v1/plugins`,
+`GET /v1/plugins/catalog?q=...`, and
+`GET /v1/plugins/details?name=...&version=...`. Catalog responses contain `items`,
+`source`, `source_label`, and the pinned `runtime`. Detail metadata includes
+`installable`, `compatibility`, `required_runtime`, and `license`. Catalog and
+index version selection alone never imply runtime compatibility.
+
+`POST /v1/plugins` takes exactly `name`, `version`, and `action` (`install`,
+`enable`, or `disable`). Only an explicit confirmed controller command calls this
+route. Installation is not retried automatically. The returned inventory is the
+active profile projection, including each managed bundle's enabled state.
+Changes affect newly opened Harness sessions; running sessions retain their
+loaded bundles. Missing capability remains visibly unavailable in demo/offline
+mode. See [Plugins](../plugins.md) for the current supported bundle and limits.
+
+
+## Opt-in simulated device job lifecycle
+
+When an explicitly composed `device_jobs` service is supplied to `create_app`,
+GET `/v1/sessions/{sid}/device-jobs/{job_id}` returns its persisted identity,
+state, dispatch/cancellation flags, reason, result and optional artifact reference.
+POST the same path plus `/cancel` to request cancellation for that exact job and
+session. Repeated requests are safe; only original-device confirmation establishes
+post-dispatch cancellation. A loss of contact reports `unconfirmed`, never an
+invented stop or automatic retry.
+
+The reference contains `artifact_id`, `job_id`, `media_type` and `byte_size`.
+GET the job path plus `/artifacts/{artifact_id}` to retrieve its bounded PNG bytes.
+The existing bearer middleware and live session ownership apply to every route;
+wrong-session reads/cancels return 404. There is no device submit, approval,
+transport-report or image-upload HTTP endpoint. The routes are absent by default.
+See [the lifecycle contract](../devices/job-lifecycle.md) for state transitions,
+simulator commands and limits. The chat read paths are described below.
+
+
+### Chat inventory and saved device evidence
+
+Session snapshots include `chat_devices`: immutable inventory rows with `id`,
+`name`, `connected`, `kind` and `simulated`. Inventory reads do not change
+execution grants. Unsupported/older services show missing inventory rather than
+inventing connected devices.
+
+With the optional device-job service registered:
+
+- GET `/v1/sessions/{sid}/device-jobs` lists that live session's recorded jobs.
+- GET `/v1/conversations/{cid}/device-jobs` lists a saved conversation's jobs,
+  including those whose original live session has closed.
+- GET `/v1/conversations/{cid}/device-jobs/{job_id}/artifacts/{artifact_id}`
+  reads the recorded PNG for that conversation and job.
+
+All routes require the existing bearer authentication. Conversation reads require
+an existing conversation and matching recorded `conversation_id`; they preserve
+`session_id` on every job and artifact. A resumed session cannot use its own
+session-job route to read the prior owner's job. No mutation, approval, dispatch,
+image upload or replay route is added. The Dart client refuses redirects and
+foreign owner rows, and checks the PNG reference, size and signature before use.
+
+## Inline approval voice
+
+GET `/v1/sessions/{sid}/voice` adds optional `approval_voice_supported` and
+`output_active` booleans; absence means approval voice is unavailable. POST the
+same path with `action: "speak_approval"` and `expected_interaction_id` to request
+a bounded prompt for that exact pending approval. Capture and completion retain
+the existing voice actions and capture IDs. The service enforces allowed channels
+and the complete approval binding; the client cannot supply a different action
+summary as authority.
+
+In wake mode, the service owns prompt playback and automatic recording. The
+`voice_approval` session event identifies `interaction_id`; subsequent
+`voice_transcript` events for approval speech carry the same ID. These transcripts
+belong on the card, not in ordinary dictation. `voice_state` supplies speaking,
+recording and transcribing status. Buttons retain the authenticated approval
+endpoint and the broker's first-valid-decision semantics. See
+[inline approval verification](../verification/inline-chat-approval.md) for
+supported actions, audio failure behavior and native preview reproduction.

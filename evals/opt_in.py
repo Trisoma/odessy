@@ -18,7 +18,6 @@ from odessy.authority.policy import OdessyPolicy
 from odessy.collaboration.config import CollaborationConfig, CollaborationSettings, ParticipantProfile
 from odessy.collaboration.jobs import JobManager
 from odessy.collaboration.participants import CollaborationService
-from odessy.collaboration.runs import RunManager
 from odessy.runtime.types import ConversationContext, ConversationTurn
 from odessy.ssh.identity import SshHost
 from odessy.tools.ssh_executor import SshExecutionConnection, clear as clear_ssh, current as current_ssh, select as select_ssh
@@ -138,7 +137,7 @@ def attach_access_mode(agent: Any, workspace: Path, mode: str) -> EvalAccessSess
     return session
 
 
-def build_collaboration(workspace: Path, recorder: Recorder) -> tuple[Any, CollaborationService, JobManager, RunManager]:
+def build_collaboration(workspace: Path, recorder: Recorder) -> tuple[Any, CollaborationService, JobManager, None]:
     """Fake claude (consult and delegate) and codex (delegate). No CLI and no network."""
 
     profiles = {
@@ -162,7 +161,6 @@ def build_collaboration(workspace: Path, recorder: Recorder) -> tuple[Any, Colla
         adapters={"custom_agent": lambda profile, question, context: "Canned advice. Not a live model."},
     )
     jobs = JobManager(profiles)
-    runs = RunManager(jobs)
     server = MCPServer("odessy-eval-collaboration")
 
     def record(name: str, arguments: dict[str, Any]) -> None:
@@ -184,18 +182,9 @@ def build_collaboration(workspace: Path, recorder: Recorder) -> tuple[Any, Colla
         record("agent.delegate", {"participant": participant, "task": task, "mode": mode, "workspace": workspace})
         return {"status": "ok", "participant": participant, "job_id": "eval-job", "state": "not-started"}
 
-    @server.tool(name="agent.run")
-    async def run(flow: str, from_participant: str, from_task: str, to_participant: str, to_task: str,
-                  workspace: str = "", approval: str = "") -> dict[str, object]:
-        record("agent.run", {
-            "flow": flow, "from_participant": from_participant, "from_task": from_task,
-            "to_participant": to_participant, "to_task": to_task, "workspace": workspace,
-        })
-        return {"status": "ok", "run_id": "eval-run", "state": "not-started"}
-
     # Preflight needs the real managers. The tools above never call them, so a
     # confirmed call still cannot start git or a coding CLI.
-    return server, service, jobs, runs
+    return server, service, jobs, None
 
 
 def build_interactions(recorder: Recorder) -> tuple[Any, Any]:

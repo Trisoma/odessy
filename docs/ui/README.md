@@ -30,6 +30,31 @@ Viewing history, a file, a diff or Output grants no write or shell permission.
 Read [history](conversation-history.md), [context](context-memory-retrieval.md)
 and [terminal/checkpoint limits](terminal-checkpoints.md) before enabling effects.
 
+## Devices in Chat
+
+Above the composer, a read-only indicator shows the number of connected devices,
+for example **2 devices connected**. It uses the service inventory, excludes
+disconnected devices and has no dropdown or management controls. The workspace
+picker remains beside it. A dedicated device control page is deferred while its
+interface is designed; the existing Devices page is unchanged.
+
+Name the device in your message, for example “Check the Pi”. Typed messages and
+transcribed speech use the same targeting path. Odessy asks which device when the
+name is unclear. Review the exact device, operation and arguments in the separate
+approval before running an action.
+SSH command access is not a continuous reachability probe; a failed command must
+not silently run on the laptop or another device.
+
+Device-job explanations and images appear in the conversation, with raw output
+and internal IDs under **Details**. Reading a saved result never runs it again or
+opens the right panel. After a dispatched request loses contact, the outcome is
+unknown until the original device confirms it. No automatic retry or fallback is
+permitted. The right panel remains available for files, Output and other tools.
+
+Use [the isolated device preview](../verification/chat-device-controls.md) to
+exercise this flow with two simulated devices. Those fixtures do not prove live
+model routing, microphone recognition, hardware execution or installed packaging.
+
 ## Settings
 
 All eight groups remain available: General, Models and connections, Speech to

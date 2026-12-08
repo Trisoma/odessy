@@ -76,6 +76,12 @@ class DesktopAudio:
         await self.adapter.speak_once(text)
         if self.errors:raise RuntimeError('Speech output failed')
 
+    async def speak_stream(self, phrases, on_played):
+        self.errors.clear()
+        await self.adapter.speak_stream_once(phrases, on_played)
+        if self.errors:
+            raise RuntimeError('Speech output failed')
+
     def make_wake(self,**options):
         return HybridAudioAdapter(self.config,options['submit_voice'],listen=True,
             stop_turn=options['stop_turn'],interactions=options['interactions'],

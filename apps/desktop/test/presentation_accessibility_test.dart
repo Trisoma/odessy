@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odessy_client/odessy_client.dart';
+import 'package:odessy_desktop/app/app.dart';
 import 'package:odessy_desktop/app/session_controller.dart';
 import 'package:odessy_desktop/app/theme.dart';
 import 'package:odessy_desktop/features/conversation/presentation/conversation.dart';
@@ -75,6 +76,21 @@ Future<void> mountAccessible(
 }
 
 void main() {
+  test('text fields show a focus ring in light and dark themes', () {
+    for (final brightness in Brightness.values) {
+      final theme = odessyTheme(brightness);
+      final input = theme.inputDecorationTheme;
+      final normal = input.border! as OutlineInputBorder;
+      final focused = input.focusedBorder! as OutlineInputBorder;
+      final focusedError = input.focusedErrorBorder! as OutlineInputBorder;
+      expect(normal.borderSide, BorderSide.none);
+      expect(focused.borderSide,
+          BorderSide(color: theme.colorScheme.primary, width: 2));
+      expect(focusedError.borderSide,
+          BorderSide(color: theme.colorScheme.error, width: 2));
+    }
+  });
+
   tearDownAll(() {
     Directory('build/review').createSync(recursive: true);
     File('build/review/paint-color-contrast.json').writeAsStringSync(
@@ -93,7 +109,7 @@ void main() {
               child: InteractionCard(
                   entry: c.session!.pending.single, controller: c)),
           brightness);
-      verifyPaintColors(tester, find.text('Approve once'),
+      verifyPaintColors(tester, find.text('Allow once'),
           '${brightness.name}: approval action');
       verifyPaintColors(tester, find.text('Exact arguments'),
           '${brightness.name}: request label');
@@ -122,13 +138,12 @@ void main() {
           DevicePage(device: 'Accessible workstation', controller: c),
           'Accessible workstation'
         ),
-        (ConversationPage(controller: c), 'Connected'),
         (SettingsPage(controller: c), 'Preferences'),
         (
           SingleChildScrollView(
               child: InteractionCard(
                   entry: c.session!.pending.single, controller: c)),
-          'Approval required'
+          'Waiting for approval'
         ),
         (
           MonitoringDetails(
@@ -153,6 +168,12 @@ void main() {
             true,
             reason: scene.$2);
       }
+      await tester.pumpWidget(OdessyApp(api: DemoApi(delay: Duration.zero)));
+      await tester.pumpAndSettle();
+      final chatHeading = find.byKey(const Key('workspace-title'));
+      expect(tester.getSemantics(chatHeading).flagsCollection.isHeader, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
     } finally {
       handle.dispose();
       c.dispose();

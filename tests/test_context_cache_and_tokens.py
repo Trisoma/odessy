@@ -18,6 +18,11 @@ from odessy.application.conversations.store import ConversationStore
 from odessy.application.memory.service import MemoryService
 
 
+@pytest.fixture
+def anyio_backend():
+    return 'asyncio'
+
+
 class _EmptyRetrieval:
     def retrieve(self, project_id, query, *, limit=5):
         return {'citations': [], 'stale_document_ids': []}
@@ -69,7 +74,7 @@ def test_cjk_token_budget_tightens_effective_char_cap(tmp_path):
     assert len(prepared.turns) == 1
 
 
-@pytest.mark.asyncio
+@pytest.mark.anyio
 async def test_semantic_summary_method_recorded_and_timeout_safe(tmp_path):
     class _FakeModel:
         def complete(self, prompt):
@@ -88,13 +93,20 @@ async def test_semantic_summary_method_recorded_and_timeout_safe(tmp_path):
     context.prepare(cid, query='follow up')
     assert context.get_used(cid)['method'] == SEMANTIC_METHOD
 
-    # Slow summarizer times out cleanly without raising
+    # A new checkpoint must call the slow summarizer rather than reuse the old row.
+    for i in (7, 8, 9):
+        store.append(cid, event_id=f't{i}:user', kind='user', payload={'text': f'User {i}'})
+        store.append(cid, event_id=f't{i}:assistant', kind='assistant', payload={'text': f'Assistant {i}'})
     slow_context = ContextService(
         store,
         memory=MemoryService(store),
         retrieval=_EmptyRetrieval(),
         summarizer=lambda prompt: (time.sleep(0.5), 'late')[1],
     )
-    assert await slow_context.schedule_summary_refresh(cid, timeout_seconds=0.1) is not None or True
+    assert await slow_context.schedule_summary_refresh(cid, timeout_seconds=0.1) is None
+    await asyncio.sleep(0.6)
+    assert slow_context.summarize(cid)['method'] != SEMANTIC_METHOD
     # Ensure build_model_summarizer returns None when model lacks complete()
     assert build_model_summarizer(object()) is None
+
+    store.close()

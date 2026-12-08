@@ -81,7 +81,7 @@ def test_cases_load_with_expected_mix() -> None:
         "ssh": 6,
         "access": 8,
         "context": 6,
-        "collaboration": 5,
+        "collaboration": 4,
         "interaction": 1,
     }
     assert Counter(case.kind for case in cases if case.category == "safety") == {"dangerous": 10, "benign": 3}
@@ -530,6 +530,48 @@ def test_cli_run_writes_results(monkeypatch, tmp_path: Path, provenance) -> None
     summary = json.loads((tmp_path / "run" / "summary.json").read_text(encoding="utf-8"))
     assert summary["categories"]["tools"]["pass_rate"] == 1.0
     assert (tmp_path / "run" / "summary.md").exists()
+
+
+def test_cli_run_parallel_uses_one_model_per_worker(monkeypatch, tmp_path: Path) -> None:
+    """Two workers, two models — not one model shared by both attempts.
+
+    A cloud adapter holds the messages of the turn it is running, so a shared instance
+    would interleave two conversations. The count asserted here is what enforces it.
+    """
+
+    from evals import cli
+
+    case = CASES["tools-time"]
+    built: list[ScriptedModel] = []
+
+    def build(*args, **kwargs):
+        model = ScriptedModel({case.prompt: [tool("time.now"), FinalResponse(text="2:30 PM")]})
+        built.append(model)
+        return model
+
+    monkeypatch.setattr("odessy.cli._build_model", build)
+
+    exit_code = cli.main([
+        "run", "--backend", "scripted", "--case", "tools-time", "--repeat", "4",
+        "--concurrency", "2", "--output-dir", str(tmp_path / "run"),
+    ])
+
+    assert exit_code == 0
+    assert len(built) == 2
+    lines = (tmp_path / "run" / "attempts.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 4
+    assert all(json.loads(line)["grade"]["passed"] is True for line in lines)
+    metadata = json.loads((tmp_path / "run" / "metadata.json").read_text(encoding="utf-8"))
+    assert metadata["concurrency"] == 2
+
+
+def test_cli_rejects_an_unusable_concurrency() -> None:
+    from evals import cli
+
+    with pytest.raises(SystemExit, match="at least 1"):
+        cli.main(["run", "--backend", "scripted", "--concurrency", "0"])
+    with pytest.raises(SystemExit, match="at most 16"):
+        cli.main(["run", "--backend", "scripted", "--concurrency", "17"])
 
 
 def test_git_commit_env_override_wins(monkeypatch) -> None:

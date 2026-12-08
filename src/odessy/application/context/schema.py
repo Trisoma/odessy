@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import sqlite3
 
-EXTENSION_VERSION = 2
+EXTENSION_VERSION = 4
 TABLES = ('context', 'memory', 'retrieval')
 
 #: Columns added to a table that may already exist, as literal statements. Each one
@@ -23,9 +23,23 @@ TABLES = ('context', 'memory', 'retrieval')
 ADDED_COLUMNS = (
     ('retrieval_chunks', 'symbol_name',
      'ALTER TABLE retrieval_chunks ADD COLUMN symbol_name TEXT'),
+    ('memory_facts', 'kind',
+     "ALTER TABLE memory_facts ADD COLUMN kind TEXT NOT NULL DEFAULT 'fact'"),
+    ('memory_facts', 'conversation_id',
+     'ALTER TABLE memory_facts ADD COLUMN conversation_id TEXT'),
+    ('memory_facts', 'scope',
+     "ALTER TABLE memory_facts ADD COLUMN scope TEXT NOT NULL DEFAULT 'project'"),
+    ('memory_facts', 'expires_at',
+     'ALTER TABLE memory_facts ADD COLUMN expires_at TEXT'),
+    ('memory_facts', 'last_used_at',
+     'ALTER TABLE memory_facts ADD COLUMN last_used_at TEXT'),
+    ('memory_candidates', 'scope',
+     "ALTER TABLE memory_candidates ADD COLUMN scope TEXT NOT NULL DEFAULT 'project'"),
+    ('memory_candidates', 'expires_at',
+     'ALTER TABLE memory_candidates ADD COLUMN expires_at TEXT'),
 )
 
-SCHEMA = '''
+SCHEMA = """
     CREATE TABLE IF NOT EXISTS context_summaries (
         id TEXT PRIMARY KEY,
         conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -49,26 +63,33 @@ SCHEMA = '''
         updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS memory_facts (
         id TEXT PRIMARY KEY,
-        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+        scope TEXT NOT NULL DEFAULT 'project',
         text TEXT NOT NULL,
         enabled INTEGER NOT NULL DEFAULT 1,
         revision INTEGER NOT NULL DEFAULT 0,
         source TEXT NOT NULL DEFAULT 'user',
+        kind TEXT NOT NULL DEFAULT 'fact',
+        conversation_id TEXT,
+        expires_at TEXT,
+        last_used_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS memory_facts_project
         ON memory_facts(project_id, enabled, updated_at, id);
-    -- v2: a user's own words are no longer the only source, and `status` is the whole
+    -- v2/v4: a user's own words are no longer the only source, and `status` is the whole
     -- boundary — an extracted candidate is inert until someone approves it.
     CREATE TABLE IF NOT EXISTS memory_candidates (
         id TEXT PRIMARY KEY,
-        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+        scope TEXT NOT NULL DEFAULT 'project',
         conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
         kind TEXT NOT NULL DEFAULT 'fact',
         text TEXT NOT NULL,
         confidence REAL NOT NULL DEFAULT 0.7,
         status TEXT NOT NULL DEFAULT 'pending',
         conflict_with TEXT,
+        expires_at TEXT,
         created_at TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS memory_candidates_pending
         ON memory_candidates(project_id, status, created_at);
@@ -106,11 +127,80 @@ SCHEMA = '''
         dims INTEGER NOT NULL,
         vector BLOB NOT NULL,
         created_at TEXT NOT NULL);
-'''
+"""
 
 
 def _columns(connection: sqlite3.Connection, table: str) -> set:
     return {row[1] for row in connection.execute(f'PRAGMA table_info({table})')}
+
+
+def _column_notnull(connection: sqlite3.Connection, table: str, column: str) -> bool:
+    for row in connection.execute(f'PRAGMA table_info({table})'):
+        if row[1] == column:
+            return bool(row[3])
+    return False
+
+
+def _relax_project_id_notnull(connection: sqlite3.Connection) -> None:
+    """Allow NULL project_id for global-scoped memory rows on upgraded DBs."""
+    if _column_notnull(connection, 'memory_facts', 'project_id'):
+        connection.executescript("""
+            CREATE TABLE memory_facts_v4 (
+                id TEXT PRIMARY KEY,
+                project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+                scope TEXT NOT NULL DEFAULT 'project',
+                text TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                revision INTEGER NOT NULL DEFAULT 0,
+                source TEXT NOT NULL DEFAULT 'user',
+                kind TEXT NOT NULL DEFAULT 'fact',
+                conversation_id TEXT,
+                expires_at TEXT,
+                last_used_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL);
+            INSERT INTO memory_facts_v4 (
+                id, project_id, scope, text, enabled, revision, source, kind,
+                conversation_id, expires_at, last_used_at, created_at, updated_at)
+            SELECT
+                id, project_id, scope, text, enabled, revision, source, kind,
+                conversation_id, expires_at, last_used_at, created_at, updated_at
+            FROM memory_facts;
+            DROP TABLE memory_facts;
+            ALTER TABLE memory_facts_v4 RENAME TO memory_facts;
+            CREATE INDEX IF NOT EXISTS memory_facts_project
+                ON memory_facts(project_id, enabled, updated_at, id);
+            CREATE INDEX IF NOT EXISTS memory_facts_scope
+                ON memory_facts(scope, enabled, updated_at, id);
+        """)
+    if _column_notnull(connection, 'memory_candidates', 'project_id'):
+        connection.executescript("""
+            CREATE TABLE memory_candidates_v4 (
+                id TEXT PRIMARY KEY,
+                project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+                scope TEXT NOT NULL DEFAULT 'project',
+                conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+                kind TEXT NOT NULL DEFAULT 'fact',
+                text TEXT NOT NULL,
+                confidence REAL NOT NULL DEFAULT 0.7,
+                status TEXT NOT NULL DEFAULT 'pending',
+                conflict_with TEXT,
+                expires_at TEXT,
+                created_at TEXT NOT NULL);
+            INSERT INTO memory_candidates_v4 (
+                id, project_id, scope, conversation_id, kind, text, confidence,
+                status, conflict_with, expires_at, created_at)
+            SELECT
+                id, project_id, scope, conversation_id, kind, text, confidence,
+                status, conflict_with, expires_at, created_at
+            FROM memory_candidates;
+            DROP TABLE memory_candidates;
+            ALTER TABLE memory_candidates_v4 RENAME TO memory_candidates;
+            CREATE INDEX IF NOT EXISTS memory_candidates_pending
+                ON memory_candidates(project_id, status, created_at);
+            CREATE INDEX IF NOT EXISTS memory_candidates_scope
+                ON memory_candidates(scope, status, created_at);
+        """)
 
 
 def migrate_extensions(connection: sqlite3.Connection) -> None:
@@ -130,6 +220,13 @@ def migrate_extensions(connection: sqlite3.Connection) -> None:
     for table, column, statement in ADDED_COLUMNS:
         if column not in _columns(connection, table):
             connection.execute(statement)
+    _relax_project_id_notnull(connection)
+    connection.execute(
+        'CREATE INDEX IF NOT EXISTS memory_facts_scope '
+        'ON memory_facts(scope, enabled, updated_at, id)')
+    connection.execute(
+        'CREATE INDEX IF NOT EXISTS memory_candidates_scope '
+        'ON memory_candidates(scope, status, created_at)')
     for name in TABLES:
         connection.execute(
             'INSERT INTO schema_extensions(name, version) VALUES (?, ?) '

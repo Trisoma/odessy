@@ -8,6 +8,10 @@ A visual guide to the recorded production Flutter interface for developers. Clic
 
 ## Latest affected-screen captures
 
+See [chat Devices, inline results and saved history](chat-device-controls/README.md)
+for the December 7 Windows source preview with two simulated devices. The receipt
+distinguishes fixture targeting from live model, microphone and hardware checks.
+
 See [SSH setup, direct saved-chat navigation and the compact inspector](ssh-history-inspector/README.md)
 for the November 17 source preview. Those images are production-widget renders
 with deterministic test APIs; their manifest explicitly distinguishes them from

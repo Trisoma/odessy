@@ -317,7 +317,7 @@ void main() {
             await settleNetwork();
             await capture('04-terminal-pending-approval');
             expect(live.session!.pending, isNotEmpty);
-            await tester.tap(find.text('Approve once').first);
+            await tester.tap(find.text('Allow once').first);
             await settleNetwork();
             expect(live.error, isEmpty);
             expect(live.session!.pending, isEmpty);
@@ -367,7 +367,7 @@ void main() {
             });
             await settleNetwork();
             expect(live.session!.pending, isNotEmpty);
-            await tester.tap(find.text('Approve once').first);
+            await tester.tap(find.text('Allow once').first);
             for (var i = 0; i < 200 && history.controller.busy; i++) {
               await tester.runAsync(
                   () => Future<void>.delayed(const Duration(milliseconds: 50)));
@@ -387,7 +387,7 @@ void main() {
           }
           await capture('04-${name.toLowerCase()}-dark-wide');
         }
-        await tester.tap(find.byTooltip('Toggle light / dark theme'));
+        await tester.tap(find.byKey(const Key('workspace-theme-switch')));
         await settleNetwork();
         await capture('05-checkpoints-light-wide');
         tester.view.physicalSize = const Size(420, 850);
@@ -405,7 +405,7 @@ void main() {
         await capture('08-chat-light-narrow');
         tester.view.physicalSize = const Size(1200, 850);
         await tester.pump();
-        await tester.tap(find.byTooltip('Toggle light / dark theme'));
+        await tester.tap(find.byKey(const Key('workspace-theme-switch')));
         await settleNetwork();
         tester.view.physicalSize = const Size(420, 850);
         await tester.pump();

@@ -1,3 +1,4 @@
+import 'view_menu_helper.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -17,6 +18,14 @@ void main() {
   testWidgets('render conversation and interaction screenshots', (
     tester,
   ) async {
+    await (FontLoader('OdessyJakarta')
+          ..addFont(rootBundle.load('assets/fonts/plus-jakarta-sans.ttf')))
+        .load();
+    await (FontLoader('OdessyCormorant')
+          ..addFont(rootBundle.load('assets/fonts/cormorant-garamond.ttf'))
+          ..addFont(
+              rootBundle.load('assets/fonts/cormorant-garamond-italic.ttf')))
+        .load();
     await (FontLoader('OdessySans')
           ..addFont(rootBundle.load('assets/fonts/roboto-regular.ttf'))
           ..addFont(rootBundle.load('assets/fonts/roboto-bold.ttf')))
@@ -36,11 +45,17 @@ void main() {
     final key = GlobalKey();
     final api = ConversationFixtureApi()
       ..messages = [
-        const ChatMessage('user', 'Check the repository status.'),
-        const ChatMessage(
+        ChatMessage('user', 'Check the repository status.',
+            sentAt: DateTime(2026, 12, 5, 12, 27)),
+        ChatMessage(
           'assistant',
-          'I will inspect the changes after you review the requested action.\n'
+          '# Repository review\n'
+              '## Before I start\n'
+              'I will inspect the changes after you review the requested action.\n'
+              '### Checklist\n'
+              '1. Review the proposed command.\n'
               '\x60\x60\x60sh\ngit status --short\n\x60\x60\x60',
+          sentAt: DateTime(2026, 12, 5, 12, 28),
         ),
       ];
     Future<void> capture(String name) async {
@@ -66,13 +81,13 @@ void main() {
     final page = tester.widget<ConversationPage>(find.byType(ConversationPage));
     await page.controller.refresh();
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Approve once'));
+    await tester.ensureVisible(find.text('Allow once'));
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('approval-dark'));
     api.pending = [];
     api.messages = [
-      const ChatMessage('user', 'Show an example of a tool activity report.'),
-      const ChatMessage(
+      ChatMessage('user', 'Show an example of a tool activity report.'),
+      ChatMessage(
         'assistant',
         'This is an illustrative report. No command was executed.',
       ),
@@ -88,8 +103,7 @@ void main() {
     ];
     await page.controller.refresh();
     await tester.pumpAndSettle();
-    await tester
-        .tap(find.byKey(const ValueKey('nav-Activity & usage')).hitTestable());
+    await openViewDestination(tester, 'Activity & usage');
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Activity & provenance'));
     await tester.tap(find.text('Activity & provenance'));
@@ -111,19 +125,19 @@ void main() {
     await tester.ensureVisible(find.textContaining('process-wide'));
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('usage-dark'));
-    await tester.tap(find.byTooltip('Toggle light / dark theme'));
+    await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('usage-light'));
-    await tester.tap(find.byTooltip('Toggle light / dark theme'));
+    await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('nav-Assistant')).hitTestable());
     await tester.pumpAndSettle();
     api.pending = [interactionFixture()];
     await page.controller.refresh();
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Approve once'));
+    await tester.ensureVisible(find.text('Allow once'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Toggle light / dark theme'));
+    await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('approval-light'));
     api.pending = [interactionFixture(kind: 'question')];
@@ -150,7 +164,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Approve once'));
+    await tester.ensureVisible(find.text('Allow once'));
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('approval-narrow'));
     expect(tester.takeException(), isNull);

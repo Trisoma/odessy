@@ -110,7 +110,8 @@ def _factory_runtime_keyword(factory):
 
 def create_app(controller_factory, *, config=None, settings=None, jobs=None, token=None,
                config_path=None, profiles=None, monitoring=None, runtime_configuration=None, desktop_voice=None,
-               usage_history=None, agent_basics=None, conversations_enabled=False, voice_configuration=None):
+               usage_history=None, agent_basics=None, conversations_enabled=False, voice_configuration=None,
+               device_jobs=None):
     """Build an app; the caller owns loopback-only binding and displaying its token."""
     try:
         from fastapi import FastAPI, Request, HTTPException
@@ -146,9 +147,14 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
             except Exception:
                 pass  # Optional monitoring failure must not disable agent sessions.
         voice_watch = asyncio.create_task(voice_configuration.watch(app)) if voice_configuration is not None else None
+        device_job_watch = asyncio.create_task(device_jobs.watch_deadlines()) if device_jobs is not None else None
         try:
             yield
         finally:
+            if device_job_watch is not None:
+                device_job_watch.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await device_job_watch
             if voice_watch is not None:
                 voice_watch.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -163,6 +169,9 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
             app.state.conversations.store.close()
         if jobs is not None:
             await jobs.close()
+        persistent_mcp = getattr(app.state, 'persistent_mcp_sessions', None)
+        if persistent_mcp is not None:
+            await persistent_mcp.shutdown()
         zeroconf = getattr(app.state, 'zeroconf', None)
         if zeroconf is not None:
             app.state.zeroconf = None
@@ -178,12 +187,16 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
         raise ValueError('Bearer token must be a nonempty string')
     from odessy.monitoring.api import register as register_monitoring
     register_monitoring(app, monitoring)
+    from odessy.runtime_backends.harness.marketplace.api import register as register_marketplace
+    register_marketplace(app)
     app.state.monitoring = monitoring
     from .ssh_connections import register as register_ssh_connections
     register_ssh_connections(app, monitoring)
     app.state.sessions, app.state.turn_tasks = sessions, tasks
     from .lan_connections import register as register_lan_connections
     register_lan_connections(app)
+    from odessy.tools.persistent_sessions import PersistentSessions
+    app.state.persistent_mcp_sessions = PersistentSessions()
     app.state.config = config
     app.state.settings = settings
     app.state.profiles = profiles
@@ -415,23 +428,25 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                     # Asking for an engine this build cannot inject and answering with the
                     # default would be a silent switch of the conversation's backend.
                     raise HTTPException(501, 'This build cannot select a runtime engine')
-                if restore is not None:
-                    if not _factory_takes_restore(controller_factory):
-                        # Asking for a restore and creating a fresh session instead is the exact
-                        # substitution this build refuses to make silently.
-                        raise HTTPException(501, 'This build cannot restore durable sessions')
-                    if runtime is not None:
-                        controller = controller_factory(
-                            restore=restore, **{runtime_keyword: runtime})
+                from odessy.tools.persistent_sessions import persistent_sessions_scope
+                with persistent_sessions_scope(app.state.persistent_mcp_sessions):
+                    if restore is not None:
+                        if not _factory_takes_restore(controller_factory):
+                            # Asking for a restore and creating a fresh session instead is the exact
+                            # substitution this build refuses to make silently.
+                            raise HTTPException(501, 'This build cannot restore durable sessions')
+                        if runtime is not None:
+                            controller = controller_factory(
+                                restore=restore, **{runtime_keyword: runtime})
+                        else:
+                            controller = controller_factory(restore=restore)
+                    elif runtime is not None:
+                        controller = controller_factory(**{runtime_keyword: runtime})
                     else:
-                        controller = controller_factory(restore=restore)
-                elif runtime is not None:
-                    controller = controller_factory(**{runtime_keyword: runtime})
-                else:
-                    controller = controller_factory()
-                if inspect.isawaitable(controller):
-                    pending_controller, controller = controller, None
-                    controller = await pending_controller
+                        controller = controller_factory()
+                    if inspect.isawaitable(controller):
+                        pending_controller, controller = controller, None
+                        controller = await pending_controller
                 controller._workspace_inspector = workspace_inspector
                 if restore is not None:
                     # An explicit restore is answered now: either the runtime still has this
@@ -554,6 +569,9 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 cancelled = True
         app.state.config = saved
         settings_revision += 1
+        persistent_mcp = getattr(app.state, 'persistent_mcp_sessions', None)
+        if persistent_mcp is not None:
+            await persistent_mcp.revoke_all()
         if cancelled:
             raise asyncio.CancelledError
         return saved
@@ -708,7 +726,6 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
 
     @app.put('/v1/settings/roles')
     async def put_roles(request: Request):
-        from odessy.collaboration.roles import declared_roles, resolve_role
         data = await body(request)
         if (set(data) != {'instance_id', 'revision', 'roles'}
                 or not isinstance(data['instance_id'], str)
@@ -726,12 +743,22 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 saved = await save_coordinated(document)
             except (ValueError, TypeError) as exc:
                 raise HTTPException(400, str(exc))
+            known_roles = sorted({
+                *saved.settings.roles,
+                *(role for profile in saved.participants.values() for role in profile.roles),
+            })
+            resolved = {
+                role: saved.settings.roles.get(role) or next(
+                    (name for name, profile in sorted(saved.participants.items()) if role in profile.roles),
+                    None,
+                )
+                for role in known_roles
+            }
             return {'instance_id': app.state.runtime_instance_id,
                     'revision': settings_revision,
                     'roles': saved.settings.roles,
-                    'known_roles': declared_roles(saved),
-                    'resolved': {role: resolve_role(saved, role)
-                                 for role in declared_roles(saved)}}
+                    'known_roles': known_roles,
+                    'resolved': resolved}
 
     def editable_profiles():
         return [{'name': name, 'adapter': profile.adapter, 'provider': profile.provider,
@@ -1174,6 +1201,9 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
         return admit_turn(controller,data)
 
     def admit_turn(controller,data,spoken=False,timing=None):
+        ssh_connection = getattr(controller, '_ssh_command_connection', None)
+        if ssh_connection is not None and ssh_connection.revoked:
+            raise HTTPException(409, 'SSH command access changed. Start a new chat on the intended target.')
         sid=controller.id
         admission_open()
         if not isinstance(data.get('text'), str) or not data['text'].strip():
@@ -1294,6 +1324,12 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 if action=='cancel_capture' and not isinstance(data.get('capture_id'),str):raise VoiceError('capture_id is required',400)
                 if action=='stop_playback':return await desktop_voice.stop_playback(controller)
                 return await desktop_voice.cancel(controller,data.get('capture_id'))
+            if action=='speak_approval':
+                if not desktop_voice.inline_approval_enabled:raise VoiceError('Approval voice is not enabled; use the card.',503)
+                if voice_configuration is not None:await voice_configuration.refresh(app)
+                identifier=data.get('expected_interaction_id')
+                if not isinstance(identifier,str):raise VoiceError('Exact approval is required',400)
+                return await desktop_voice.prompt_approval(controller,identifier)
             if action=='test_output':
                 if voice_configuration is not None:await voice_configuration.refresh(app)
                 admission_open()
@@ -1661,4 +1697,7 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
         except KeyError:
             raise HTTPException(404, 'Plan run not found')
 
+    if device_jobs is not None:
+        from odessy.devices.job_routes import register as register_device_jobs
+        register_device_jobs(app, device_jobs)
     return app
