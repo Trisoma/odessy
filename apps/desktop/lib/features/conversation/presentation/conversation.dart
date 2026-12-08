@@ -639,6 +639,10 @@ class _ConversationPageState extends State<ConversationPage> {
                     filled: false,
                     border: InputBorder.none,
                     enabledBorder: InputBorder.none,
+                    disabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    errorBorder: InputBorder.none,
+                    focusedErrorBorder: InputBorder.none,
                   ),
                 )),
             Container(
