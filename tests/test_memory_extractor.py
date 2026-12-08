@@ -39,8 +39,9 @@ def test_rule_extractor_captures_english_and_chinese_cues():
         "Always use pytest? Our stack is FastAPI and SQLite.\n"
         "待办：周五前补齐部署文档。\n"
         "Always use tabs?\n"
-        "```python\nAlways use this inside backtick block\n```\n"
-        "~~~text\nAlways use unsafe defaults.\n~~~\n"
+        "````python\nAlways use this inside backtick block\n```\n~~~\n````   \n"
+        "~~~text\nAlways use unsafe defaults.\n~~~ trailing text\nAlways use bad tilde\n~~~\n"
+        "Always use ruff for formatting.\n"
         "```\nAlways use unclosed fence"
     )
     items = extract_rule_candidates(text)
@@ -48,6 +49,7 @@ def test_rule_extractor_captures_english_and_chinese_cues():
     assert 'preference' in by_kind
     assert any('pytest' in item.text for item in items if item.kind == 'preference')
     assert any('中文回复' in item.text for item in items if item.kind == 'preference')
+    assert any('ruff' in item.text for item in items if item.kind == 'preference')
     assert by_kind['fact'] == 'Our stack is FastAPI and SQLite'
     assert by_kind['task'] == '待办：周五前补齐部署文档'
     # Questions (even when matching a cue) and all fenced code blocks must be ignored.
@@ -55,6 +57,7 @@ def test_rule_extractor_captures_english_and_chinese_cues():
     assert not any(item.text.strip().startswith('Always use pytest?') for item in items)
     assert not any('backtick block' in item.text for item in items)
     assert not any('unsafe defaults' in item.text for item in items)
+    assert not any('bad tilde' in item.text for item in items)
     assert not any('unclosed fence' in item.text for item in items)
 
 
