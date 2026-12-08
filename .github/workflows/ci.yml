@@ -78,6 +78,10 @@ jobs:
       - name: Install Odessy
         run: python -m pip install -e ".[test,ui]" "pytest-xdist>=3.6,<4"
 
+      - name: Install coverage support
+        if: matrix.python == '3.13' && runner.os == 'Linux'
+        run: python -m pip install "pytest-cov>=6,<7"
+
       - name: Import Python entry points
         run: python -c "from odessy.entrypoint import main; from odessy.application.executor import main"
 
@@ -98,9 +102,49 @@ jobs:
           [[ "$output" == "Directory entries: "*"pyproject.toml"* ]]
 
       - name: Run tests
+        if: matrix.python != '3.13' || runner.os != 'Linux'
         # Two workers overlap subprocess/network waits without multiplying jobs.
         # Keep each file together for module-scoped fixtures and ordered tests.
         run: python -m pytest -q -n 2 --dist loadfile --tb=short --durations=10
+
+      # One matrix leg writes coverage; the others keep their current wall clock.
+      - name: Run tests with coverage
+        if: matrix.python == '3.13' && runner.os == 'Linux'
+        run: >-
+          python -m pytest -q -n 2 --dist loadfile --tb=short --durations=10
+          --cov=odessy --cov-report=xml
+
+      - name: Upload Python coverage
+        if: matrix.python == '3.13' && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-coverage
+          path: coverage.xml
+          if-no-files-found: error
+
+  python-lint:
+    name: Python lint gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install ruff
+        run: python -m pip install "ruff>=0.9,<1"
+      - name: Compile every source and test file
+        run: python -m compileall -q src tests
+      # E9, F63 and F7 are syntax and AST violations: a file that cannot be parsed
+      # must fail the gate. The full statistics step below reports style drift
+      # without blocking a merge, so adding this gate does not demand a reformat.
+      - name: Fatal syntax and AST check
+        run: ruff check --select E9,F63,F7 src tests
+      - name: Lint statistics (informational)
+        continue-on-error: true
+        run: ruff check --statistics src tests
 
   sandbox-live:
     # The unit tests check the bwrap argv; this job checks that the boundary holds on a
@@ -341,7 +385,14 @@ jobs:
           node --input-type=module -e "import { discoverHostFacts, renderHostFacts } from './dist/src/execution/probe.js'; console.log(renderHostFacts(discoverHostFacts()));"
 
       - name: Run tests
+        if: matrix.os != 'ubuntu-latest' || matrix.node != 24
         run: npm test
+
+      # Node's coverage flag needs an explicit `node --test`, so only the newest
+      # LTS on Linux takes that path; the rest of the matrix is unchanged.
+      - name: Run tests with coverage
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 24
+        run: npm run build --silent && node --test --experimental-test-coverage "dist/tests/*.test.js"
 
   # Branch protection can require one check per PR, not a matrix. This job waits
   # for every mandatory job above and reports that single, stable name: "CI gate".
@@ -350,14 +401,14 @@ jobs:
   ci-gate:
     name: CI gate
     if: always()
-    needs: [python, sandbox-live, sandbox-macos, rust, pairing, tool-server]
+    needs: [python, python-lint, sandbox-live, sandbox-macos, rust, pairing, tool-server]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check every mandatory job result
         env:
           NEEDS: ${{ toJSON(needs) }}
-          REQUIRED_JOBS: python sandbox-live sandbox-macos rust pairing tool-server
+          REQUIRED_JOBS: python python-lint sandbox-live sandbox-macos rust pairing tool-server
         run: |
           python3 - <<'PY'
           import json
