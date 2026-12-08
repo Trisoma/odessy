@@ -116,7 +116,7 @@ def test_removed_handoff_tools_are_not_registered_or_offered():
     from odessy.tools.catalog import COLLABORATION_TOOLS
     from odessy.tools.tool_contracts import COLLABORATION_SCHEMAS, TOOL_REQUEST_SCHEMAS, build_openai_tools
 
-    expected = {"model.consult", "agent.delegate", "agent.job_status", "agent.cancel"}
+    expected = {"model.consult", "agent.delegate", "agent.job_status", "agent.cancel", "agent.apply_patch"}
     assert set(COLLABORATION_SCHEMAS) == COLLABORATION_TOOLS == expected
     removed = {"agent.run", "agent.run_continue", "agent.run_status", "agent.run_cancel",
                "agent.plan_run", "agent.plan_continue", "agent.plan_status", "agent.plan_cancel"}
