@@ -60,6 +60,36 @@ def test_spec_prefers_recorded_configuration_and_requires_intact_executables(tmp
         installed.spec(root)
 
 
+def test_launch_checks_active_inventory_but_maintenance_still_checks_history(tmp_path):
+    root = tmp_path / 'App'
+    active, _, _ = make_installation(root, model=True)
+    path = root / 'installation.json'
+    record = json.loads(path.read_text())
+    record['versions']['c' * 32] = {'../outside': '0' * 64}
+    path.write_text(json.dumps(record))
+
+    assert installed.spec(root)['version'] == active
+    with pytest.raises(ValueError, match='invalid owned file record'):
+        installed.ManagedInstallation(root).record()
+
+    record['versions'][active]['../outside'] = '0' * 64
+    path.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match='invalid owned file record'):
+        installed.spec(root)
+
+
+@pytest.mark.parametrize('active', ['c' * 32, ['a' * 32]])
+def test_spec_rejects_invalid_active_reference(tmp_path, active):
+    root = tmp_path / 'App'
+    make_installation(root)
+    path = root / 'installation.json'
+    record = json.loads(path.read_text())
+    record['active'] = active
+    path.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match='invalid active version'):
+        installed.spec(root)
+
+
 def test_spec_rejects_unversioned_and_legacy_roots(tmp_path):
     with pytest.raises(ValueError, match='no manageable'):
         installed.spec(tmp_path / 'missing')

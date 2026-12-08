@@ -198,7 +198,7 @@ void main() {
         await ready(
             () =>
                 controller.session?.pending.isNotEmpty == true &&
-                find.text('Approval required').evaluate().isNotEmpty,
+                find.text('Waiting for approval').evaluate().isNotEmpty,
             'real model approval request');
         final request = controller.session!.pending.single;
         expect(request['operation'], 'terminal.run');
@@ -207,16 +207,16 @@ void main() {
         await ready(
             () =>
                 find
-                    .widgetWithText(OutlinedButton, 'Deny')
+                    .widgetWithText(OutlinedButton, 'Reject')
                     .evaluate()
                     .isNotEmpty &&
                 tester
                         .widget<OutlinedButton>(
-                            find.widgetWithText(OutlinedButton, 'Deny'))
+                            find.widgetWithText(OutlinedButton, 'Reject'))
                         .onPressed !=
                     null,
             'deny enabled');
-        final denyButton = find.widgetWithText(OutlinedButton, 'Deny');
+        final denyButton = find.widgetWithText(OutlinedButton, 'Reject');
         await tester.ensureVisible(denyButton);
         await tester.pump();
         expect(denyButton.hitTestable(), findsOneWidget);

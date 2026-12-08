@@ -221,7 +221,7 @@ class OdessyPolicy:
                     not isinstance(request.arguments.get('device_id'), str) or
                     not request.arguments['device_id'] or len(request.arguments['device_id']) > 160):
                 return PolicyDecision('deny', 'Name exactly one device identity', 'high', rule='tool_arguments')
-            return PolicyDecision('confirm', 'Run this operation on the exact simulated device', 'medium', rule='device_exact_target')
+            return PolicyDecision('confirm', 'Run this operation on the exact selected device', 'medium', rule='device_exact_target')
         if request.name=='ssh.run':
             if self.isolation_for('ssh.run')=='required':
                 return PolicyDecision('deny','SSH cannot enforce the required remote sandbox','high',rule='ssh_isolation_required')

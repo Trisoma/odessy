@@ -83,9 +83,12 @@ def test_chat_jobs_cancel_disconnect_image_and_restore(tmp_path, monkeypatch):
                     assert image.status_code == 200 and image.content == fixture_png()
                     snapshot = (await client.get(route)).json()
                     cid = snapshot['conversation_id']
-                    assert ref.artifact_id in str(snapshot['history'])
+                    assert ref.artifact_id not in str(snapshot['history'])
+                    assert 'nova returned an image' in str(snapshot['history'])
+                    listed = (await client.get(route + '/device-jobs')).json()['jobs']
+                    assert listed[-1]['artifact']['artifact_id'] == ref.artifact_id
                     saved = await client.get('/v1/conversations/' + cid + '/messages')
-                    assert ref.artifact_id in saved.text and 'unconfirmed' in saved.text
+                    assert 'nova returned an image' in saved.text and 'outcome is unknown' in saved.text
                     assert (await client.get(image_route, headers={'Authorization': 'Bearer wrong'})).status_code == 401
                     other = (await client.post('/v1/sessions')).json()['id']
                     assert (await client.get(image_route.replace(sid, other))).status_code == 404
@@ -98,7 +101,7 @@ def test_chat_jobs_cancel_disconnect_image_and_restore(tmp_path, monkeypatch):
                     assert restored.json()['conversation_id'] == cid
                     assert restored.json()['durability']['resumed']
                     assert not restored.json()['pending_approvals']
-                    assert ref.artifact_id in str(restored.json()['history'])
+                    assert 'nova returned an image' in str(restored.json()['history'])
                     restored_image = image_route
                     assert (await client.get(restored_image)).content == fixture_png()
                     assert (await client.post('/v1/sessions', json={'restore': sid})).status_code == 409

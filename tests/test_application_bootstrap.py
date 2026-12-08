@@ -101,3 +101,30 @@ async def test_composed_controller_question_continues_and_excludes_human_wait(mo
         assert time.monotonic() - started - model.deadline.elapsed > .04
     finally:
         await controller.close()
+
+
+@pytest.mark.anyio
+async def test_delegation_brief_resolves_after_persistent_composition_attaches(monkeypatch, tmp_path):
+    from odessy.collaboration.config import CollaborationSettings
+    from odessy.collaboration.tools import build_collaboration_server as build_server
+    mounted = {}
+
+    @asynccontextmanager
+    async def tools(*args, **kwargs):
+        yield (ExecutionTarget(MCPServer('offline-brief')),)
+
+    def capture(*args, **kwargs):
+        mounted['brief'] = kwargs['brief_provider']
+        return build_server(*args, **kwargs)
+
+    monkeypatch.setattr(cli, '_tool_servers', tools)
+    monkeypatch.setattr('odessy.application.bootstrap.load_config',
+                        lambda: CollaborationConfig(CollaborationSettings(enabled=True)))
+    monkeypatch.setattr('odessy.application.bootstrap.build_collaboration_server', capture)
+    controller = await create_controller(workspace=tmp_path, model=FakeModel(), durable=False)
+    try:
+        assert mounted['brief']('Review tests') == 'Review tests'
+        controller._delegation_brief = lambda task: 'Approved memory: fixture\nTask: ' + task
+        assert mounted['brief']('Review tests') == 'Approved memory: fixture\nTask: Review tests'
+    finally:
+        await controller.close()

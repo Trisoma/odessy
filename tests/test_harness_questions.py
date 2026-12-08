@@ -479,7 +479,7 @@ for line in sys.stdin:
 class PluginSocket:
     """A tiny stand-in for the packaged plugin's socket: greet, ask once, record the answer."""
 
-    def __init__(self, port, token, questions, session="acp-q", turn=1):
+    def __init__(self, questions, session="acp-q", turn=1):
         import socket
         import threading
         self.answer = None
@@ -487,22 +487,30 @@ class PluginSocket:
         self.sent_question = False
         self.done = threading.Event()
         server = socket.socket()
-        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        server.bind(("127.0.0.1", int(port)))
+        server.bind(("127.0.0.1", 0))
         server.listen(1)
         self.server = server
-        self.token, self.questions = token, questions
+        self.port = server.getsockname()[1]
+        self.questions = questions
         self.session, self.turn = session, turn
         self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self, token):
+        self.token = token
         self.thread.start()
 
     def _run(self):
+        conn = None
         try:
             conn, _ = self.server.accept()
             data = b""
             while b"\n" not in data:
-                data += conn.recv(4096)
-            json.loads(data.split(b"\n", 1)[0])
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            if not data or json.loads(data.split(b"\n", 1)[0]).get("token") != self.token:
+                raise ValueError("fake plugin received the wrong bridge token")
             conn.sendall((json.dumps({"type": "hello", "pid": 1, "protocol": 1,
                                       "features": ["questions"]}) + "\n").encode())
             request = {"type": "question", "sessionId": self.session, "turn": self.turn,
@@ -524,10 +532,11 @@ class PluginSocket:
                             and message.get("requestId") == "req-1":
                         self.answer = message
                         self.done.set()
-            conn.close()
         except Exception as exc:  # noqa: BLE001 - surfaced in the test's diagnostic
             self.error = repr(exc)
         finally:
+            if conn is not None:
+                conn.close()
             self.server.close()
 
     def close(self):
@@ -595,21 +604,23 @@ def test_the_runtime_answers_a_question_and_resumes_the_same_turn(
     answer_file, prompt_file = tmp_path / "answered.txt", tmp_path / "settled.txt"
     monkeypatch.setenv("FAKE_ANSWER_FILE", str(answer_file))
     monkeypatch.setenv("FAKE_PROMPT_FILE", str(prompt_file))
+    plugin = PluginSocket(
+        [{"id": "q1", "question": "Proceed?", "labels": ["Yes", "No"]}])
+    # Keep the listener bound while handing its port to the runtime. A free-port
+    # probe would release the port before the fake plugin binds it.
+    monkeypatch.setattr("odessy.runtime_backends.harness.runtime.free_port", lambda: plugin.port)
     runtime = HarnessRuntime(session, config=make_config(
         tmp_path, fake_question_runtime,
         passthrough=("FAKE_ANSWER_FILE", "FAKE_PROMPT_FILE")))
-    config = runtime.config
-    # The engine connects to the plugin as a client during start(), so the stand-in socket
-    # must already be listening.
-    plugin = PluginSocket(config.extra_env["ODESSY_BRIDGE_PORT"],
-                          config.extra_env["ODESSY_BRIDGE_TOKEN"],
-                          [{"id": "q1", "question": "Proceed?", "labels": ["Yes", "No"]}])
+    plugin.start(runtime.config.extra_env["ODESSY_BRIDGE_TOKEN"])
 
     async def flow():
         try:
-            await runtime.start()
-            assert runtime.capabilities.questions is True
             try:
+                await runtime.start()
+                assert runtime.capabilities.questions is True, {
+                    "diagnostics": runtime.diagnostics(), "plugin_error": plugin.error,
+                }
                 turn = asyncio.create_task(runtime.run_turn("ask the user"))
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline and not session.interactions.pending_questions:

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
+import 'chat_device_status.dart';
 
-/// Session context only; choosing a device never grants command permission.
+/// Connection status and workspace context beside the composer.
 class ComposerContextBar extends StatelessWidget {
   const ComposerContextBar({
     super.key,
@@ -51,7 +52,6 @@ class ComposerContextBar extends StatelessWidget {
           width: double.infinity,
           constraints: const BoxConstraints(minHeight: 34),
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-          alignment: AlignmentDirectional.centerStart,
           child: TextButtonTheme(
             data: TextButtonThemeData(style: buttonStyle),
             child: LayoutBuilder(
@@ -61,23 +61,8 @@ class ComposerContextBar extends StatelessWidget {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         deviceControl ??
-                            const Tooltip(
-                              message:
-                                  'Device management is unavailable for this connection.',
-                              child: TextButton(
-                                onPressed: null,
-                                child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.computer_outlined, size: 16),
-                                      SizedBox(width: 6),
-                                      Flexible(
-                                          child: Text('This computer',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis)),
-                                    ]),
-                              ),
-                            ),
+                            const ChatDeviceStatus(
+                                devices: [], connected: false),
                         Tooltip(
                           message: workspacePath == null
                               ? 'The service has not reported a workspace.'
@@ -104,23 +89,6 @@ class ComposerContextBar extends StatelessWidget {
                                 const SizedBox(width: 4),
                                 const Icon(Icons.expand_more, size: 14),
                               ],
-                            ]),
-                          ),
-                        ),
-                        const Tooltip(
-                          message:
-                              'Git branch information is not provided by the service yet.',
-                          child: TextButton(
-                            key: Key('composer-branch'),
-                            onPressed: null,
-                            child:
-                                Row(mainAxisSize: MainAxisSize.min, children: [
-                              Icon(Icons.account_tree_outlined, size: 16),
-                              SizedBox(width: 6),
-                              Flexible(
-                                  child: Text('Branch unavailable',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis)),
                             ]),
                           ),
                         ),

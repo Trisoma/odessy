@@ -117,6 +117,9 @@ class LiveBridge:
             if int(self.hello.get("protocol") or 0) != PROTOCOL:
                 raise BridgeError(f"the bridge speaks protocol {self.hello.get('protocol')!r},"
                                   f" expected {PROTOCOL}")
+        except OSError as exc:
+            self.close()
+            raise BridgeError(f"the bridge handshake failed: {exc}") from exc
         except Exception:
             self.close()
             raise

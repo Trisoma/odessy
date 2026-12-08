@@ -76,13 +76,19 @@ def test_request_validation_excludes_changed_and_revoked_sources(tmp_path):
 
 
 def wrapper_chars(prepared):
-    pieces = []
+    """Independent mirror of the budget: two labelled blocks, each with its own header.
+
+    Memory and summary form the stable block; retrieved excerpts form the turn's own
+    block after the replies, so each one pays a header of its own.
+    """
+    stable = []
     if prepared.summary:
-        pieces.append(SUMMARY_LABEL + prepared.summary)
-    pieces.extend(FACT_LABEL + fact['text'] for fact in prepared.facts)
-    pieces.extend(CITATION_LABEL + citation['text'] for citation in prepared.citations)
-    prefix = (HEADER + '\n'.join(pieces)) if pieces else ''
-    return len(prefix) + sum(len(turn.user) + len(turn.assistant) for turn in prepared.turns)
+        stable.append(SUMMARY_LABEL + prepared.summary)
+    stable.extend(FACT_LABEL + fact['text'] for fact in prepared.facts)
+    excerpts = [CITATION_LABEL + citation['text'] for citation in prepared.citations]
+    blocks = len(HEADER) + len('\n'.join(stable)) if stable else 0
+    blocks += len(HEADER) + len('\n'.join(excerpts)) if excerpts else 0
+    return blocks + sum(len(turn.user) + len(turn.assistant) for turn in prepared.turns)
 
 
 def test_prepare_composes_summary_facts_citations_and_recent_turns(tmp_path):
@@ -133,6 +139,70 @@ def test_summary_is_durable_and_reused_without_duplicates(tmp_path):
     events = [event for event in store.raw_events(conversation['id'])
               if event['kind'] == 'assistant']
     assert through == events[1]['sequence']  # last summarized (2 older of 5)
+    store.close()
+
+
+def test_summary_advances_at_checkpoints_not_on_every_turn(tmp_path):
+    """One summary row per checkpoint: between them the text must not change at all.
+
+    A per-turn rewrite would change the prompt prefix on every request, which is what
+    makes a provider cache miss on every turn.
+    """
+    store, _, conversation, _, _, _, context = setup(tmp_path)
+    summaries, rows, windows = {}, {}, {}
+    for index in range(9):
+        exchange(store, conversation['id'], index, f'user {index}', f'assistant {index}')
+        prepared = context.prepare(conversation['id'], query='x', max_chars=24000)
+        turn = index + 1
+        summaries[turn], windows[turn] = prepared.summary, len(prepared.turns)
+        with store.connection() as db:
+            rows[turn] = db.execute('SELECT COUNT(*) FROM context_summaries').fetchone()[0]
+
+    # A checkpoint lands on turns 5, 6 and 9 here; 7 and 8 reuse turn 6's summary.
+    assert summaries[7] == summaries[6] == summaries[8]
+    assert rows[6] == rows[7] == rows[8]
+    assert rows[9] == rows[8] + 1
+    # The window grows at its tail between checkpoints instead of sliding forward, so
+    # the replayed turns are append-only and a cached prefix stays valid.
+    assert (windows[6], windows[7], windows[8], windows[9]) == (3, 4, 5, 3)
+    store.close()
+
+
+def test_prompt_prefix_is_byte_identical_between_two_turns(tmp_path):
+    """The replayed prefix must not change, and the excerpts must sit after it.
+
+    ``cache_prefix_end`` is a count of rendered messages, so this compares what the
+    provider actually receives rather than the prepared pieces.
+    """
+    from odessy.application.context.render import history
+    from odessy.runtime.types import ConversationContext, conversation_messages
+    from test_retrieval_service import ingest
+
+    store, project, conversation, _, _, retrieval, context = setup(
+        tmp_path, {'notes.md': 'alpha beta project compactor notes'})
+    for index in range(6):
+        exchange(store, conversation['id'], index,
+                 f'question {index} alpha', f'answer {index} beta')
+    ingest(retrieval, project['id'], 'notes.md')
+
+    before = context.prepare(conversation['id'], query='alpha', max_chars=24000)
+    first_turns, anchor = history(before)
+    first = conversation_messages(ConversationContext(first_turns))
+    assert before.citations and anchor > 1
+    assert first[anchor - 1]['role'] == 'assistant'  # anchor ends a replayed reply
+
+    exchange(store, conversation['id'], 6, 'question 6 alpha', 'answer 6 beta')
+    after = context.prepare(conversation['id'], query='beta', max_chars=24000)
+    second_turns, grown = history(after)
+    second = conversation_messages(ConversationContext(second_turns))
+
+    # Same summary, same facts, same replies: the next turn can read this from cache.
+    assert second[:anchor] == first[:anchor]
+    # It only grows at the tail, and this turn's excerpts come after it.
+    assert grown > anchor
+    assert second[anchor]['content'] == 'question 6 alpha'  # appended, not shifted in
+    assert second[grown]['content'].startswith(HEADER)
+    assert 'Document excerpt' in second[grown]['content']
     store.close()
 
 

@@ -169,6 +169,9 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
             app.state.conversations.store.close()
         if jobs is not None:
             await jobs.close()
+        persistent_mcp = getattr(app.state, 'persistent_mcp_sessions', None)
+        if persistent_mcp is not None:
+            await persistent_mcp.shutdown()
         zeroconf = getattr(app.state, 'zeroconf', None)
         if zeroconf is not None:
             app.state.zeroconf = None
@@ -192,6 +195,8 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
     app.state.sessions, app.state.turn_tasks = sessions, tasks
     from .lan_connections import register as register_lan_connections
     register_lan_connections(app)
+    from odessy.tools.persistent_sessions import PersistentSessions
+    app.state.persistent_mcp_sessions = PersistentSessions()
     app.state.config = config
     app.state.settings = settings
     app.state.profiles = profiles
@@ -423,23 +428,25 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                     # Asking for an engine this build cannot inject and answering with the
                     # default would be a silent switch of the conversation's backend.
                     raise HTTPException(501, 'This build cannot select a runtime engine')
-                if restore is not None:
-                    if not _factory_takes_restore(controller_factory):
-                        # Asking for a restore and creating a fresh session instead is the exact
-                        # substitution this build refuses to make silently.
-                        raise HTTPException(501, 'This build cannot restore durable sessions')
-                    if runtime is not None:
-                        controller = controller_factory(
-                            restore=restore, **{runtime_keyword: runtime})
+                from odessy.tools.persistent_sessions import persistent_sessions_scope
+                with persistent_sessions_scope(app.state.persistent_mcp_sessions):
+                    if restore is not None:
+                        if not _factory_takes_restore(controller_factory):
+                            # Asking for a restore and creating a fresh session instead is the exact
+                            # substitution this build refuses to make silently.
+                            raise HTTPException(501, 'This build cannot restore durable sessions')
+                        if runtime is not None:
+                            controller = controller_factory(
+                                restore=restore, **{runtime_keyword: runtime})
+                        else:
+                            controller = controller_factory(restore=restore)
+                    elif runtime is not None:
+                        controller = controller_factory(**{runtime_keyword: runtime})
                     else:
-                        controller = controller_factory(restore=restore)
-                elif runtime is not None:
-                    controller = controller_factory(**{runtime_keyword: runtime})
-                else:
-                    controller = controller_factory()
-                if inspect.isawaitable(controller):
-                    pending_controller, controller = controller, None
-                    controller = await pending_controller
+                        controller = controller_factory()
+                    if inspect.isawaitable(controller):
+                        pending_controller, controller = controller, None
+                        controller = await pending_controller
                 controller._workspace_inspector = workspace_inspector
                 if restore is not None:
                     # An explicit restore is answered now: either the runtime still has this
@@ -562,6 +569,9 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 cancelled = True
         app.state.config = saved
         settings_revision += 1
+        persistent_mcp = getattr(app.state, 'persistent_mcp_sessions', None)
+        if persistent_mcp is not None:
+            await persistent_mcp.revoke_all()
         if cancelled:
             raise asyncio.CancelledError
         return saved
@@ -1314,6 +1324,12 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 if action=='cancel_capture' and not isinstance(data.get('capture_id'),str):raise VoiceError('capture_id is required',400)
                 if action=='stop_playback':return await desktop_voice.stop_playback(controller)
                 return await desktop_voice.cancel(controller,data.get('capture_id'))
+            if action=='speak_approval':
+                if not desktop_voice.inline_approval_enabled:raise VoiceError('Approval voice is not enabled; use the card.',503)
+                if voice_configuration is not None:await voice_configuration.refresh(app)
+                identifier=data.get('expected_interaction_id')
+                if not isinstance(identifier,str):raise VoiceError('Exact approval is required',400)
+                return await desktop_voice.prompt_approval(controller,identifier)
             if action=='test_output':
                 if voice_configuration is not None:await voice_configuration.refresh(app)
                 admission_open()

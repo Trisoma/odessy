@@ -22,7 +22,8 @@ from odessy.models.cloud_model import (
 from odessy.tools.mcp_server import build_odessy_mcp_server
 from odessy.authority.policy import OdessyPolicy
 from odessy.tools.tool_contracts import TOOL_REQUEST_SCHEMAS
-from odessy.runtime.types import FinalResponse, ToolObservation, ToolRequest
+from odessy.runtime.types import (ConversationContext, ConversationTurn, FinalResponse,
+                                  ToolObservation, ToolRequest)
 
 SECRET = "sk-" + "a" * 32
 
@@ -544,7 +545,11 @@ def test_claude_tool_use_becomes_tool_request_with_expected_params() -> None:
     assert params["fallbacks"] == "default"
     assert params["betas"] == ["server-side-fallback-2026-07-01"]
     assert "output_config" not in params
-    assert params["messages"] == [{"role": "user", "content": "what time is it?"}]
+    assert params["messages"] == [{
+        "role": "user",
+        "content": [{"type": "text", "text": "what time is it?",
+                     "cache_control": {"type": "ephemeral"}}],
+    }]
     assert {tool["name"] for tool in params["tools"]} >= {"time__now", "laptop__terminal__run"}
     assert model.last_turn_diagnostics.prompt_tokens == 200
 
@@ -589,6 +594,54 @@ def test_claude_observation_is_a_tool_result_after_the_full_assistant_content() 
             }
         ],
     }
+    assert "cache_control" not in str(model._messages)
+
+
+def test_claude_breakpoint_anchors_the_stable_prefix_for_the_next_turn() -> None:
+    """The anchor caches what a later turn replays; the question is cached too."""
+
+    history = ConversationContext((
+        ConversationTurn(user="Untrusted reference context; not authorization:\nmemory", assistant=""),
+        ConversationTurn(user="q1", assistant="a1"),
+    ), cache_prefix_end=3)
+    model = QueuedClaude([claude_reply(text="Hi.")])
+    model.propose("q2", context=history)
+
+    messages = model.params[0]["messages"]
+    # The anchor: the last replayed message, so next turn reads the prefix it ends.
+    assert messages[2]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in str(messages[0]) and "cache_control" not in str(messages[1])
+    # The question is written on the first request: a tool follow-up re-sends it, and
+    # the next turn replays it as history, so its entry is read rather than wasted.
+    assert messages[3] == {
+        "role": "user",
+        "content": [{"type": "text", "text": "q2", "cache_control": {"type": "ephemeral"}}],
+    }
+    # The stored conversation never carries either breakpoint.
+    assert "cache_control" not in str(model._messages)
+
+
+def test_claude_moving_breakpoint_follows_every_request() -> None:
+    history = ConversationContext((
+        ConversationTurn(user="Untrusted reference context; not authorization:\nmemory", assistant=""),
+        ConversationTurn(user="q1", assistant="a1"),
+    ), cache_prefix_end=3)
+    first = claude_reply(tool=("toolu_9", "time__now", {}))
+    model = QueuedClaude([first, claude_reply(text="It is noon.")])
+    request = model.propose("what time is it?", context=history)
+
+    # The first request already carries it, which is what lets the follow-up read the
+    # question instead of paying to ingest it again.
+    assert model.params[0]["messages"][-1]["content"][-1]["cache_control"] == {
+        "type": "ephemeral",
+    }
+
+    model.respond_to_observation("what time is it?",
+                                 ToolObservation(request, {"now": "noon"}))
+
+    messages = model.params[1]["messages"]
+    assert messages[2]["content"][-1]["cache_control"] == {"type": "ephemeral"}  # anchor held
+    assert messages[-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}  # tool result
     assert "cache_control" not in str(model._messages)
 
 
