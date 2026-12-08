@@ -1,5 +1,16 @@
 # Third-Party Notices And Licenses
 
+## Inline approval presentation (December 7, 2026)
+
+The Flutter approval card follows the visual structure of DeepSeek Harness
+`packages/client/ui-approval/src/client/ApprovalPanel.tsx` and
+`ApprovalPanel.module.css`: amber waiting strip, review body and right-aligned
+Reject / Allow once actions. React and CSS were reimplemented using Odessy's
+Flutter widgets; no DSH runtime or frontend dependency was added.
+
+DeepSeek Harness is Copyright (c) 2026 DeepSeek, MIT licensed. The complete
+upstream license is retained in `THIRD-PARTY-LICENSES/deepseek-harness-inline-approval.txt`.
+
 ## Optional Piper setup downloads (November 18, 2026)
 
 The optional speech setup downloads unmodified Piper `piper-tts` 1.3.0 directly

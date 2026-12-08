@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:odessy_client/odessy_client.dart';
+import 'package:odessy_desktop/features/conversation/presentation/chat_device_status.dart';
 import 'package:odessy_desktop/app/theme.dart';
 import 'package:odessy_desktop/features/conversation/presentation/composer_context_bar.dart';
 
@@ -11,7 +13,7 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
-        var devicesOpened = false, workspaceOpened = false;
+        var workspaceOpened = false;
         await tester.pumpWidget(MaterialApp(
           theme: odessyTheme(brightness),
           home: Scaffold(
@@ -20,11 +22,14 @@ void main() {
             child: ComposerContextBar(
               workspacePath: r'C:\projects\a-very-long-project-directory-name',
               onOpenWorkspace: () => workspaceOpened = true,
-              deviceControl: TextButton.icon(
-                onPressed: () => devicesOpened = true,
-                icon: const Icon(Icons.computer_outlined, size: 16),
-                label: const Text('This computer'),
-              ),
+              deviceControl: const ChatDeviceStatus(connected: true, devices: [
+                ChatDevice(
+                    id: 'local',
+                    name: 'This laptop',
+                    connected: true,
+                    kind: 'local',
+                    simulated: false),
+              ]),
             ),
           )),
         ));
@@ -33,16 +38,13 @@ void main() {
         expect(find.text('a-very-long-project-directory-name'), findsOneWidget);
         expect(find.text(r'C:\projects\a-very-long-project-directory-name'),
             findsNothing);
-        await tester.tap(find.text('This computer'));
+        await tester.tap(find.text('1 device connected'));
         await tester.tap(find.byKey(const Key('composer-workspace')));
-        expect(devicesOpened, isTrue);
+        expect(find.byKey(const Key('chat-devices-menu')), findsNothing);
         expect(workspaceOpened, isTrue);
-        expect(
-            tester
-                .widget<TextButton>(find.byKey(const Key('composer-branch')))
-                .onPressed,
-            isNull);
-        final device = tester.getTopLeft(find.text('This computer'));
+        expect(find.byKey(const Key('composer-branch')), findsNothing);
+        expect(find.text('Branch unavailable'), findsNothing);
+        final device = tester.getTopLeft(find.text('1 device connected'));
         final workspace =
             tester.getTopLeft(find.byKey(const Key('composer-workspace')));
         expect(workspace.dy > device.dy || workspace.dx > device.dx, isTrue);

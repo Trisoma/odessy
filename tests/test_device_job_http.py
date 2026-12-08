@@ -33,7 +33,7 @@ def test_service_cancel_and_image_routes_are_session_scoped(tmp_path):
                 for method,path in [('GET',route),('POST',route+'/cancel'),('GET',route+'/artifacts/unknown')]:
                     assert (await client.request(method,path)).status_code==401
                 assert (await client.get(route,headers=headers)).json()['id']==identity.id
-                assert (await client.post(f'/v1/sessions/{sid}/device-jobs',headers=headers,json={})).status_code==404
+                assert (await client.post(f'/v1/sessions/{sid}/device-jobs',headers=headers,json={})).status_code==405
                 assert (await client.post(f'/v1/sessions/{other}/device-jobs/{job.id}/cancel',headers=headers)).status_code==404
                 service.dispatch(sid,job.id)
                 completed=transport.complete(job,image=True)

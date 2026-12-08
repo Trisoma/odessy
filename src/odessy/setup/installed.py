@@ -42,7 +42,7 @@ def spec(root):
     kind=format_of(root)
     if kind!='versioned':
         raise ValueError('no manageable Odessy installation exists at this location')
-    record=ManagedInstallation(root).record()
+    record=ManagedInstallation(root).record(active_only=True)
     version=record.get('active')
     if not version:
         raise ValueError('the installation has no active version; repair it in management')

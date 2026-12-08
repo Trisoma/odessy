@@ -3,7 +3,7 @@
 Two signals are combined, as agreed:
 
 * a whitelist of tools with side effects (writes, process execution, remote
-  commands, external/MCP tools) — these always get breakpoints;
+  commands, delegated coding jobs, external/MCP tools) — these always get breakpoints;
 * the policy decision's risk level — ``high``/``medium`` calls are promoted even
   if their name is not on the whitelist.
 
@@ -24,6 +24,7 @@ SIDE_EFFECT_TOOLS = frozenset({
     'filesystem.write',
     'log.append',
     'ssh.run',
+    'agent.delegate',
     *PROCESS_TOOLS,
 })
 
