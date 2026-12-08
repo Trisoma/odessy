@@ -51,3 +51,15 @@ def test_needs_attention_and_failure_summaries():
     assert 'failed' in summarize_job_event(
         {'participant': 'codex', 'mode': 'advice', 'status': 'failed'}
     )
+
+
+def test_terminal_milestone_suppresses_late_running_updates():
+    fold = ProgressFold(min_interval_seconds=0)
+    assert fold.fold({'job_id': 'done-first', 'status': 'completed'}) is not None
+    assert fold.fold({'job_id': 'done-first', 'status': 'running'}) is None
+
+    assert fold.fold({'job_id': 'started-first', 'status': 'running'}) is not None
+    assert fold.fold({'job_id': 'started-first', 'status': 'failed'}) is not None
+    assert fold.fold({
+        'job_id': 'started-first', 'status': 'running', 'milestone': 'stale progress',
+    }) is None

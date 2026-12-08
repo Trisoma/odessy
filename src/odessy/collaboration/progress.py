@@ -63,7 +63,7 @@ class ProgressFold:
             return None
         job_id = str(event.get('job_id') or event.get('id') or '').strip()
         status = str(event.get('status') or '').strip()
-        if not job_id or not status:
+        if not job_id or not status or job_id in self._finished:
             return None
         participant = str(event.get('participant') or 'agent')
         mode = str(event.get('mode') or 'advice')
