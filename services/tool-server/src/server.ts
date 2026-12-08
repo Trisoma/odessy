@@ -1,4 +1,5 @@
 import { randomUUID, timingSafeEqual } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,7 +37,7 @@ import {
 import { createWorkspaceGuard } from "./workspace/path-guard.js";
 import { redactResult } from "./output/prepare.js";
 import { resolveHostConfinement } from "./execution/seam.js";
-import { defaultExecutionProviders } from "./execution/providers/index.js";
+import { defaultExecutionProviders } from "./execution/registry.js";
 import { withUnconfinedFallback, type ProviderRegistry } from "./execution/registry.js";
 
 const workspaceRoot = process.env.ODESSY_WORKSPACE_ROOT || process.cwd();
@@ -358,6 +359,8 @@ export async function startHttpServer(options: HttpServerOptions = {}): Promise<
   const executionToken = (options.executionToken ?? process.env.ODESSY_MCP_TOKEN ?? "").trim();
   const now = options.now ?? (() => Date.now());
   const sessions = new Map<string, SessionRecord>();
+  let pendingInitializations = 0;
+  let closing = false;
 
   async function sweepExpired(): Promise<number> {
     if (sessions.size === 0) return 0;
@@ -398,14 +401,10 @@ export async function startHttpServer(options: HttpServerOptions = {}): Promise<
 
       await sweepExpired();
 
-      let body: unknown;
-      if (request.method === "POST") {
-        try {
-          body = await readJsonBody(request);
-        } catch {
-          response.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" }).end("Invalid JSON body");
-          return;
-        }
+      const body = request.method === "POST" ? await readJsonBody(request) : undefined;
+      if (closing) {
+        response.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" }).end("Server is shutting down");
+        return;
       }
 
       if (mode === "stateless") {
@@ -428,17 +427,30 @@ export async function startHttpServer(options: HttpServerOptions = {}): Promise<
       }
 
       if (request.method === "POST" && isInitializeRequest(body as any)) {
-        if (sessions.size >= maxSessions) {
+        if (sessions.size + pendingInitializations >= maxSessions) {
           response
             .writeHead(503, { "Content-Type": "text/plain; charset=utf-8" })
             .end("Too many active MCP sessions");
           return;
         }
+        pendingInitializations += 1;
+        let reserved = true;
+        const releaseReservation = () => {
+          if (reserved) {
+            reserved = false;
+            pendingInitializations = Math.max(0, pendingInitializations - 1);
+          }
+        };
         const mcpServer = buildServer(options.registry);
         let sessionTransport: StreamableHTTPServerTransport;
         sessionTransport = new StreamableHTTPServerTransport({
           sessionIdGenerator: () => randomUUID(),
           onsessioninitialized: (newSessionId: string) => {
+            releaseReservation();
+            if (closing) {
+              void Promise.allSettled([sessionTransport.close(), mcpServer.close()]);
+              return;
+            }
             sessions.set(newSessionId, {
               transport: sessionTransport,
               mcpServer,
@@ -452,8 +464,12 @@ export async function startHttpServer(options: HttpServerOptions = {}): Promise<
           }
           void mcpServer.close();
         };
-        await mcpServer.connect(sessionTransport);
-        await sessionTransport.handleRequest(request, response, body);
+        try {
+          await mcpServer.connect(sessionTransport);
+          await sessionTransport.handleRequest(request, response, body);
+        } finally {
+          releaseReservation();
+        }
         return;
       }
 
@@ -487,6 +503,7 @@ export async function startHttpServer(options: HttpServerOptions = {}): Promise<
     activeSessions: () => sessions.size,
     sweepExpired,
     close: async () => {
+      closing = true;
       clearInterval(sweepTimer);
       const entries = Array.from(sessions.values());
       sessions.clear();
@@ -508,7 +525,7 @@ async function runHttpServer(): Promise<void> {
 function isMainModule(): boolean {
   if (!process.argv[1]) return false;
   try {
-    return path.resolve(fileURLToPath(import.meta.url)) === path.resolve(process.argv[1]);
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(path.resolve(process.argv[1]));
   } catch {
     return false;
   }

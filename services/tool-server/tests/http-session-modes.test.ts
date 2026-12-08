@@ -48,7 +48,7 @@ test("resolvePositiveInt parses positive integers and rejects invalid values", (
 });
 
 test("hybrid mode serves both stateful sessions and stateless requests", async (t) => {
-  const running = await startHttpServer({ host: "127.0.0.1", port: 0, mode: "hybrid" });
+  const running = await startHttpServer({ host: "127.0.0.1", port: 0, executionToken: "", mode: "hybrid" });
   t.after(async () => {
     await running.close();
   });
@@ -98,6 +98,7 @@ test("stateful mode rejects sessionless non-initialize requests, enforces maxSes
   const running = await startHttpServer({
     host: "127.0.0.1",
     port: 0,
+    executionToken: "",
     mode: "stateful",
     sessionTtlMs: 5_000,
     maxSessions: 1,
@@ -148,7 +149,7 @@ test("stateful mode rejects sessionless non-initialize requests, enforces maxSes
 });
 
 test("stateless mode never stores sessions and rejects non-POST methods with 405", async (t) => {
-  const running = await startHttpServer({ host: "127.0.0.1", port: 0, mode: "stateless" });
+  const running = await startHttpServer({ host: "127.0.0.1", port: 0, executionToken: "", mode: "stateless" });
   t.after(async () => {
     await running.close();
   });
