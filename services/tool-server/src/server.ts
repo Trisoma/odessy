@@ -359,8 +359,7 @@ export async function startHttpServer(options: HttpServerOptions = {}): Promise<
   const executionToken = (options.executionToken ?? process.env.ODESSY_MCP_TOKEN ?? "").trim();
   const now = options.now ?? (() => Date.now());
   const sessions = new Map<string, SessionRecord>();
-  let pendingInitializations = 0;
-  let closing = false;
+  const state = { pendingInitializations: 0, closing: false };
 
   async function sweepExpired(): Promise<number> {
     if (sessions.size === 0) return 0;
@@ -402,7 +401,7 @@ export async function startHttpServer(options: HttpServerOptions = {}): Promise<
       await sweepExpired();
 
       const body = request.method === "POST" ? await readJsonBody(request) : undefined;
-      if (closing) {
+      if (state.closing) {
         response.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" }).end("Server is shutting down");
         return;
       }
@@ -427,18 +426,18 @@ export async function startHttpServer(options: HttpServerOptions = {}): Promise<
       }
 
       if (request.method === "POST" && isInitializeRequest(body as any)) {
-        if (sessions.size + pendingInitializations >= maxSessions) {
+        if (sessions.size + state.pendingInitializations >= maxSessions) {
           response
             .writeHead(503, { "Content-Type": "text/plain; charset=utf-8" })
             .end("Too many active MCP sessions");
           return;
         }
-        pendingInitializations += 1;
+        state.pendingInitializations += 1;
         let reserved = true;
         const releaseReservation = () => {
           if (reserved) {
             reserved = false;
-            pendingInitializations = Math.max(0, pendingInitializations - 1);
+            state.pendingInitializations = Math.max(0, state.pendingInitializations - 1);
           }
         };
         const mcpServer = buildServer(options.registry);
@@ -447,7 +446,7 @@ export async function startHttpServer(options: HttpServerOptions = {}): Promise<
           sessionIdGenerator: () => randomUUID(),
           onsessioninitialized: (newSessionId: string) => {
             releaseReservation();
-            if (closing) {
+            if (state.closing) {
               void Promise.allSettled([sessionTransport.close(), mcpServer.close()]);
               return;
             }
@@ -503,7 +502,7 @@ export async function startHttpServer(options: HttpServerOptions = {}): Promise<
     activeSessions: () => sessions.size,
     sweepExpired,
     close: async () => {
-      closing = true;
+      state.closing = true;
       clearInterval(sweepTimer);
       const entries = Array.from(sessions.values());
       sessions.clear();
