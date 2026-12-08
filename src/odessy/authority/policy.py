@@ -216,6 +216,17 @@ class OdessyPolicy:
                 risk="high",
                 rule="tool_not_allowed",
             )
+        if request.name == 'servo.move':
+            from odessy.devices.servo_plan import validate_moves
+            try:
+                if (set(request.arguments) != {'device_id', 'moves'}
+                        or not isinstance(request.arguments['device_id'], str)
+                        or not 0 < len(request.arguments['device_id']) <= 160):
+                    raise ValueError('Name exactly one device identity')
+                validate_moves(request.arguments['moves'])
+            except (ValueError, TypeError, KeyError):
+                return PolicyDecision('deny', 'Invalid ordered servo sequence', 'high', rule='tool_arguments')
+            return PolicyDecision('confirm', 'Approve the exact target and ordered servo sequence', 'high', rule='device_exact_target')
         if request.name in {'device.status', 'device.image'}:
             if (set(request.arguments) != {'device_id'} or
                     not isinstance(request.arguments.get('device_id'), str) or

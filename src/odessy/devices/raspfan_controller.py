@@ -17,7 +17,7 @@ from pathlib import Path
 VERSION = 1
 MAX_REQUEST = 4096
 MAX_IMAGE = 256 * 1024
-OPERATIONS = frozenset(("device.status", "camera.capture"))
+OPERATIONS = frozenset(("device.status", "camera.capture", "servo.move"))
 
 
 @dataclass(frozen=True)
@@ -37,11 +37,21 @@ class Request:
                 or not isinstance(request.operation_id, str)
                 or not re.fullmatch(r"[a-f0-9]{32}", request.operation_id)
                 or not isinstance(request.operation, str) or request.operation not in OPERATIONS
-                or request.arguments != {} or not isinstance(request.arguments, dict)
+                or not isinstance(request.arguments, dict)
                 or type(request.deadline) not in (int, float)
                 or not math.isfinite(request.deadline)
                 or not time.time() < request.deadline <= time.time() + 60):
             raise ValueError("Unsupported, expired or invalid controller request")
+        if request.operation == "servo.move":
+            try:
+                from .servo_plan import validate_moves
+            except ImportError:
+                from servo_plan import validate_moves
+            if set(request.arguments) != {"moves"}:
+                raise ValueError("Only an ordered sequence is accepted")
+            validate_moves(request.arguments["moves"])
+        elif request.arguments != {}:
+            raise ValueError("This operation accepts no arguments")
         return request
 
 
@@ -61,7 +71,7 @@ class Response:
         response = cls(**value)
         if (type(response.version) is not int or response.version != VERSION
                 or response.operation_id != operation_id or response.operation != operation
-                or response.outcome not in ("completed", "failed")
+                or response.outcome not in ("completed", "failed", "cancelled")
                 or not isinstance(response.result, dict)
                 or (response.image_b64 is not None and not isinstance(response.image_b64, str))):
             raise ValueError("Controller response does not match the original operation")
@@ -105,17 +115,41 @@ def execute(request):
 
 def main():
     # The ready message proves login and controller startup before Odessy dispatches.
+    if len(sys.argv) > 1:
+        from servo_controller import reference_cli
+        return reference_cli(sys.argv[1:], Path(__file__).resolve().parent)
     print(json.dumps({"ready": VERSION}), flush=True)
-    raw = sys.stdin.buffer.readline(MAX_REQUEST + 1)
+    raw = bytearray()
+    # Avoid prefetching a later cancellation into Python's buffered stdin.
+    while len(raw) <= MAX_REQUEST:
+        byte = sys.stdin.buffer.raw.read(1)
+        if not byte:
+            break
+        raw.extend(byte)
+        if byte == b"\n":
+            break
+    raw = bytes(raw)
     request = None
     try:
         if not raw.endswith(b"\n") or len(raw) > MAX_REQUEST:
             raise ValueError("Controller request exceeds byte limit")
         request = Request.parse(json.loads(raw))
-        result, image = execute(request)
-        response = Response(VERSION, request.operation_id, request.operation, "completed", result,
+        outcome = "completed"
+        if request.operation == "servo.move":
+            try:
+                from .servo_controller import ServoController, InputControl
+            except ImportError:
+                from servo_controller import ServoController, InputControl
+            control = InputControl(sys.stdin.buffer, request.operation_id)
+            outcome, result = ServoController(Path(__file__).resolve().parent).run(
+                request.operation_id, request.arguments["moves"], control.cancelled,
+                control.disconnected, request.deadline)
+            image = None
+        else:
+            result, image = execute(request)
+        response = Response(VERSION, request.operation_id, request.operation, outcome, result,
                             base64.b64encode(image).decode("ascii") if image else None)
-    except (ValueError, TypeError, OSError, subprocess.SubprocessError):
+    except (ValueError, TypeError, OSError, RuntimeError, subprocess.SubprocessError):
         if request is None:
             return 2
         response = Response(VERSION, request.operation_id, request.operation, "failed",

@@ -135,6 +135,8 @@ class DeviceFixtureModel:
 
     def propose(self, user_text, **kwargs):
         text = user_text.lower()
+        if re.search(r'\b(left|right|up|down)\b', text) and hasattr(self.fleet, 'servo_request'):
+            return self.fleet.servo_request(user_text)
         named_device = any(re.search(r'\b' + re.escape(name.lower()) + r'\b', text)
                            for device in self.fleet.devices.values()
                            for name in (device.alias, device.id, *device.names))
@@ -161,6 +163,8 @@ class DeviceFixtureModel:
         if observation.request.name == 'user.ask':
             if result.get('status') != 'ok':
                 return FinalResponse('No device selected. Nothing ran.')
+            if re.search(r'\b(left|right|up|down)\b', user_text.lower()) and hasattr(self.fleet, 'servo_request'):
+                return self.fleet.servo_request(user_text, selected=result.get('answer'))
             operation = 'image' if re.search(r'\b(?:image|photo|png)\b', user_text.lower()) else 'status'
             return self.propose(f"{result.get('answer', '')} {operation}")
         if not result.get('id'):
@@ -168,6 +172,12 @@ class DeviceFixtureModel:
         alias, state = result['alias'], result['state']
         if state == 'unconfirmed':
             return FinalResponse(f'I sent the request to {alias}, but contact dropped before confirmation. The outcome is unknown. I have not retried it or used another device.')
+        if state in ('completed', 'cancelled') and observation.request.name == 'servo.move':
+            data = result.get('result') or {}
+            label = 'Simulated RaspFan' if data.get('simulated') else alias
+            return FinalResponse(f"{label}: {state}. Confirmed {data.get('completed_steps', 0)} steps "
+                f"in order: {', '.join(data.get('directions', []))}. "
+                f"PWM off confirmed: {data.get('pwm_off_confirmed', False)}. Position is commanded, not measured.")
         if state == 'completed':
             if result.get('artifact'):
                 return FinalResponse(f'{alias} returned an image. You can see it below.')

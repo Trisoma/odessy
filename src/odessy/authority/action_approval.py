@@ -150,6 +150,9 @@ def build_action_approval(request, decision, policy, *, call_id: str, execution_
         prompt += f' Exact command: {_display(args["command"])}.'
     if request.name == 'agent.run_continue' and isinstance(target, dict):
         prompt += f' Hands {_display(target.get("artifact_kind"))} {_display(target.get("artifact_sha256"))} to {_display(target.get("to_participant"))}.'
+    if request.name == 'servo.move':
+        from odessy.devices.servo_plan import sequence_label
+        prompt += ' Exact sequence: ' + sequence_label(args['moves']) + '.'
     display_paths = paths or {key: value for key, value in args.items() if key in PATH_ARGUMENTS and isinstance(value, str)}
     for key, value in sorted(display_paths.items()):
         prompt += f' {key}: {_display(value)}.'

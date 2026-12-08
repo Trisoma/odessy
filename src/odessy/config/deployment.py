@@ -62,7 +62,7 @@ def model_tool_scope(names: Iterable[str]) -> Iterator[None]:
 
 
 def tool_is_available(name: str) -> bool:
-    if name in {'device.status', 'device.image'} and _available_tools.get() is None:
+    if name in {'device.status', 'device.image', 'servo.move'} and _available_tools.get() is None:
         return False
     if name == 'ssh.run':
         from odessy.tools.ssh_executor import current

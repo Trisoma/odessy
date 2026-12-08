@@ -90,6 +90,42 @@ void main() {
     });
   });
 
+  for (final brightness in Brightness.values) {
+    testWidgets(
+        'ordered servo approval is readable at narrow width ($brightness)',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final session = DesktopSession(DemoApi());
+      addTearDown(session.dispose);
+      final entry = _approval()
+        ..addAll({
+          'operation': 'servo.move',
+          'tool_name': 'servo.move',
+          'target_identity': {'device_id': 'raspfan', 'alias': 'RaspFan'},
+          'arguments': {
+            'device_id': 'raspfan',
+            'moves': [
+              {'direction': 'left', 'steps': 3},
+              {'direction': 'right', 'steps': 2},
+            ],
+          },
+        });
+      await tester.pumpWidget(MaterialApp(
+          theme: ThemeData(brightness: brightness, fontFamily: 'OdessySans'),
+          home: Scaffold(
+              body: SingleChildScrollView(
+                  child: InteractionCard(entry: entry, controller: session)))));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('Left × 3, then right × 2 on RaspFan.'), findsOneWidget);
+      expect(find.text('RaspFan (raspfan)'), findsOneWidget);
+      expect(find.text('Allow once'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('metric card renders units, status and a diagnostic payload',
       (tester) async {
     final summary = summariseGroup('memory', {

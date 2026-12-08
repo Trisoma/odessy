@@ -36,6 +36,7 @@ you need it.
 
     ui/index
     devices/raspfan
+    devices/servo-move
 
 .. toctree::
     :maxdepth: 2
@@ -60,5 +61,7 @@ you need it.
     :caption: Project Links
 
     zh-CN/devices/raspfan
+    zh-CN/devices/servo-move
     es/devices/raspfan
+    es/devices/servo-move
     GitHub <https://github.com/Trisoma/odessy>
