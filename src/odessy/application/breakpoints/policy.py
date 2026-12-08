@@ -25,6 +25,7 @@ SIDE_EFFECT_TOOLS = frozenset({
     'log.append',
     'ssh.run',
     'agent.delegate',
+    'agent.apply_patch',
     *PROCESS_TOOLS,
 })
 

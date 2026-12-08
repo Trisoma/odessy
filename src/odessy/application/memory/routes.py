@@ -85,6 +85,42 @@ def register(app, dependencies, *, service: MemoryService) -> None:
     async def reject_candidate(project_id: str, candidate_id: str):
         return await call(service.reject, project_id, candidate_id)
 
+    @app.post('/v1/projects/{project_id}/memory/candidates/batch')
+    async def batch_candidates(project_id: str, request: Request):
+        data = await json_body(request)
+        try:
+            only(data, {'candidate_ids', 'action', 'mode'})
+        except Invalid as exc:
+            raise fail(exc) from None
+        if 'candidate_ids' not in data or 'action' not in data:
+            raise HTTPException(400, {'code': 'invalid',
+                                      'message': 'candidate_ids and action are required'})
+        return await call(
+            service.batch_candidates,
+            project_id,
+            candidate_ids=data['candidate_ids'],
+            action=data['action'],
+            mode=data.get('mode', 'create'),
+        )
+
+    @app.post('/v1/projects/{project_id}/memory/candidates/prune')
+    async def prune_candidates(project_id: str, request: Request):
+        raw = await request.body()
+        data = {}
+        if raw.strip():
+            data = await json_body(request)
+            try:
+                only(data, {'max_age_days', 'max_pending'})
+            except Invalid as exc:
+                raise fail(exc) from None
+        removed = await call(
+            service.prune_stale_candidates,
+            project_id,
+            max_age_days=data.get('max_age_days', 30),
+            max_pending=data.get('max_pending', 200),
+        )
+        return {'version': 1, 'removed': removed}
+
     @app.patch('/v1/projects/{project_id}/memory/{memory_id}')
     async def patch_memory(project_id: str, memory_id: str, request: Request):
         data = await json_body(request)

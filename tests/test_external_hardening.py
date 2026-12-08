@@ -156,6 +156,62 @@ async def test_a_failed_call_is_not_retried_and_the_next_call_reconnects() -> No
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("session_mode", ["per-run", "persistent"])
+async def test_expired_http_session_is_discarded_without_replaying_the_call(session_mode) -> None:
+    from mcp.shared.exceptions import MCPError
+
+    from odessy.tools.persistent_sessions import PersistentSessions
+
+    backend = _backend()
+    owner = PersistentSessions()
+    config = ServerConfig(
+        name="notes", transport="http", url="http://127.0.0.1:9/mcp",
+        protocol_mode="legacy", session_mode=session_mode, timeout=2,
+    )
+    try:
+        async with ExternalSessions() as sessions:
+            server = _Counted(config, backend, sessions)
+            if session_mode == "persistent":
+                object.__setattr__(server, "persistent_sessions", owner)
+            async with server.session() as client:
+                async def expired(*args: Any, **kwargs: Any) -> Any:
+                    raise MCPError(-32600, "Session terminated")
+
+                client.call_tool = expired
+            with pytest.raises(MCPError, match="Session terminated"):
+                await server.call_tool("delete_note", {"title": "milk"})
+            assert backend.calls == []
+            assert len(server.connections) == 1
+            await server.call_tool("search", {"q": "eggs"})
+        assert backend.calls == ["search:eggs"]
+        assert len(server.connections) == 2
+    finally:
+        await owner.shutdown()
+
+
+@pytest.mark.anyio
+async def test_application_mcp_error_does_not_discard_a_healthy_session() -> None:
+    from mcp.shared.exceptions import MCPError
+
+    backend = _backend()
+    async with ExternalSessions() as sessions:
+        server = _Counted(STDIO, backend, sessions)
+        async with server.session() as client:
+            original = client.call_tool
+
+            async def invalid(*args: Any, **kwargs: Any) -> Any:
+                raise MCPError(-32602, "Invalid tool argument: path")
+
+            client.call_tool = invalid
+        with pytest.raises(MCPError, match="Invalid tool argument"):
+            await server.call_tool("delete_note", {"title": "milk"})
+        client.call_tool = original
+        await server.call_tool("search", {"q": "eggs"})
+    assert backend.calls == ["search:eggs"]
+    assert len(server.connections) == 1
+
+
+@pytest.mark.anyio
 async def test_a_timed_out_call_closes_the_session() -> None:
     backend = _backend()
     async with ExternalSessions() as sessions:
