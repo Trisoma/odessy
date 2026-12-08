@@ -22,6 +22,7 @@ void main() {
   const endpoint = String.fromEnvironment('ODESSY_DEVICE_PREVIEW_URL');
   const token = String.fromEnvironment('ODESSY_DEVICE_PREVIEW_TOKEN');
   const output = String.fromEnvironment('ODESSY_DEVICE_CAPTURE_DIR');
+  const servoSimulation = bool.fromEnvironment('ODESSY_SERVO_SIMULATION');
   const captureApproved =
       bool.fromEnvironment('ODESSY_RASPFAN_CAPTURE_APPROVED');
 
@@ -99,7 +100,7 @@ void main() {
         controller.session!.chatDevices
             .singleWhere((d) => d.id == 'raspfan')
             .simulated,
-        isFalse);
+        servoSimulation);
     final completed = <String>[];
     Future<DeviceJob> complete(String text, String operation) async {
       await until(() => !controller.busy && !controller.session!.running,
@@ -116,12 +117,24 @@ void main() {
       final plan = controller.session!.pending
           .singleWhere((p) => p['kind'] == 'approval');
       expect(plan['operation'], operation);
-      expect(plan['arguments'], {'device_id': 'raspfan'});
+      expect(plan['arguments'], {
+        'device_id': 'raspfan',
+        if (operation == 'servo.move')
+          'moves': [
+            {'direction': 'left', 'steps': 3},
+            {'direction': 'right', 'steps': 2},
+          ],
+      });
+      if (operation == 'servo.move') {
+        expect(find.textContaining('Left × 3, then right × 2 on RaspFan'),
+            findsWidgets);
+      }
       final target = plan['target_identity'] as Map;
       expect(target['device_id'], 'raspfan');
       expect(target['session_id'], session);
-      expect(target['simulated'], isFalse);
-      expect(target['fingerprint'], startsWith('SHA256:'));
+      expect(target['simulated'], servoSimulation);
+      expect(target['fingerprint'],
+          startsWith(servoSimulation ? 'SIMULATED:' : 'SHA256:'));
       await screenshot('approval-$operation');
       await tap(find.text('Allow once'));
       await until(
@@ -133,8 +146,8 @@ void main() {
       final job = jobs!.last;
       expect(job.state, 'completed');
       expect(job.deviceId, 'raspfan');
-      expect(job.result!['hostname'], 'RaspFan');
-      expect(job.result!['simulated'], isFalse);
+      expect(job.result!['simulated'], servoSimulation);
+      if (operation != 'servo.move') expect(job.result!['hostname'], 'RaspFan');
       completed.add(job.id);
       await until(
           () => find
@@ -145,23 +158,35 @@ void main() {
       return job;
     }
 
-    final status = await complete("How's RaspFan?", 'device.status');
-    expect(status.result!['camera_available'], isTrue);
-    expect(status.artifact, isNull);
-    await screenshot('real-status');
+    DeviceJob? status;
+    DeviceJob? servo;
     DeviceJob? photo;
-    if (captureApproved) {
-      // Set this only after the operator has checked where the camera points.
-      photo = await complete('Take a photo with RaspFan', 'device.image');
-      expect(photo.artifact, isNotNull);
-      await until(
-          () => find
-              .byKey(ValueKey('device-image-${photo!.id}'))
-              .evaluate()
-              .isNotEmpty,
-          'actual camera image');
-      expect(find.text('Simulated test image'), findsNothing);
-      await screenshot('real-photo');
+    if (servoSimulation) {
+      servo = await complete(
+          'Turn RaspFan left three small steps, then right two.', 'servo.move');
+      expect(servo.result!['completed_steps'], 5);
+      expect(servo.result!['directions'],
+          ['left', 'left', 'left', 'right', 'right']);
+      expect(servo.result!['pwm_off_confirmed'], true);
+      expect(find.textContaining('Simulated RaspFan: completed'), findsWidgets);
+      await screenshot('servo-result');
+    } else {
+      status = await complete("How's RaspFan?", 'device.status');
+      expect(status.result!['camera_available'], isTrue);
+      expect(status.artifact, isNull);
+      await screenshot('real-status');
+      if (captureApproved) {
+        photo = await complete('Take a photo with RaspFan', 'device.image');
+        expect(photo.artifact, isNotNull);
+        await until(
+            () => find
+                .byKey(ValueKey('device-image-${photo!.id}'))
+                .evaluate()
+                .isNotEmpty,
+            'actual camera image');
+        expect(find.text('Simulated test image'), findsNothing);
+        await screenshot('real-photo');
+      }
     }
     final original =
         await tester.runAsync(() => api.conversationDeviceJobs(conversation));
@@ -179,8 +204,22 @@ void main() {
         await tester.runAsync(() => api.conversationDeviceJobs(conversation));
     expect(restored!.map((j) => j.id).toList(),
         original!.map((j) => j.id).toList());
-    expect(restored.singleWhere((j) => j.id == status.id).result!['hostname'],
-        'RaspFan');
+    if (status != null) {
+      expect(
+          restored.singleWhere((j) => j.id == status!.id).result!['hostname'],
+          'RaspFan');
+    }
+    if (servo != null) {
+      expect(
+          restored.singleWhere((j) => j.id == servo!.id).result!['directions'],
+          ['left', 'left', 'left', 'right', 'right']);
+      await until(
+          () => find
+              .textContaining('Simulated RaspFan: completed')
+              .evaluate()
+              .isNotEmpty,
+          'saved servo result');
+    }
     if (photo != null) {
       final bytes = await tester
           .runAsync(() => api.conversationDeviceArtifact(conversation, photo!));
@@ -198,7 +237,8 @@ void main() {
       'session_id': session,
       'conversation_id': conversation,
       'jobs': completed,
-      'real_status': true,
+      'real_status': !servoSimulation,
+      'servo_simulation': servoSimulation,
       'real_photo': photo != null,
       'reopened_without_dispatch': true,
       'input': 'automated native Flutter chat controls; no live model',

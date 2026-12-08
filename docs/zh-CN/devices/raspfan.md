@@ -1,7 +1,7 @@
 # 在聊天中查看 RaspFan 状态并拍摄一张照片
 
 **仅限源码预览，不代表已安装应用通过验证。** RaspFan 是真实设备；Atlas 和 Nova
-仍是模拟设备。本次不包含舵机、新面板、安装器或自动发现功能。
+仍是模拟设备。[舵机设置](servo-move.md)另见专门指南；本次无新面板、安装器或自动发现功能。
 
 ## 从仓库根目录运行
 
@@ -11,7 +11,7 @@ Pi 使用现有的系统 Python 和 `rpicam-still` 或 `libcamera-still`，不�
 私钥、跳过校验或使用沙箱中不同的信任文件。
 
 只把 `src/odessy/devices/raspfan_controller.py` 放到 Pi 的
-`/home/JFan/.odessy-raspfan-v1/controller.py`。仅在目录不存在时创建；已有目录必须
+`/home/JFan/.odessy-raspfan-servo-v1/controller.py`。仅在目录不存在时创建；已有目录必须
 先检查归属再更新。不要运行或导入旧的 Pi 项目，它们可能在初始化时驱动 GPIO。
 控制器是独立可运行的标准库程序。完整暂存命令见[英文指南](../../devices/raspfan.md)。
 
@@ -75,3 +75,8 @@ flutter test integration_test/raspfan_test.dart -d windows --no-pub --dart-defin
 本次不构建安装器；模块无新依赖。后续发布仍需[安装验证](../../release-verification.md)。
 
 [English](../../devices/raspfan.md) · [Español](../../es/devices/raspfan.md)
+
+
+[Servo movement / 舵机运动 / Movimiento del servo](servo-move.md): explicit simulation and supervised hardware acceptance.
+
+新控制器目录还需 `src/odessy/devices/` 下的 `servo_plan.py` 和 `servo_controller.py`。保留旧控制器目录；见[监督设置](servo-move.md)。

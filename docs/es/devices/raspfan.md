@@ -2,7 +2,7 @@
 
 **Vista previa desde el código fuente, no validación de la aplicación instalada.**
 RaspFan es real; Atlas y Nova siguen siendo simulados. Este cambio no incluye
-servos, un panel nuevo, instalador ni descubrimiento automático.
+un panel nuevo, instalador ni descubrimiento automático. Consulta la [guía de servos](servo-move.md).
 
 ## Ejecuta desde la raíz del repositorio
 
@@ -13,7 +13,7 @@ normal de Windows. Mantén la comprobación estricta de claves; no copies claves
 privadas, omitas verificaciones ni uses otro archivo de confianza del sandbox.
 
 Copia solo `src/odessy/devices/raspfan_controller.py` a
-`/home/JFan/.odessy-raspfan-v1/controller.py`. Crea el directorio solo si no existe;
+`/home/JFan/.odessy-raspfan-servo-v1/controller.py`. Crea el directorio solo si no existe;
 si existe, comprueba su propietario antes de reemplazar contenido. No ejecutes ni
 importes los proyectos antiguos: pueden activar GPIO durante la inicialización.
 El controlador usa solo la biblioteca estándar y se ejecuta por separado.
@@ -90,3 +90,8 @@ No se construye un instalador ni se añaden dependencias. Una versión publicada
 sigue necesitando [verificación instalada](../../release-verification.md).
 
 [English](../../devices/raspfan.md) · [简体中文](../../zh-CN/devices/raspfan.md)
+
+
+[Servo movement / 舵机运动 / Movimiento del servo](servo-move.md): explicit simulation and supervised hardware acceptance.
+
+El nuevo directorio necesita también `servo_plan.py` y `servo_controller.py` de `src/odessy/devices/`. Conserva el directorio anterior; consulta la [preparación supervisada](servo-move.md).

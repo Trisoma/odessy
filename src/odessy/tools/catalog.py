@@ -46,6 +46,7 @@ MEMORY_TOOLS = frozenset({"memory.propose"})
 BUILTIN_TOOLS = frozenset({
     "device.status",
     "device.image",
+    "servo.move",
     "ssh.run",
     "time.now",
     "user.ask",

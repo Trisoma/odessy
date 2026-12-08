@@ -1,7 +1,7 @@
 # Ask RaspFan for status and one photo
 
 **Source preview; not an installed-app qualification.** RaspFan is a real device.
-Atlas and Nova remain simulated. This slice has no servo operations, new panel,
+Atlas and Nova remain simulated. Servo setup is documented [separately](servo-move.md). This slice has no new panel,
 provider dependency, installer change, or automatic device discovery.
 
 ## Run from the repository root
@@ -14,16 +14,16 @@ already trusted key. Never disable strict host checking, copy private keys, or
 substitute a sandbox trust file. The service uses that registered connection,
 rechecks trust, then pins the endpoint and selected public host key.
 
-Stage only `src/odessy/devices/raspfan_controller.py` as
-`/home/JFan/.odessy-raspfan-v1/controller.py`. Create that directory only if it
+Stage `src/odessy/devices/raspfan_controller.py` as
+`/home/JFan/.odessy-raspfan-servo-v1/controller.py`. Create that directory only if it
 does not exist; if it exists, check who owns its contents before replacing them.
 The controller is a standalone standard-library Python program, not a second repo.
 Do not run or import older Pi scripts: they can move GPIO pins during initialization.
 
 ```powershell
-ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no JFan@RaspFan 'test ! -e /home/JFan/.odessy-raspfan-v1 && mkdir -m 700 /home/JFan/.odessy-raspfan-v1'
+ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no JFan@RaspFan 'test ! -e /home/JFan/.odessy-raspfan-servo-v1 && mkdir -m 700 /home/JFan/.odessy-raspfan-servo-v1'
 # Continue only if the new directory was created successfully.
-scp -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no src/odessy/devices/raspfan_controller.py JFan@RaspFan:/home/JFan/.odessy-raspfan-v1/controller.py
+scp -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no src/odessy/devices/raspfan_controller.py JFan@RaspFan:/home/JFan/.odessy-raspfan-servo-v1/controller.py
 ```
 
 Start the loopback-only source service with isolated state. It never logs the token:
@@ -79,7 +79,7 @@ repeatable acceptance; it is not live-model target-selection evidence.
 Controller v1 accepts a bounded typed JSON request with `version`,
 `operation_id`, fixed `operation`, wall-clock `deadline` and empty `arguments`.
 It emits a ready handshake before receiving the approved operation, then a typed
-result with the same version/ID/operation. There is no shell text, servo operation,
+result with the same version/ID/operation. There is no shell text,
 remote filename or laptop path in the request. A capture uses one temporary Pi
 file and deletes it after returning the bytes. The laptop validates the PNG and
 stores it transactionally with its existing session/job reference. Limits remain
@@ -112,3 +112,8 @@ needs [same-candidate installed verification](../release-verification.md); the
 source preview does not prove that an installed app contains this change.
 
 [简体中文](../zh-CN/devices/raspfan.md) · [Español](../es/devices/raspfan.md)
+
+
+[Servo movement / 舵机运动 / Movimiento del servo](servo-move.md): explicit simulation and supervised hardware acceptance.
+
+The dedicated controller directory also needs `servo_plan.py` and `servo_controller.py` from `src/odessy/devices/`. Preserve the previous controller directory; see [supervised setup](servo-move.md).

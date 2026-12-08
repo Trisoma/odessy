@@ -46,6 +46,12 @@ COLLABORATION_SCHEMAS: dict[str, dict[str, Any]] = {
 }
 
 DEVICE_SCHEMAS: dict[str, dict[str, Any]] = {
+    "servo.move": {"properties": {"device_id": {"type": "string"}, "moves": {
+        "type": "array", "minItems": 1, "maxItems": 12, "items": {"type": "object",
+        "properties": {"direction": {"type": "string", "enum": ["left", "right", "up", "down"]},
+        "steps": {"type": "integer", "minimum": 1, "maximum": 20}},
+        "required": ["direction", "steps"], "additionalProperties": False}}},
+        "required": ["device_id", "moves"]},
     "device.image": {"properties": {"device_id": {"type": "string"}}, "required": ["device_id"]},
     "device.status": {"properties": {"device_id": {"type": "string"}}, "required": ["device_id"]},
 }
@@ -454,7 +460,10 @@ def _validate_argument_type(
         if not isinstance(argument_value, bool):
             raise ValueError(f"{tool_name}.{argument_name} must be a boolean")
     elif expected_type == "array":
-        if not isinstance(argument_value, list) or not all(isinstance(item, str) for item in argument_value):
+        if tool_name == "servo.move" and argument_name == "moves":
+            from odessy.devices.servo_plan import validate_moves
+            validate_moves(argument_value)
+        elif not isinstance(argument_value, list) or not all(isinstance(item, str) for item in argument_value):
             raise ValueError(f"{tool_name}.{argument_name} must be an array of strings")
     elif expected_type == "number":
         if not isinstance(argument_value, (int, float)) or isinstance(argument_value, bool):
