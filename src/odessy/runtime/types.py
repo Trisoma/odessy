@@ -55,9 +55,17 @@ class ConversationContext:
     This carries *speech history only*. Prior approvals, tool-call identifiers, and
     tool observations belong to the turn that produced them and are never replayed
     from here.
+
+    ``cache_prefix_end`` is how many of the leading rendered messages a later turn of
+    the same conversation renders identically: reference memory and replies, but not
+    this turn's retrieved excerpts, which answer one question and then go away. A
+    model adapter may put a provider cache breakpoint there so the next turn reads
+    that prefix instead of paying to ingest it again. ``0`` means "no stable prefix",
+    which is what every caller that does not track one leaves it as.
     """
 
     turns: tuple[ConversationTurn, ...] = ()
+    cache_prefix_end: int = 0
 
 
 def conversation_messages(context: ConversationContext | None) -> list[dict[str, str]]:

@@ -188,12 +188,14 @@ def test_settings_are_read_from_the_environment() -> None:
 # --- conversation caching (Claude) -----------------------------------------------------------
 
 
-def test_claude_caches_the_conversation_from_the_second_request() -> None:
+def test_claude_caches_the_conversation_from_the_first_request() -> None:
     model = _Claude([_tool("t1"), _text("done")])
     request = model.propose("task")
     model.respond_to_observation("task", ToolObservation(request, {"status": "ok"}))
     first, second = model.params
-    assert "cache_control" not in json.dumps(first["messages"])
+    # The first request caches the question it just asked, so this tool follow-up reads
+    # it instead of paying to ingest it again.
+    assert first["messages"][-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
     last_block = second["messages"][-1]["content"][-1]
     assert last_block["cache_control"] == {"type": "ephemeral"}
     assert json.dumps(second).count("cache_control") == 3  # tools, system, last message

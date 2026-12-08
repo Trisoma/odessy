@@ -44,14 +44,17 @@ class ConversationRecorder:
     """One live session's write path into its durable conversation."""
 
     def __init__(self, service: ConversationService, conversation_id: str, *,
-                 session_id: str | None = None, clock=utc_now):
+                 session_id: str | None = None, clock=utc_now,
+                 on_settle: Callable[[str, str], None] | None = None):
         self.service = service
         self.store: ConversationStore = service.store
         self.conversation_id = conversation_id
         self.session_id = session_id
         self.clock = clock
+        self.on_settle = on_settle
         self.turn_id: str | None = None
         self._delta = 0
+        self._turn_user_text = ''
 
     # -- turn boundary ---------------------------------------------------
 
@@ -59,8 +62,10 @@ class ConversationRecorder:
         """Durably record the admitted user message; raise if it was not saved."""
         self.turn_id = uuid.uuid4().hex
         self._delta = 0
+        public_user = _public_text(text)
+        self._turn_user_text = public_user
         self.store.append(self.conversation_id, event_id=f'{self.turn_id}:user',
-                          kind='user', payload={'text': _public_text(text)},
+                          kind='user', payload={'text': public_user},
                           created_at=self.clock())
         return self.turn_id
 
@@ -103,9 +108,15 @@ class ConversationRecorder:
     def settle(self, text: str) -> None:
         if self.turn_id is None:
             raise RuntimeError('No admitted turn to settle')
+        public_assistant = _public_text(text)
         self.store.append(self.conversation_id, event_id=f'{self.turn_id}:assistant',
-                          kind='assistant', payload={'text': _public_text(text)},
+                          kind='assistant', payload={'text': public_assistant},
                           created_at=self.clock())
+        if self.on_settle is not None:
+            try:
+                self.on_settle(self._turn_user_text, public_assistant)
+            except Exception:
+                pass  # post-settle hooks (e.g. memory extraction) are best-effort
 
     def interrupted(self, reason: str, partial: str = '') -> None:
         if self.turn_id is None:

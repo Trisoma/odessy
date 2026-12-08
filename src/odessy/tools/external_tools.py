@@ -80,6 +80,42 @@ class ServerConfigError(ValueError):
     """The servers file is malformed. Raised with the file and server named."""
 
 
+@asynccontextmanager
+async def _owned_streamable_http(url: str, headers: Mapping[str, str]) -> AsyncIterator[Any]:
+    """Open a Streamable HTTP transport with a dedicated httpx client closed on exit."""
+    import httpx2
+    from mcp.client.streamable_http import streamable_http_client
+
+    async with httpx2.AsyncClient(headers=dict(headers)) as http_client:
+        async with streamable_http_client(url, http_client=http_client) as transport:
+            yield transport
+
+
+_SESSION_EXPIRED_MARKERS = (
+    "session not found",
+    "unknown or expired mcp session",
+    "missing or invalid mcp session",
+    "invalid mcp session",
+    "session expired",
+    "mcp-session-id",
+)
+
+
+def _is_session_expired_error(error: BaseException) -> bool:
+    """True when an MCP error indicates the remote stateful session is no longer valid."""
+    parts = [str(error)]
+    inner = getattr(error, "error", None)
+    if inner is not None:
+        message = getattr(inner, "message", None)
+        if isinstance(message, str):
+            parts.append(message)
+        code = getattr(inner, "code", None)
+        if code == 404:
+            return True
+    haystack = " ".join(parts).lower()
+    return any(marker in haystack for marker in _SESSION_EXPIRED_MARKERS)
+
+
 @dataclass(frozen=True)
 class ServerConfig:
     name: str
@@ -120,11 +156,10 @@ class ServerConfig:
             if not resolved:
                 return self.url
             # The credential rides an authenticated client, not the URL, so it
-            # cannot leak into logs, error text or a redirect target.
-            import httpx2
-            from mcp.client.streamable_http import streamable_http_client
-
-            return streamable_http_client(self.url, http_client=httpx2.AsyncClient(headers=resolved))
+            # cannot leak into logs, error text or a redirect target. Wrap the
+            # client in an async context manager so it is always closed on exit.
+            assert self.url is not None
+            return _owned_streamable_http(self.url, resolved)
         from mcp.client.stdio import StdioServerParameters
 
         source = os.environ if environ is None else environ
@@ -148,6 +183,18 @@ class NamespacedServer:
     #: Private per-server credentials captured before a gateway scrubs its environment.
     #: Existing callers retain normal environment resolution when this is None.
     environ: Mapping[str, str] | None = field(default=None, compare=False, repr=False)
+    #: Optional process-lifetime ``PersistentSessions`` owner for ``session_mode="persistent"``.
+    persistent_sessions: Any | None = field(default=None, compare=False, repr=False)
+    #: Cached discovery result reused across stateless calls to avoid redundant probes.
+    _discover_cache: dict[str, Any] = field(default_factory=dict, init=False, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.persistent_sessions is None and self.config.session_mode == "persistent":
+            from odessy.tools.persistent_sessions import current_persistent_sessions
+
+            ambient = current_persistent_sessions()
+            if ambient is not None:
+                object.__setattr__(self, "persistent_sessions", ambient)
 
     @property
     def prefix(self) -> str:
@@ -161,10 +208,24 @@ class NamespacedServer:
 
         from odessy.tools.mcp_client import ClientOptions
 
-        return ClientOptions(mode=self.config.protocol_mode)
+        cache = getattr(self, "_discover_cache", None)
+        prior = cache.get("prior_discover") if isinstance(cache, dict) and not self._pooled else None
+        return ClientOptions(mode=self.config.protocol_mode, prior_discover=prior)
+
+    def _persistent_owner(self) -> Any | None:
+        if self.config.session_mode != "persistent":
+            return None
+        explicit = getattr(self, "persistent_sessions", None)
+        if explicit is not None:
+            return explicit
+        from odessy.tools.persistent_sessions import current_persistent_sessions
+
+        return current_persistent_sessions()
 
     @property
     def _pooled(self) -> bool:
+        if self._persistent_owner() is not None:
+            return True
         if self.sessions is None:
             return False
         mode = self.config.session_mode
@@ -174,12 +235,21 @@ class NamespacedServer:
             return self.config.transport == "stdio"
         if mode == "stateless":
             return False
-        return True  # per-run and persistent both use the kept-session path
+        return True  # per-run and persistent fallback both use the kept-session path
 
     @asynccontextmanager
     async def session(self) -> AsyncIterator[Any]:
-        """A connected ``mcp.Client``: the run's kept session, or a fresh one."""
+        """A connected ``mcp.Client``: persistent, per-run pooled, or stateless."""
 
+        persistent = self._persistent_owner()
+        if persistent is not None:
+            yield await persistent.client(
+                self.config,
+                self.connection,
+                environ=self.environ,
+                options=self._client_options(),
+            )
+            return
         if self._pooled:
             assert self.sessions is not None
             yield await self.sessions.client(
@@ -191,6 +261,15 @@ class NamespacedServer:
         from odessy.tools.mcp_client import build_client
 
         async with build_client(self.connection(), self._client_options()) as client:
+            cache = getattr(self, "_discover_cache", None)
+            if isinstance(cache, dict) and cache.get("prior_discover") is None:
+                discovered = (
+                    getattr(client, "discover_result", None)
+                    or getattr(client, "_discover_result", None)
+                    or getattr(client, "prior_discover", None)
+                )
+                if discovered is not None:
+                    cache["prior_discover"] = discovered
             yield client
 
     async def list_tools(self) -> list[Any]:
@@ -234,8 +313,11 @@ class NamespacedServer:
             await self._discard_session()
             raise
         except MCPError as error:
-            # An error answer: the session itself is fine.
+            # Application-level MCP errors keep the session alive, unless the remote
+            # server reports that our stateful session expired or no longer exists.
             error_type = error.__class__.__name__
+            if _is_session_expired_error(error):
+                await self._discard_session()
             raise
         except Exception as error:
             error_type = error.__class__.__name__
@@ -253,6 +335,10 @@ class NamespacedServer:
                 )
 
     async def _discard_session(self) -> None:
+        persistent = self._persistent_owner()
+        if persistent is not None:
+            await persistent.revoke(self.config)
+            return
         if self._pooled:
             assert self.sessions is not None
             await self.sessions.discard(self.config.name, fingerprint=connection_fingerprint(self.config))
@@ -573,6 +659,8 @@ async def discover_tools(
     *,
     limit: int,
     list_tools: Any = None,
+    sessions: ExternalSessions | None = None,
+    persistent_sessions: Any | None = None,
 ) -> tuple[list[ExternalTool], list[ServerConfig], list[str]]:
     """List every configured server's tools.
 
@@ -581,7 +669,14 @@ async def discover_tools(
     without affecting the others or the built-in tools.
     """
 
-    lister = list_tools or _list_tools
+    async def _pooled_list_tools(server: ServerConfig) -> list[Any]:
+        return await NamespacedServer(
+            server, sessions=sessions, persistent_sessions=persistent_sessions,
+        ).list_tools()
+
+    lister = list_tools or (
+        _pooled_list_tools if (sessions is not None or persistent_sessions is not None) else _list_tools
+    )
     tools: list[ExternalTool] = []
     reachable: list[ServerConfig] = []
     problems: list[str] = []

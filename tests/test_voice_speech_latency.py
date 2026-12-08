@@ -103,7 +103,7 @@ def test_streamed_desktop_reply_buffers_audio_on_one_native_stream_and_stops(tmp
         speaking = asyncio.Event()
         synthesis_ahead = threading.Event()
         unblocked = threading.Event()
-        written, opened = [], []
+        written, opened, aborted = [], [], []
         loop = asyncio.get_running_loop()
         ready = threading.Event()
         block_playback = False
@@ -128,9 +128,9 @@ def test_streamed_desktop_reply_buffers_audio_on_one_native_stream_and_stops(tmp
                     assert synthesis_ahead.wait(3), 'The next phrase did not synthesize during playback'
                     ready.set()
                     loop.call_soon_threadsafe(speaking.set)
-                    assert unblocked.wait(3), 'Stop did not abort playback'
+                    assert unblocked.wait(3), 'The test did not release the native write'
             def abort(self):
-                unblocked.set()
+                aborted.append(self)
             def close(self):
                 pass
             def stop(self):
@@ -152,7 +152,11 @@ def test_streamed_desktop_reply_buffers_audio_on_one_native_stream_and_stops(tmp
             if stop:
                 await asyncio.wait_for(speaking.wait(), 5)
                 assert ready.is_set()
-                await voice.stop_playback(controller)
+                try:
+                    await voice.stop_playback(controller)
+                    assert not aborted
+                finally:
+                    unblocked.set()
             return SimpleNamespace(final_text=text)
 
         try:
@@ -160,6 +164,7 @@ def test_streamed_desktop_reply_buffers_audio_on_one_native_stream_and_stops(tmp
             text = '1. 2. 3. 4. 5. 6. 7. 8. 9.'
             result = await asyncio.wait_for(voice.run_spoken(controller, lambda: reply(text, stop=True)), 6)
             assert result.final_text == text and written == [1]
+            assert aborted == opened
             assert not voice.busy and not list(tmp_path.glob('*.wav'))
             block_playback = False
             await voice.run_spoken(controller, lambda: reply('2. 3. 4.'))

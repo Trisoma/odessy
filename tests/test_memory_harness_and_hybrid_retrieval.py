@@ -102,3 +102,21 @@ def test_hybrid_retrieval_falls_back_cleanly_without_embedding_provider(tmp_path
     ranked = memory.select_for_query(project_id, 'Kubernetes')
     assert ranked[0]['id'] == k8s['id']
     store.close()
+
+
+def test_hybrid_retrieval_preserves_existing_semantic_candidate_conflicts(tmp_path):
+    existing = 'Use yarn for frontend packages.'
+    proposed = 'Switch JS package manager to pnpm.'
+    provider = _FakeEmbeddingProvider({existing: [1.0, 0.0, 0.0], proposed: [0.95, 0.1, 0.0]})
+    store, project_id, cid, _memory, _context = _setup(tmp_path)
+    try:
+        memory = MemoryService(
+            store, embedding_provider=provider,
+            embedding_fn=lambda text: provider.embed([text])[0],
+        )
+        fact = memory.create(project_id, existing, kind='preference')
+        candidate = memory.propose(project_id, proposed, kind='preference', conversation_id=cid)
+        assert candidate['conflict_with'] == fact['id']
+        assert memory.select_for_query(project_id, proposed)[0]['id'] == fact['id']
+    finally:
+        store.close()

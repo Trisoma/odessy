@@ -1,6 +1,8 @@
 """Tests for global user memory scope, kind-aware ranking, last_used_at, and task TTL."""
 from __future__ import annotations
 
+import pytest
+
 from odessy.application.context.schema import EXTENSION_VERSION, migrate_extensions
 from odessy.application.conversations.store import ConversationStore
 from odessy.application.memory.service import MemoryService
@@ -82,3 +84,49 @@ def test_schema_version_is_4_and_global_crud_works(tmp_path):
     memory.delete(None, created['id'], expected_revision=1, scope='global')
     assert memory.list(None, scope='global') == []
     store.close()
+
+
+@pytest.mark.parametrize('scope', ['project', 'global'])
+@pytest.mark.parametrize('detection', ['topic', 'embedding'])
+def test_scoped_conflict_detection_preserves_candidate_ttl(tmp_path, scope, detection):
+    store, p1, p2, _memory = _setup(tmp_path)
+    if detection == 'topic':
+        original = '默认部署环境是 staging-eu'
+        replacement = '默认部署环境是 prod-us'
+        embedding_fn = None
+    else:
+        original = 'Use yarn for frontend packages.'
+        replacement = 'Switch JS package manager to pnpm.'
+        vectors = {original: [1.0, 0.0], replacement: [0.95, 0.1]}
+        embedding_fn = vectors.get
+    memory = MemoryService(store, embedding_fn=embedding_fn)
+    project_id = p1 if scope == 'project' else None
+    other_id = None if scope == 'project' else p1
+    other_scope = 'global' if scope == 'project' else 'project'
+    expires_at = '2030-01-01T00:00:00+00:00'
+    try:
+        memory.create(other_id, original, kind='task', scope=other_scope)
+        memory.create(p2, original, kind='task')
+        isolated = memory.propose(
+            project_id, replacement, kind='task', scope=scope, expires_at=expires_at)
+        assert isolated['conflict_with'] is None
+        memory.reject(project_id, isolated['id'], scope=scope)
+
+        fact = memory.create(project_id, original, kind='task', scope=scope)
+        candidate = memory.propose(
+            project_id, replacement, kind='task', scope=scope, expires_at=expires_at)
+        assert candidate['conflict_with'] == fact['id']
+        assert candidate['project_id'] == project_id
+        assert candidate['scope'] == scope
+        assert candidate['expires_at'] == expires_at
+
+        approved = memory.approve(project_id, candidate['id'], mode='replace', scope=scope)
+        assert approved['fact']['id'] == fact['id']
+        assert approved['fact']['text'] == replacement
+        assert approved['fact']['scope'] == scope
+        assert approved['fact']['expires_at'] == expires_at
+        assert len(memory.list(project_id, scope=scope)) == 1
+        assert len(memory.list(other_id, scope=other_scope)) == 1
+        assert len(memory.list(p2)) == 1
+    finally:
+        store.close()
