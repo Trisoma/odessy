@@ -54,6 +54,8 @@ class PersistentComposition:
             session_conversation=lambda sid: self.dependencies.find_session(sid)._conversation_id,
             service_instance_id=self.dependencies.service_instance_id)
         self.context_provider = self.wave2.context
+        from .context.harness_memory import HarnessMemoryInjector
+        self.harness_memory = HarnessMemoryInjector(self.wave2.context)
         from .memory.extractor import TurnMemoryExtractor
         self.memory_extractor = TurnMemoryExtractor(self.wave2.memory)
         for registrar in self.wave2.registrars:
@@ -286,6 +288,9 @@ class PersistentComposition:
 
         controller._delegation_brief = memory_brief_provider(
             self.wave2.memory, delegation_project)
+        if getattr(controller, 'engine', 'legacy') != 'legacy':
+            from .context.harness_memory import wrap_harness_runtime
+            wrap_harness_runtime(getattr(controller, 'runtime', None), self.harness_memory, cid)
         return controller
 
     @staticmethod

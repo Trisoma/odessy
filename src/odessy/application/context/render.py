@@ -26,10 +26,19 @@ def _joined(chunks):
 
 
 def stable_text(prepared):
-    """Frozen summary and approved facts: the same bytes until the next compaction."""
+    """Frozen summary and approved facts: the same bytes until the next compaction.
+
+    Facts are emitted in canonical ``(id, text)`` order rather than per-turn query
+    relevance order so changing the user's question does not reshuffle the leading
+    message and bust the provider's prompt cache.
+    """
 
     chunks = [SUMMARY_LABEL + prepared.summary] if prepared.summary else []
-    chunks.extend(FACT_LABEL + fact['text'] for fact in prepared.facts)
+    ordered_facts = sorted(
+        prepared.facts,
+        key=lambda fact: (str(fact.get('id') or ''), str(fact.get('text') or '')),
+    )
+    chunks.extend(FACT_LABEL + fact['text'] for fact in ordered_facts)
     return _joined(chunks)
 
 
