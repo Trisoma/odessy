@@ -97,6 +97,7 @@ _SESSION_EXPIRED_MARKERS = (
     "missing or invalid mcp session",
     "invalid mcp session",
     "session expired",
+    "session terminated",
     "mcp-session-id",
 )
 

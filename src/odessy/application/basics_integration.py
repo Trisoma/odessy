@@ -54,6 +54,10 @@ class PersistentComposition:
             session_conversation=lambda sid: self.dependencies.find_session(sid)._conversation_id,
             service_instance_id=self.dependencies.service_instance_id)
         self.context_provider = self.wave2.context
+        from .context.harness_memory import HarnessMemoryInjector
+        self.harness_memory = HarnessMemoryInjector(self.wave2.context)
+        from .memory.extractor import TurnMemoryExtractor
+        self.memory_extractor = TurnMemoryExtractor(self.wave2.memory)
         for registrar in self.wave2.registrars:
             registrar(app, self.dependencies)
         from .checkpoints.service import CheckpointService
@@ -236,8 +240,22 @@ class PersistentComposition:
             record['conversation_id'] = cid
             controller._persist()
         controller._conversation_id = cid
-        controller._conversation_recorder = ConversationRecorder(self.service, cid,
-                                                                 session_id=controller.id)
+        def _on_turn_settled(user_text, assistant_text, controller=controller):
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            tasks = getattr(controller, '_background_memory_tasks', None)
+            if tasks is None:
+                tasks = set()
+                controller._background_memory_tasks = tasks
+            task = loop.create_task(
+                self.extract_turn_memory(controller, user_text, assistant_text))
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+
+        controller._conversation_recorder = ConversationRecorder(
+            self.service, cid, session_id=controller.id, on_settle=_on_turn_settled)
         # Execution breakpoints are attached per live session. The context callback
         # supplies turn/tool/workspace facts from the controller without coupling the
         # runtime loop to this module; a store failure is swallowed by the hook.
@@ -270,6 +288,9 @@ class PersistentComposition:
 
         controller._delegation_brief = memory_brief_provider(
             self.wave2.memory, delegation_project)
+        if getattr(controller, 'engine', 'legacy') != 'legacy':
+            from .context.harness_memory import wrap_harness_runtime
+            wrap_harness_runtime(getattr(controller, 'runtime', None), self.harness_memory, cid)
         return controller
 
     @staticmethod
@@ -466,3 +487,12 @@ class PersistentComposition:
         except BaseException:
             await controller.close()
             raise
+
+    async def extract_turn_memory(self, controller, user_text, assistant_text=''):
+        """Best-effort post-turn memory candidate extraction with SSE notification."""
+        extractor = getattr(self, 'memory_extractor', None)
+        if extractor is None:
+            return []
+        from .memory.extractor import extract_and_emit_turn_memory
+        return await extract_and_emit_turn_memory(
+            extractor, self.service.store, controller, user_text, assistant_text)
