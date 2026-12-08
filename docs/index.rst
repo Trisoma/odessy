@@ -35,6 +35,7 @@ you need it.
     :caption: UI & Desktop
 
     ui/index
+    devices/raspfan
 
 .. toctree::
     :maxdepth: 2
@@ -58,4 +59,6 @@ you need it.
     :hidden:
     :caption: Project Links
 
+    zh-CN/devices/raspfan
+    es/devices/raspfan
     GitHub <https://github.com/Trisoma/odessy>

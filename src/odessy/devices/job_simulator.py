@@ -22,11 +22,12 @@ class SimulatedDevice:
     alias: str
     generation: int = 1
     connected: bool = True
+    names: tuple[str, ...] = ()
 
 
 class SimulatedDeviceTransport:
     def __init__(self):
-        self.devices = {d.id: d for d in (SimulatedDevice('sim-atlas-001', 'atlas'),
+        self.devices = {d.id: d for d in (SimulatedDevice('sim-atlas-001', 'atlas', names=('Pi', 'Raspberry Pi')),
                                          SimulatedDevice('sim-nova-002', 'nova'))}
         self.dispatched: list[DeviceJob] = []
         self.cancel_requests: list[DeviceJob] = []
@@ -54,10 +55,17 @@ class SimulatedDeviceTransport:
             raise ConnectionError('Simulated cancellation send failed')
         self.cancel_requests.append(job)
 
+    def status_result(self, job):
+        if job.device_id == 'local-laptop':
+            import platform
+            return {'connected': True, 'health': 'ok', 'simulated': False,
+                    'hostname': platform.node(), 'system': platform.system()}
+        return {'connected': True, 'health': 'ok', 'simulated': True}
+
     def complete(self, job, *, image=False):
         return self.service.report(job.device_id, DeviceReport(
             job.id, job.session_id, job.device_id, job.generation, 'completed',
-            result={'connected': True, 'health': 'ok', 'simulated': True}, image=fixture_png() if image or job.operation == 'device.image' else None,
+            result=self.status_result(job), image=fixture_png() if image or job.operation == 'device.image' else None,
             display_name='../../device-supplied-name.png'))
 
     def confirm_cancel(self, job):

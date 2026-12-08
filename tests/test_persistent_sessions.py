@@ -151,3 +151,51 @@ def test_credential_fingerprint_ignores_unlisted_and_never_leaks() -> None:
 
     no_creds = _config(headers={})
     assert credential_fingerprint(no_creds, {"A": "1"}) == credential_fingerprint(no_creds, {"A": "2"})
+
+
+def test_namespaced_server_routes_persistent_mode_to_persistent_sessions(monkeypatch) -> None:
+    from contextlib import asynccontextmanager
+
+    import odessy.tools.mcp_client as factory
+    from odessy.tools.external_tools import ExternalSessions, NamespacedServer
+    from odessy.tools.persistent_sessions import current_persistent_sessions, persistent_sessions_scope
+
+    opened: list[int] = []
+
+    @asynccontextmanager
+    async def fake_client(conn, options):
+        opened.append(1)
+
+        class _Client:
+            async def list_tools(self):
+                return []
+
+        yield _Client()
+
+    monkeypatch.setattr(factory, "build_client", fake_client)
+
+    async def scenario():
+        owner = PersistentSessions()
+        persistent_cfg = _config(session_mode="persistent")
+        stateless_cfg = _config(name="stateless_srv", session_mode="stateless")
+
+        assert current_persistent_sessions() is None
+        with persistent_sessions_scope(owner):
+            assert current_persistent_sessions() is owner
+            # Run 1
+            async with ExternalSessions() as run1:
+                await NamespacedServer(persistent_cfg, sessions=run1, environ={"NOTES_TOKEN": "t1"}).list_tools()
+                await NamespacedServer(stateless_cfg, sessions=run1, environ={"NOTES_TOKEN": "t1"}).list_tools()
+            # Run 2: persistent server reuses its session across runs; stateless opens a fresh one.
+            async with ExternalSessions() as run2:
+                await NamespacedServer(persistent_cfg, sessions=run2, environ={"NOTES_TOKEN": "t1"}).list_tools()
+                await NamespacedServer(stateless_cfg, sessions=run2, environ={"NOTES_TOKEN": "t1"}).list_tools()
+            assert owner.active_sessions() == 1
+            await owner.revoke_all()
+            assert owner.active_sessions() == 0
+        assert current_persistent_sessions() is None
+        await owner.shutdown()
+
+    asyncio.run(scenario())
+    # 1 connection for persistent_cfg (reused across both runs) + 2 connections for stateless_cfg.
+    assert len(opened) == 3

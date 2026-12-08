@@ -17,7 +17,8 @@ async def test_slow_audio_startup_does_not_block_typed_requests(tmp_path, compon
     entered, release = threading.Event(), threading.Event()
     def slow(value):
         entered.set()
-        release.wait(1)
+        # Hold startup until the typed turn finishes; the timeout only bounds cleanup.
+        assert release.wait(10), 'test did not release audio startup'
         return value
     if component == 'wake':
         rig.adapter.wake_factory = lambda: slow(FakeWake())
@@ -31,8 +32,9 @@ async def test_slow_audio_startup_does_not_block_typed_requests(tmp_path, compon
         await wait_until(entered.is_set)
         assert not startup.done(), 'audio loading blocked the event loop until it finished'
         assert await console.submit_text('hello while audio loads')
-        await asyncio.wait_for(console.wait_idle(), .25)
+        await asyncio.wait_for(console.wait_idle(), 5)
         assert len(seen) == 1
+        assert not startup.done(), 'typed request waited for audio startup'
         assert not release.is_set()
     finally:
         release.set()

@@ -1,13 +1,10 @@
-"""Optional external Piper CLI: plain text in, validated WAV out; no library import.
-
-The user selects a trusted Piper executable (or its Python interpreter) and an
-existing ONNX/JSON pair. This adapter never downloads or installs an engine.
-"""
+"""Synthesize validated WAV files using an isolated Piper process."""
 from __future__ import annotations
 
 import json
 import os
 from pathlib import Path
+import queue
 import signal
 import subprocess
 import tempfile
@@ -25,18 +22,63 @@ class PiperTTS:
         self._lock = threading.Lock()
         self._operation = threading.Lock()
         self._process = None
+        self._working = False
+        self._use_worker = Path(executable).stem.lower().startswith('python')
         self._generation = 0
         self._closed = False
 
     def _command(self, model, output):
-        executable = str(Path(self.executable).expanduser())
-        command = [executable]
-        if Path(executable).stem.lower().startswith('python'):
-            # stdin is UTF-8 bytes. Windows redirected Python stdin otherwise
-            # uses the active locale, corrupting normal punctuation/accented text.
-            # -I ignores PYTHONUTF8, so set the interpreter option explicitly.
-            command += ['-I', '-B', '-X', 'utf8', '-m', 'piper']
-        return command + ['--model', str(model), '--output_file', str(output)]
+        return [str(Path(self.executable).expanduser()), '--model', str(model),
+                '--output_file', str(output)]
+
+    def _worker_command(self, model):
+        script = Path(__file__).with_name('piper_worker.py').resolve()
+        return [str(Path(self.executable).expanduser()), '-I', '-B', '-X', 'utf8',
+                str(script), str(model)]
+
+    def _start(self, model, output):
+        return subprocess.Popen(
+            self._worker_command(model) if self._use_worker else self._command(model, output),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE if self._use_worker else subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            **({'creationflags': subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
+               if os.name == 'nt' else {'start_new_session': True}),
+        )
+
+    def _request(self, process, text, output):
+        # A child can stall before reading or acknowledging a request. The deadline
+        # covers both pipe operations, and killing the worker releases a blocked pipe.
+        completion = queue.Queue(maxsize=1)
+        payload = json.dumps([text, str(output.resolve())]).encode('ascii') + b'\n'
+
+        def exchange():
+            try:
+                process.stdin.write(payload)
+                process.stdin.flush()
+                completion.put(process.stdout.read(1) == b'1')
+            except (OSError, ValueError):
+                completion.put(False)
+
+        thread = threading.Thread(target=exchange, daemon=True)
+        thread.start()
+        try:
+            ok = completion.get(timeout=self.timeout)
+        except queue.Empty:
+            self._terminate(process)
+            raise TimeoutError('Piper synthesis timed out') from None
+        finally:
+            thread.join(timeout=5)
+        if not ok:
+            raise RuntimeError('Piper failed or was stopped; check the executable, model and dependencies')
+
+    def _reap(self, process):
+        if process.poll() is None:
+            self._terminate(process)
+        process.wait(timeout=5)
+        if self._use_worker:
+            process.stdin.close()
+            process.stdout.close()
 
     def synthesize(self, text: str, output_path: Path) -> TTSResult:
         output_path = Path(output_path)
@@ -62,19 +104,24 @@ class PiperTTS:
             with self._operation, tempfile.TemporaryDirectory(prefix='odessy-piper-', dir=output_path.parent) as folder:
                 temporary = Path(folder) / 'speech.wav'
                 with self._lock:
+                    if self._process is not None and self._process.poll() is not None:
+                        self._reap(self._process)
+                        self._process = None
                     if self._closed or generation != self._generation:
                         raise RuntimeError('Piper synthesis was stopped')
-                    process = subprocess.Popen(
-                        self._command(model, temporary), stdin=subprocess.PIPE,
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                        **({'creationflags': subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
-                           if os.name == 'nt' else {'start_new_session': True}),
-                    )
-                    self._process = process
+                    process = self._process
+                    if process is None:
+                        process = self._process = self._start(model, temporary)
+                    self._working = True
+                completed = False
                 try:
-                    process.communicate((' '.join(text.splitlines()) + '\n').encode('utf-8'), timeout=self.timeout)
-                    if process.returncode != 0:
-                        raise RuntimeError('Piper failed or was stopped; check the executable, model and dependencies')
+                    text = ' '.join(text.splitlines())
+                    if self._use_worker:
+                        self._request(process, text, temporary)
+                    else:
+                        process.communicate((text + '\n').encode('utf-8'), timeout=self.timeout)
+                        if process.returncode != 0:
+                            raise RuntimeError('Piper failed or was stopped; check the executable, model and dependencies')
                     if not temporary.is_file() or temporary.stat().st_size > 32 * 1024 * 1024:
                         raise ValueError('Piper output is missing or exceeds 32 MiB')
                     with wave.open(str(temporary), 'rb') as wav:
@@ -85,13 +132,16 @@ class PiperTTS:
                         if self._closed or generation != self._generation:
                             raise RuntimeError('Piper synthesis was stopped')
                         os.replace(temporary, output_path)
+                        completed = True
+                        self._working = False
                 finally:
-                    if process.poll() is None:
-                        self._terminate(process)
-                    process.wait(timeout=5)
-                    with self._lock:
-                        if self._process is process:
-                            self._process = None
+                    if not completed or not self._use_worker:
+                        try:
+                            self._reap(process)
+                        finally:
+                            with self._lock:
+                                self._process = None
+                                self._working = False
             return TTSResult(output_path, 'ok')
         except Exception as error:
             return TTSResult(output_path, 'failed', str(error))
@@ -99,7 +149,7 @@ class PiperTTS:
     def cancel(self):
         with self._lock:
             self._generation += 1
-            if self._process is not None and self._process.poll() is None:
+            if self._working and self._process is not None and self._process.poll() is None:
                 self._terminate(self._process)
 
     @staticmethod
@@ -124,4 +174,6 @@ class PiperTTS:
             self._closed = True
         self.cancel()
         with self._operation:
-            pass
+            if self._process is not None:
+                self._reap(self._process)
+                self._process = None

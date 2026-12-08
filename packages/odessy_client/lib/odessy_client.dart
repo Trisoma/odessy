@@ -7,6 +7,9 @@ import 'src/basics_client.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+import 'src/device_jobs.dart';
+export 'src/device_jobs.dart';
 
 import 'src/models.dart';
 import 'src/session_directory.dart';
@@ -349,6 +352,8 @@ class LocalApi
         PluginsApi,
         SessionDirectoryApi,
         WorkspaceInspectorApi,
+        DeviceJobsApi,
+        ConversationDeviceJobsApi,
         WorkspaceAttachmentApi,
         UsageHistoryApi,
         ProfileMetadataApi,
@@ -467,6 +472,98 @@ class LocalApi
   @override
   Future<WorkspaceTextFile> readWorkspaceFile(String sid, String path) =>
       _workspaceInspector.readWorkspaceFile(sid, path);
+
+  @override
+  Future<List<DeviceJob>> deviceJobs(String sessionId) async {
+    final response =
+        await _json('/v1/sessions/${devicePathId(sessionId)}/device-jobs');
+    final rows = response['jobs'];
+    if (rows is! List || rows.length > 1000)
+      throw const FormatException('Invalid device job list');
+    final jobs = rows
+        .map((row) => DeviceJob.fromJson(Map<String, dynamic>.from(row as Map)))
+        .toList();
+    if (jobs.any((job) => job.sessionId != sessionId))
+      throw const FormatException('Device job owner mismatch');
+    return List.unmodifiable(jobs);
+  }
+
+  @override
+  Future<List<DeviceJob>> conversationDeviceJobs(String conversationId) async {
+    final response = await _json(
+        '/v1/conversations/${devicePathId(conversationId)}/device-jobs');
+    final rows = response['jobs'];
+    if (rows is! List || rows.length > 1000)
+      throw const FormatException('Invalid device job list');
+    final jobs = rows
+        .map((row) => DeviceJob.fromJson(Map<String, dynamic>.from(row as Map)))
+        .toList();
+    if (jobs.any((job) => job.conversationId != conversationId))
+      throw const FormatException('Device conversation mismatch');
+    return List.unmodifiable(jobs);
+  }
+
+  @override
+  Future<Uint8List> conversationDeviceArtifact(
+      String conversationId, DeviceJob job) {
+    if (job.conversationId != conversationId)
+      throw const FormatException('Device conversation mismatch');
+    return _deviceArtifact(job,
+        '/v1/conversations/${devicePathId(conversationId)}/device-jobs/${devicePathId(job.id)}');
+  }
+
+  @override
+  Future<DeviceJob> deviceJob(String sessionId, String jobId) async {
+    final job = DeviceJob.fromJson(
+      await _json(
+        '/v1/sessions/${devicePathId(sessionId)}/device-jobs/${devicePathId(jobId)}',
+      ),
+    );
+    if (job.sessionId != sessionId || job.id != jobId) {
+      throw const FormatException('Device job identity mismatch');
+    }
+    return job;
+  }
+
+  @override
+  Future<Uint8List> deviceArtifact(DeviceJob job) => _deviceArtifact(job,
+      '/v1/sessions/${devicePathId(job.sessionId)}/device-jobs/${devicePathId(job.id)}');
+
+  Future<Uint8List> _deviceArtifact(DeviceJob job, String jobPath) async {
+    final artifact = job.artifact;
+    if (artifact == null ||
+        artifact.jobId != job.id ||
+        artifact.byteSize < 8 ||
+        artifact.byteSize > 256 * 1024 ||
+        job.state != 'completed') {
+      throw const FormatException('No image reference for this job');
+    }
+    final response = await _open(
+      '$jobPath/artifacts/${devicePathId(artifact.id)}',
+      'GET',
+    );
+    if (response.statusCode != 200 ||
+        response.headers.contentType?.mimeType != 'image/png' ||
+        (response.contentLength != -1 &&
+            response.contentLength != artifact.byteSize)) {
+      await response.drain<void>().timeout(const Duration(seconds: 12));
+      throw const FormatException('Invalid image response');
+    }
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in response.timeout(const Duration(seconds: 12))) {
+      if (bytes.length + chunk.length > artifact.byteSize) {
+        throw const FormatException('Image exceeds its bounded reference');
+      }
+      bytes.add(chunk);
+    }
+    final value = bytes.takeBytes();
+    const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+    if (value.length != artifact.byteSize ||
+        !List.generate(8, (i) => value[i] == signature[i]).every((v) => v)) {
+      throw const FormatException('Invalid PNG bytes');
+    }
+    return value;
+  }
 
   Future<HttpClientResponse> _open(
     String path,

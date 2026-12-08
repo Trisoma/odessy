@@ -14,10 +14,10 @@ from odessy.application.bootstrap import create_controller
 from .simulated import DeviceFixtureModel, SimulatedFleet
 
 
-def create_preview_app(state_dir: Path, token: str, *, fleet: SimulatedFleet):
+def create_preview_app(state_dir: Path, token: str, *, fleet: SimulatedFleet, desktop_voice=None):
     state_dir = Path(state_dir).resolve()
     store = SessionStore(state_dir / 'sessions')
-    marker = {'simulation': 'device-preview-v1'}
+    marker = getattr(fleet, 'preview_identity', {'simulation': 'device-preview-v1'})
 
     async def factory(restore=None, runtime=None):
         if runtime is not None and normalize_engine(runtime) != 'legacy':
@@ -77,8 +77,8 @@ def create_preview_app(state_dir: Path, token: str, *, fleet: SimulatedFleet):
             await controller.close()
             raise
 
-    app = create_app(factory, token=token, conversations_enabled=True, device_jobs=fleet.service,
-        profiles={'current': {'name': 'current', 'model': DeviceFixtureModel.model}})
+    app = create_app(factory, token=token, desktop_voice=desktop_voice, conversations_enabled=True, device_jobs=fleet.service,
+        profiles={'current': {'name': 'current', 'model': getattr(fleet, 'model_label', DeviceFixtureModel.model)}})
 
     from dataclasses import asdict
     from fastapi import HTTPException
@@ -93,6 +93,8 @@ def create_preview_app(state_dir: Path, token: str, *, fleet: SimulatedFleet):
         if device_id not in fleet.devices:
             raise HTTPException(404, 'Unknown simulated device')
         fleet.set_connected(device_id, False)
+        for controller in tuple(app.state.sessions.values()):
+            controller.emit('devices_changed', {})
         return {'device_id': device_id, 'connected': False}
 
     return app
