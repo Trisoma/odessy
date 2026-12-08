@@ -24,6 +24,7 @@ Do not run or import older Pi scripts: they can move GPIO pins during initializa
 ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no JFan@RaspFan 'test ! -e /home/JFan/.odessy-raspfan-servo-v1 && mkdir -m 700 /home/JFan/.odessy-raspfan-servo-v1'
 # Continue only if the new directory was created successfully.
 scp -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no src/odessy/devices/raspfan_controller.py JFan@RaspFan:/home/JFan/.odessy-raspfan-servo-v1/controller.py
+scp -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no src/odessy/devices/servo_plan.py src/odessy/devices/servo_controller.py JFan@RaspFan:/home/JFan/.odessy-raspfan-servo-v1/
 ```
 
 Start the loopback-only source service with isolated state. It never logs the token:

@@ -10,7 +10,7 @@ Pi 使用现有的系统 Python 和 `rpicam-still` 或 `libcamera-still`，不�
 用正常 Windows SSH 配置验证 `ssh JFan@RaspFan`。保持严格主机密钥检查；不要复制
 私钥、跳过校验或使用沙箱中不同的信任文件。
 
-只把 `src/odessy/devices/raspfan_controller.py` 放到 Pi 的
+把 `src/odessy/devices/raspfan_controller.py` 放到 Pi 的
 `/home/JFan/.odessy-raspfan-servo-v1/controller.py`。仅在目录不存在时创建；已有目录必须
 先检查归属再更新。不要运行或导入旧的 Pi 项目，它们可能在初始化时驱动 GPIO。
 控制器是独立可运行的标准库程序。完整暂存命令见[英文指南](../../devices/raspfan.md)。

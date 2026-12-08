@@ -12,7 +12,7 @@ no cambies paquetes globales ni servicios. Verifica `ssh JFan@RaspFan` con el pe
 normal de Windows. Mantén la comprobación estricta de claves; no copies claves
 privadas, omitas verificaciones ni uses otro archivo de confianza del sandbox.
 
-Copia solo `src/odessy/devices/raspfan_controller.py` a
+Copia `src/odessy/devices/raspfan_controller.py` a
 `/home/JFan/.odessy-raspfan-servo-v1/controller.py`. Crea el directorio solo si no existe;
 si existe, comprueba su propietario antes de reemplazar contenido. No ejecutes ni
 importes los proyectos antiguos: pueden activar GPIO durante la inicialización.

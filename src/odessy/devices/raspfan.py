@@ -293,5 +293,5 @@ class RaspFanServer(DeviceFleetServer):
     def _progress(self, job):
         if job.device_id != "raspfan":
             return super()._progress(job)
-        self.emit("progress", {"message": f"{job.operation} {job.state} on RaspFan · {'simulated' if self.fleet.devices["raspfan"].simulated else 'real device'}",
+        self.emit("progress", {"message": f"{job.operation} {job.state} on RaspFan · {'simulated' if self.fleet.devices['raspfan'].simulated else 'real device'}",
                               "device_job_id": job.id, "device_job_state": job.state})
