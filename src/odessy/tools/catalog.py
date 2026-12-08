@@ -30,14 +30,14 @@ READ_ONLY_TOOLS = frozenset({
 
 #: Tools served by the collaboration server.
 COLLABORATION_TOOLS = frozenset({
-    "model.consult", "agent.delegate", "agent.job_status", "agent.cancel",
+    "model.consult", "agent.delegate", "agent.job_status", "agent.cancel", "agent.apply_patch",
 })
 
 #: Collaboration tools that look at or stop work already authorized.
 COLLABORATION_INSPECT_TOOLS = frozenset({"agent.job_status", "agent.cancel"})
 
-#: Collaboration tools that start work, and so need a person's yes.
-GRANTED_TOOLS = frozenset({"agent.delegate"})
+#: Collaboration tools that start or apply work, and so need a person's yes.
+GRANTED_TOOLS = frozenset({"agent.delegate", "agent.apply_patch"})
 
 #: Propose-only memory tools (write to pending candidates, never directly to memory_facts).
 MEMORY_TOOLS = frozenset({"memory.propose"})

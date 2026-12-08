@@ -1,7 +1,9 @@
-"""Bridge delegation job lifecycle events into breakpoints and durable conversation logs."""
+"""Bridge delegation job lifecycle events into breakpoints, durable logs, and milestones."""
 from __future__ import annotations
 
 from typing import Any, Callable, Mapping
+
+from odessy.collaboration.progress import ProgressFold
 
 _START_STATUSES = frozenset({'queued', 'running'})
 _TERMINAL_STATUSES = frozenset({'completed', 'failed', 'cancelled', 'needs_attention'})
@@ -16,15 +18,24 @@ def _status_for_breakpoint(job_status: str) -> str:
 
 
 class DelegationAuditBridge:
-    """Forwards ``JobManager`` events into ``BreakpointHook`` and ``ConversationRecorder``.
+    """Forwards ``JobManager`` events into ``BreakpointHook``, ``ConversationRecorder``,
+    and an optional voice/UI milestone sink.
 
     Best-effort observation: failures never block or interrupt the delegated job
     or the UI event stream. Each ``job_id`` emits at most one start and one
     terminal breakpoint even if status polling fires multiple times.
     """
 
-    def __init__(self, controller: Any) -> None:
+    def __init__(
+        self,
+        controller: Any,
+        *,
+        progress_fold: ProgressFold | None = None,
+        on_milestone: Callable[[Mapping[str, Any]], Any] | None = None,
+    ) -> None:
         self._controller = controller
+        self._progress = progress_fold or ProgressFold()
+        self._on_milestone = on_milestone
         self._started: set[str] = set()
         self._finished: set[str] = set()
 
@@ -41,6 +52,13 @@ class DelegationAuditBridge:
         arguments = {'participant': participant, 'mode': mode, 'workspace': workspace}
         bp_hook = getattr(self._controller, '_breakpoint_hook', None)
         recorder = getattr(self._controller, '_conversation_recorder', None)
+
+        milestone = self._progress.fold(event)
+        if milestone is not None and callable(self._on_milestone):
+            try:
+                self._on_milestone(milestone)
+            except Exception:
+                pass
 
         if status in _START_STATUSES and job_id not in self._started:
             self._started.add(job_id)
@@ -83,9 +101,17 @@ class DelegationAuditBridge:
                     pass
 
 
-def attach_delegation_bridge(jobs: Any, controller: Any) -> DelegationAuditBridge:
-    """Wrap ``jobs.event_sink`` so UI emission and breakpoint/conversation auditing both run."""
-    bridge = DelegationAuditBridge(controller)
+def attach_delegation_bridge(
+    jobs: Any,
+    controller: Any,
+    *,
+    progress_fold: ProgressFold | None = None,
+    on_milestone: Callable[[Mapping[str, Any]], Any] | None = None,
+) -> DelegationAuditBridge:
+    """Wrap ``jobs.event_sink`` so UI emission, milestone folding, and auditing all run."""
+    bridge = DelegationAuditBridge(
+        controller, progress_fold=progress_fold, on_milestone=on_milestone
+    )
     previous: Callable[[Mapping[str, Any]], Any] | None = getattr(jobs, 'event_sink', None)
 
     def sink(event: Mapping[str, Any]) -> None:

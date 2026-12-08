@@ -3,13 +3,14 @@ import asyncio
 from mcp.server import MCPServer
 
 
-def build_collaboration_server(service, jobs=None, *, grants=None, brief_provider=None):
+def build_collaboration_server(service, jobs=None, *, grants=None, brief_provider=None,
+                               patch_applier=None):
     """The thin collaboration tools (consult + controlled single-job delegation).
 
     With ``grants`` (the in-process server a session mounts), a tool that starts
-    work runs only with a one-use grant the agent issued after a person approved
-    that call. Without it (the stdio worker), the caller is the trusted operator
-    that launched the worker and approves its jobs itself.
+    or applies work runs only with a one-use grant the agent issued after a person
+    approved that call. Without it (the stdio worker), the caller is the trusted
+    operator that launched the worker and approves its jobs itself.
     """
     server = MCPServer("odessy-collaboration")
 
@@ -57,6 +58,17 @@ def build_collaboration_server(service, jobs=None, *, grants=None, brief_provide
         @server.tool(name="agent.cancel")
         async def cancel(job_id: str) -> dict[str, object]:
             return await jobs.cancel(job_id)
+
+        if callable(patch_applier):
+            @server.tool(name="agent.apply_patch")
+            async def apply_patch(job_id: str, expected_sha256: str, approval: str = "") -> dict[str, object]:
+                """Apply a previewed, hash-verified worktree patch to the main workspace."""
+                return await asyncio.to_thread(
+                    patch_applier,
+                    job_id,
+                    expected_sha256=expected_sha256,
+                    approved=approved("agent.apply_patch", approval),
+                )
 
     return server
 

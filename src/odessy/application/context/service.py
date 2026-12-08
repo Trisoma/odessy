@@ -81,6 +81,23 @@ def _semantic_text(raw):
     return '\n'.join(lines).strip()[:SUMMARY_CHARS]
 
 
+def estimate_tokens(text: str) -> int:
+    """CJK-aware token estimate (~1.5 chars/token for CJK, ~4 chars/token otherwise)."""
+    if not text:
+        return 0
+    cjk = sum(1 for ch in text if '\u3040' <= ch <= '\u9fff' or '\uac00' <= ch <= '\ud7af')
+    other = len(text) - cjk
+    return max(1, int((cjk / 1.5) + (other / 4.0) + 0.999))
+
+
+def build_model_summarizer(model):
+    """Wrap a model adapter exposing ``complete(prompt)`` as a ContextService summarizer."""
+    complete = getattr(model, 'complete', None)
+    if not callable(complete):
+        return None
+    return lambda prompt: complete(prompt)
+
+
 def _sha(text):
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
@@ -294,6 +311,21 @@ class ContextService:
         with self.store.connection() as db, db:
             return work(db)
 
+
+    async def schedule_summary_refresh(self, conversation_id, *, keep_recent=RECENT_TURNS,
+                                       timeout_seconds: float = 15.0):
+        """Run semantic summary refresh with a hard timeout; never raises on failure."""
+        if self.summarizer is None:
+            return None
+        try:
+            return await asyncio.wait_for(
+                self.refresh_summary(conversation_id, keep_recent=keep_recent),
+                timeout=max(0.1, float(timeout_seconds)),
+            )
+        except Exception:  # noqa: BLE001 - best-effort post-turn upgrade
+            return None
+
+
     def _wire_summary(self, row):
         if row is None:
             return None
@@ -304,7 +336,8 @@ class ContextService:
 
     # -- preparation -----------------------------------------------------
 
-    def prepare(self, conversation_id, *, query, max_chars=DEFAULT_BUDGET) -> PreparedContext:
+    def prepare(self, conversation_id, *, query, max_chars=DEFAULT_BUDGET,
+                max_tokens: int | None = None) -> PreparedContext:
         _check_id(conversation_id)
         if not isinstance(query, str) or not query.strip():
             raise Invalid('query must be nonempty text')
@@ -314,6 +347,13 @@ class ContextService:
         row = self.store.get(conversation_id)
         events = self.store.raw_events(conversation_id)
         turns = _turns_from_events(events)
+        if max_tokens is not None:
+            max_tokens = _check_int(max_tokens, 'max_tokens', 128)
+            sample = query + ''.join(t['user'] + t['assistant'] for t in turns[-RECENT_TURNS:])
+            est = estimate_tokens(sample)
+            chars_per_token = (len(sample) / est) if est else 4.0
+            token_char_cap = max(512, int(max_tokens * chars_per_token))
+            max_chars = min(max_chars, token_char_cap)
         keep_recent = min(RECENT_TURNS, len(turns))
         older, recent = _split_turns(turns, keep_recent)
         summary_row = None
@@ -398,6 +438,47 @@ class ContextService:
             budget.record_chars('prepared_context', self._used_chars(prepared))
         return prepared
 
+    def prepare_memory_prefix(self, conversation_id, *, query, max_chars=4000):
+        """Build a cache-stable approved-memory prefix for Harness engines and record usage."""
+        _check_id(conversation_id)
+        if not isinstance(query, str) or not query.strip():
+            raise Invalid('query must be nonempty text')
+        max_chars = _check_int(max_chars, 'max_chars', 256)
+        row = self.store.get(conversation_id)
+        raw_facts = self.memory.select_for_query(row['project_id'], query)
+        # Keep prefix order deterministic for prompt cache stability (preferences first, then id).
+        ordered = sorted(
+            raw_facts,
+            key=lambda fact: (0 if fact.get('kind') == 'preference' else 1, fact['id']),
+        )
+        selected = []
+        used = len(HEADER)
+        for fact in ordered:
+            piece = FACT_LABEL + fact['text']
+            if used + len(piece) + 1 > max_chars:
+                break
+            selected.append(fact)
+            used += len(piece) + 1
+        if not selected:
+            return {'prefix': '', 'facts': [], 'fingerprint': ''}
+        lines = [FACT_LABEL + fact['text'] for fact in selected]
+        prefix = HEADER + '\n'.join(lines)
+        fingerprint = _sha(json.dumps(
+            [[fact['id'], fact['revision']] for fact in selected],
+            separators=(',', ':'),
+        ))
+        prepared = PreparedContext(
+            conversation_id=conversation_id,
+            revision=row['revision'],
+            turns=(),
+            summary='',
+            memory_ids=tuple(fact['id'] for fact in selected),
+            facts=tuple(selected),
+            citations=(),
+        )
+        self._record_usage(conversation_id, prepared, None, max_chars)
+        return {'prefix': prefix, 'facts': selected, 'fingerprint': fingerprint}
+
     def _used_chars(self, prepared):
         """Characters the request will actually carry, both labelled blocks included.
 
@@ -414,9 +495,9 @@ class ContextService:
 
     def _record_usage(self, conversation_id, prepared, summary_row, max_chars):
         recorded = self._used_chars(prepared)
+        method = (summary_row or {}).get('method', METHOD) if prepared.summary else 'none'
         payload = (self._wire_summary(summary_row), list(prepared.memory_ids),
-                   list(prepared.citations), recorded, max_chars,
-                   METHOD if prepared.summary else 'none')
+                   list(prepared.citations), recorded, max_chars, method)
 
         def work(db):
             db.execute('''INSERT INTO context_usage
