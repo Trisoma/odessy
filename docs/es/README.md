@@ -21,3 +21,5 @@
 ## Interpretar las evidencias correctamente
 
 La [galería](../view/README.md) muestra las vistas del escritorio. Los registros de compilación e instalación se aplican a las revisiones que identifican.
+
+[Estado y foto de RaspFan](devices/raspfan.md)
