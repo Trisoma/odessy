@@ -109,13 +109,21 @@ def prepare_native_dependencies():
     if threading.current_thread() is not threading.main_thread():
         raise RuntimeError('Prepare native audio on the main thread before starting workers')
     unavailable = []
-    for name in ('numpy', 'onnxruntime', 'sounddevice', 'openwakeword.model',
-                 'openwakeword.vad', 'kokoro_onnx'):
+    for name in ('numpy', 'onnxruntime', 'sounddevice', 'kokoro_onnx'):
         try:
             importlib.import_module(name)
         except (ImportError, OSError, RuntimeError):
             unavailable.append(name)
     return tuple(unavailable)
+
+def prepare_wake_dependency(name):
+    """On Windows, load the first requested wake module before dispatching model construction."""
+    if sys.platform != 'win32' or name in sys.modules:
+        return
+    if threading.current_thread() is not threading.main_thread():
+        raise RuntimeError('Initialize wake dependencies on the main thread')
+    importlib.import_module(name)
+
 
 def backend_name(value):
     return ('command' if sys.platform.startswith('linux') else 'native') if value=='auto' else value
@@ -303,44 +311,81 @@ class NativePlayer:
     def generation(self):
         with self.lock:return self._generation
     def stop(self):
-        with _using_backend():
-            self._stop()
-    def _stop(self):
+        # Let playback abort and close after the in-flight native call returns.
+        # Closing the stream here can race PortAudio's blocking write.
         with self.lock:
-            self._generation+=1;stream=self.stream;self.stream=None
-        if stream is not None:
-            try:stream.abort()
-            finally:stream.close()
-    def play(self,path,*,generation=None):
-        with _using_backend():
-            return self._play(path,generation=generation)
-    def _play(self,path,*,generation=None):
-        token=self.generation if generation is None else generation
-        module=library()
-        with wave.open(str(path),'rb') as wav:
-            if wav.getsampwidth()!=2 or wav.getcomptype()!='NONE':raise ValueError('Playback requires 16-bit PCM WAV')
-            stream=module.RawOutputStream(device=resolve_device(self.device,'output',module),
-                       samplerate=wav.getframerate(),channels=wav.getnchannels(),dtype='int16')
-            with self.lock:
-                stale=token!=self._generation
-                if not stale:self.stream=stream
-            if stale:stream.close();return
-            try:
+            self._generation += 1
+    def sequence(self, *, generation=None):
+        return _NativePlayback(self, self.generation if generation is None else generation)
+
+    def play(self, path, *, generation=None):
+        with self.sequence(generation=generation) as playback:
+            playback.play(path)
+
+
+class _NativePlayback:
+    def __init__(self, player, generation):
+        self.player = player
+        self.generation = generation
+        self.stream = None
+        self.format = None
+
+    def __enter__(self):
+        self.lease = _reserve_backend()
+        return self
+
+    def play(self, path):
+        player, token = self.player, self.generation
+        if token != player.generation:
+            return
+        with wave.open(str(path), 'rb') as wav:
+            if wav.getsampwidth() != 2 or wav.getcomptype() != 'NONE':
+                raise ValueError('Playback requires 16-bit PCM WAV')
+            audio_format = (wav.getframerate(), wav.getnchannels())
+            if self.stream is not None and audio_format != self.format:
+                self._finish_stream(drain=True)
+                if token != player.generation:
+                    return
+            if self.stream is None:
+                module = library()
+                stream = module.RawOutputStream(device=resolve_device(player.device, 'output', module),
+                                                samplerate=audio_format[0], channels=audio_format[1], dtype='int16')
+                self.stream, self.format = stream, audio_format
+                with player.lock:
+                    if token != player._generation:
+                        return
+                    player.stream = stream
                 stream.start()
-                while token==self.generation:
-                    data=wav.readframes(2048)
-                    if not data:break
-                    stream.write(data)
-                if token==self.generation:stream.stop()
+            while token == player.generation:
+                data = wav.readframes(2048)
+                if not data:
+                    break
+                self.stream.write(data)
+
+    def __exit__(self, exc_type, exc, traceback):
+        try:
+            self._finish_stream(drain=exc_type is None)
+        finally:
+            _release_backend(self.lease)
+
+    def _finish_stream(self, *, drain):
+        player, stream = self.player, self.stream
+        self.stream = None
+        if stream is None:
+            return
+        try:
+            if drain and self.generation == player.generation:
+                stream.stop()
+        finally:
+            with player.lock:
+                if player.stream is stream:
+                    player.stream = None
+            try:
+                if not drain or self.generation != player.generation:
+                    stream.abort()
             finally:
-                with self.lock:
-                    owned=self.stream is stream
-                    if owned:self.stream=None
-                # stop() can detach/close this handle before its blocking start()
-                # returns. Always clean the local handle after startup drains.
-                try:
-                    if token!=self.generation:stream.abort()
-                finally:stream.close()
+                stream.close()
+
 
 def recorder(config,*,command_factory=CommandAudioStream):
     from .device_lease import LeasedStream

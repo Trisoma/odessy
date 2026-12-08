@@ -183,14 +183,14 @@ def test_refresh_retries_failed_initialization_without_unbalanced_termination(mo
 def test_backend_refresh_waits_for_blocking_native_shutdown(kind, tmp_path, monkeypatch):
     import threading,wave
     from odessy.voice import native_audio
-    closing,release,playing = threading.Event(),threading.Event(),threading.Event()
+    closing,release,playing,write_done = (threading.Event() for _ in range(4))
     class Stream:
         def __init__(self,**kwargs): pass
         def start(self): pass
         def abort(self): closing.set(); release.wait(4)
         def close(self): pass
         def stop(self): pass
-        def write(self,data): playing.set(); release.wait(4)
+        def write(self,data): playing.set(); write_done.wait(4)
     module=SimpleNamespace(RawInputStream=Stream,RawOutputStream=Stream,
         _terminate=lambda:None,_initialize=lambda:None)
     monkeypatch.setitem(sys.modules,'sounddevice',module)
@@ -205,11 +205,64 @@ def test_backend_refresh_waits_for_blocking_native_shutdown(kind, tmp_path, monk
         player=threading.Thread(target=lambda:device.play(path));player.start()
         assert playing.wait(2)
     shutdown=threading.Thread(target=device.close if kind=='input' else device.stop)
-    shutdown.start(); assert closing.wait(2)
+    shutdown.start()
+    if kind == 'output':
+        shutdown.join(2)
+        assert not shutdown.is_alive()
+        write_done.set()
+    assert closing.wait(2)
     try:
         with pytest.raises(RuntimeError,match='active|draining'):
             native_audio.refresh_devices('native')
     finally:
-        release.set();shutdown.join(4)
+        write_done.set();release.set();shutdown.join(4)
         if player is not None:player.join(4)
     native_audio.refresh_devices('native')
+
+
+def test_output_stop_invalidates_playback_without_closing_an_inflight_write(tmp_path, monkeypatch):
+    import threading
+    import wave
+
+    from odessy.voice import native_audio
+
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+    owner = []
+
+    class Stream:
+        def __init__(self, **kwargs):
+            pass
+
+        def start(self):
+            owner.append(threading.get_ident())
+
+        def write(self, data):
+            calls.append(('write', threading.get_ident()))
+            entered.set()
+            assert release.wait(5)
+
+        def abort(self):
+            calls.append(('abort', threading.get_ident()))
+
+        def close(self):
+            calls.append(('close', threading.get_ident()))
+
+    monkeypatch.setattr(native_audio, 'library', lambda: SimpleNamespace(RawOutputStream=Stream))
+    path = tmp_path / 'speech.wav'
+    with wave.open(str(path), 'wb') as wav:
+        wav.setparams((1, 2, 22050, 0, 'NONE', ''))
+        wav.writeframes(bytes(8192))
+
+    player = native_audio.NativePlayer()
+    worker = threading.Thread(target=player.play, args=(path,))
+    worker.start()
+    try:
+        assert entered.wait(3)
+        player.stop()
+        assert calls == [('write', owner[0])]
+    finally:
+        release.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert calls == [(name, owner[0]) for name in ('write', 'abort', 'close')]

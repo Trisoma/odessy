@@ -216,6 +216,12 @@ class OdessyPolicy:
                 risk="high",
                 rule="tool_not_allowed",
             )
+        if request.name in {'device.status', 'device.image'}:
+            if (set(request.arguments) != {'device_id'} or
+                    not isinstance(request.arguments.get('device_id'), str) or
+                    not request.arguments['device_id'] or len(request.arguments['device_id']) > 160):
+                return PolicyDecision('deny', 'Name exactly one device identity', 'high', rule='tool_arguments')
+            return PolicyDecision('confirm', 'Run this operation on the exact selected device', 'medium', rule='device_exact_target')
         if request.name=='ssh.run':
             if self.isolation_for('ssh.run')=='required':
                 return PolicyDecision('deny','SSH cannot enforce the required remote sandbox','high',rule='ssh_isolation_required')
@@ -801,17 +807,7 @@ def collaboration_decision(request: ToolRequest, participants: Mapping[str, Any]
                 return PolicyDecision("deny", "Delegation mode is not allowed for this participant", "high", rule="collaboration_mode")
         return PolicyDecision("confirm", "Run a multi-agent handoff plan using the configured child-agent permissions", "high", rule="collaboration_handoff")
     if name == "agent.run":
-        from odessy.collaboration.runs import FLOWS
-        modes = FLOWS.get(arguments.get("flow"))
-        if modes is None:
-            return PolicyDecision("deny", "Unknown handoff flow", "medium", rule="collaboration_handoff")
-        for key, mode in zip(("from_participant", "to_participant"), modes):
-            profile = participants.get(arguments.get(key))
-            if profile is None or "delegate" not in profile.capabilities:
-                return PolicyDecision("deny", "Participant or capability is not configured", "medium", rule="collaboration_participant")
-            if mode not in profile.allowed_modes:
-                return PolicyDecision("deny", "Delegation mode is not allowed for this participant", "high", rule="collaboration_mode")
-        return PolicyDecision("confirm", "Run a two-agent handoff using the configured child-agent permissions", "high", rule="collaboration_handoff")
+        return PolicyDecision("deny", "Multi-step handoff runs are no longer supported", "high", rule="collaboration_handoff")
     if name == "agent.delegate":
         profile = participants.get(arguments.get("participant") or default_participant)
         if profile is None or "delegate" not in profile.capabilities:

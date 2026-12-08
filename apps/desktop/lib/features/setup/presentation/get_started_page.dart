@@ -599,7 +599,9 @@ class _GetStartedPageState extends State<GetStartedPage> {
               leading: Icon(
                 item.$2 ? Icons.check_circle : Icons.radio_button_unchecked,
                 size: 16,
-                color: item.$2 ? OdessyTokens.accent : Colors.grey,
+                color: item.$2
+                    ? OdessyTokens.accent
+                    : Theme.of(context).colorScheme.onSurfaceVariant,
               ),
               title: Text(item.$1),
               subtitle: Tooltip(

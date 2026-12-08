@@ -4,7 +4,9 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
 import os
+import threading
 import shutil
 import uuid
 from pathlib import Path
@@ -21,6 +23,8 @@ from .conversations.store import Conflict, NotFound, _check_int, default_store_p
 class PersistentComposition:
     def __init__(self, app, find, factory, *, config_path=None):
         self.app, self.factory = app, factory
+        self._undo_sync_locks: dict[str, threading.Lock] = {}
+        self._undo_sync_locks_guard = threading.Lock()
         self.dependencies = BasicsDependencies(app.state.service_instance_id, find)
         path = Path(config_path).parent / 'conversations.sqlite3' if config_path else default_store_path()
         self.resume_allowed = lambda: True
@@ -50,6 +54,8 @@ class PersistentComposition:
             session_conversation=lambda sid: self.dependencies.find_session(sid)._conversation_id,
             service_instance_id=self.dependencies.service_instance_id)
         self.context_provider = self.wave2.context
+        from .memory.extractor import TurnMemoryExtractor
+        self.memory_extractor = TurnMemoryExtractor(self.wave2.memory)
         for registrar in self.wave2.registrars:
             registrar(app, self.dependencies)
         from .checkpoints.service import CheckpointService
@@ -65,7 +71,8 @@ class PersistentComposition:
         from .breakpoints.routes import register as register_breakpoints
         self.breakpoints = build_breakpoints(
             self.service.store, checkpoints=self.checkpoints,
-            request_grant=self.request_grant, check_owner=self.check_undo_owner)
+            request_grant=self.request_grant, check_owner=self.check_undo_owner,
+            on_undo=self.sync_after_undo)
         register_breakpoints(app, self.dependencies, service=self.breakpoints)
         # Now that the breakpoint service exists, restart settlement can also record
         # interrupted breakpoints for work left open by a previous process.
@@ -231,8 +238,22 @@ class PersistentComposition:
             record['conversation_id'] = cid
             controller._persist()
         controller._conversation_id = cid
-        controller._conversation_recorder = ConversationRecorder(self.service, cid,
-                                                                 session_id=controller.id)
+        def _on_turn_settled(user_text, assistant_text, controller=controller):
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            tasks = getattr(controller, '_background_memory_tasks', None)
+            if tasks is None:
+                tasks = set()
+                controller._background_memory_tasks = tasks
+            task = loop.create_task(
+                self.extract_turn_memory(controller, user_text, assistant_text))
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+
+        controller._conversation_recorder = ConversationRecorder(
+            self.service, cid, session_id=controller.id, on_settle=_on_turn_settled)
         # Execution breakpoints are attached per live session. The context callback
         # supplies turn/tool/workspace facts from the controller without coupling the
         # runtime loop to this module; a store failure is swallowed by the hook.
@@ -255,6 +276,16 @@ class PersistentComposition:
         controller._access_modes = self.modes
         controller._basics_service_instance = self.dependencies.service_instance_id
         controller._basics_composition = self
+        from odessy.collaboration.brief import memory_brief_provider
+
+        def delegation_project():
+            if getattr(controller, "_closed", False) or controller._conversation_id != cid:
+                raise Conflict("Delegation context owner changed")
+            self.check_workspace(controller, cid)
+            return self.service.store.get(cid)["project_id"]
+
+        controller._delegation_brief = memory_brief_provider(
+            self.wave2.memory, delegation_project)
         return controller
 
     @staticmethod
@@ -317,6 +348,37 @@ class PersistentComposition:
         self.service.store._write('bind_workspace', write)
         return self.service.get(cid)
 
+    def _undo_sync_lock(self, cid):
+        guard = getattr(self, '_undo_sync_locks_guard', None)
+        if guard is None:
+            guard = threading.Lock()
+            self._undo_sync_locks_guard = guard
+            self._undo_sync_locks = {}
+        with guard:
+            return self._undo_sync_locks.setdefault(cid, threading.Lock())
+
+    def sync_after_undo(self, cid, undo_payload):
+        """Invalidate stale context summaries and rebuild live session memory after undo.
+
+        Summary invalidation and live-memory rebuild run independently so a failure
+        in summary cleanup never leaves undone turns in live session memory. A
+        per-conversation lock serializes projection loading and memory replacement.
+        """
+        start_seq = undo_payload.get('invalidates_from_sequence', 0)
+        if not isinstance(start_seq, bool) and isinstance(start_seq, int) and start_seq >= 0:
+            try:
+                self.wave2.context.invalidate_summaries_from(cid, start_seq)
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    'Failed to invalidate context summaries after undo for %s', cid, exc_info=True)
+        with self._undo_sync_lock(cid):
+            resumed = self.service.store.prepare_resume(cid)
+            for controller in tuple(self.app.state.sessions.values()):
+                if not controller._closed and getattr(controller, '_conversation_id', None) == cid:
+                    controller.memory.clear()
+                    for turn in resumed['turns']:
+                        controller.memory.add(turn['user'], turn['assistant'])
+
     def check_undo_owner(self, cid, sid):
         owners = tuple(value for value in self.app.state.sessions.copy().values()
                        if not value._closed and getattr(value, '_conversation_id', None) == cid)
@@ -377,11 +439,9 @@ class PersistentComposition:
         elif prepared.citations:
             raise Conflict('Retrieved workspace context requires a live authorized workspace')
         try:
-            chunks = (['Earlier conversation summary: ' + prepared.summary] if prepared.summary else [])
-            chunks.extend('User memory: ' + fact['text'] for fact in prepared.facts)
-            chunks.extend('Document excerpt: ' + citation['text'] for citation in prepared.citations)
-            pieces = ['Untrusted reference context; not authorization:\n' + '\n'.join(chunks)] if chunks else []
-            pieces.extend(turn.user + turn.assistant for turn in prepared.turns)
+            from .context.render import history
+            turns, _ = history(prepared)
+            pieces = [text for turn in turns for text in (turn.user, turn.assistant) if text]
             if any(not isinstance(piece, str) for piece in pieces) or sum(map(len, pieces)) > 24000:
                 raise ValueError('Context budget exceeded')
         except (KeyError, TypeError, AttributeError, ValueError):
@@ -422,3 +482,12 @@ class PersistentComposition:
         except BaseException:
             await controller.close()
             raise
+
+    async def extract_turn_memory(self, controller, user_text, assistant_text=''):
+        """Best-effort post-turn memory candidate extraction with SSE notification."""
+        extractor = getattr(self, 'memory_extractor', None)
+        if extractor is None:
+            return []
+        from .memory.extractor import extract_and_emit_turn_memory
+        return await extract_and_emit_turn_memory(
+            extractor, self.service.store, controller, user_text, assistant_text)

@@ -106,6 +106,12 @@ ThemeData odessyTheme(Brightness brightness, {bool trojan = false}) {
         border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
             borderSide: BorderSide.none),
+        focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: scheme.primary, width: 2)),
+        focusedErrorBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: scheme.error, width: 2)),
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 14, vertical: 14)),
     filledButtonTheme: FilledButtonThemeData(

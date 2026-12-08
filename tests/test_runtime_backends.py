@@ -261,17 +261,22 @@ def test_runtime_events_are_filtered_by_id_and_share_the_snapshot():
         assert session.public_snapshot()["events"] == session.events
         assert session.runtime.snapshot() == session.public_snapshot()
         assert set(session.public_snapshot()) == {
-            "id", "selected_profile", "available_profiles", "active_profile", "running", "ssh_command_target",
+            "id", "selected_profile", "available_profiles", "active_profile", "running", "ssh_command_target", "chat_devices",
             "history", "pending_approvals", "pending_questions", "events",
             # Prompt 10: durable identity and what a restore would report. This session was
             # built without a store, so it says so rather than pretending to be durable.
             "durability", "restore",
             # Prompt 12: which backend runs this session and what it can actually do.
-            "engine",
+            "engine", "handoffs_available",
         }
         assert session.public_snapshot()["durability"] == {"enabled": False}
         assert session.public_snapshot()["restore"] == {}
         assert session.public_snapshot()["ssh_command_target"] is None
+        assert session.public_snapshot()["chat_devices"] == [
+            {"id": "local-laptop", "name": "This laptop", "connected": True,
+             "kind": "local", "simulated": False},
+        ]
+        assert session.public_snapshot()["handoffs_available"] is False
         engine = session.public_snapshot()["engine"]
         assert engine["name"] == "legacy"
         assert engine["source"] == "default"
