@@ -10,7 +10,7 @@ import textwrap
 import pytest
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml"
-REQUIRED = {"python", "sandbox-live", "sandbox-macos", "rust", "pairing", "tool-server"}
+REQUIRED = {"python", "python-lint", "sandbox-live", "sandbox-macos", "rust", "pairing", "tool-server"}
 
 
 def gate(result_overrides=None, *, missing=None, extra=None):
