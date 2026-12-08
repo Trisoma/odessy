@@ -7,6 +7,10 @@ on:
       - 'packages/odessy_client/**'
       - 'docs/ui/**'
       - 'scripts/check_desktop_contracts.py'
+      # The contract script reads these directly: a change to a response model or
+      # to the inventory it checks must run the desktop side too.
+      - 'src/odessy/application/**'
+      - 'contracts/**'
       - 'src/odessy/config/schema.py'
       - '.github/workflows/desktop-preview.yml'
 permissions:

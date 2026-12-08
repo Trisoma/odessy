@@ -81,7 +81,7 @@ void main() {
     final page = tester.widget<ConversationPage>(find.byType(ConversationPage));
     await page.controller.refresh();
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Approve once'));
+    await tester.ensureVisible(find.text('Allow once'));
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('approval-dark'));
     api.pending = [];
@@ -135,7 +135,7 @@ void main() {
     api.pending = [interactionFixture()];
     await page.controller.refresh();
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Approve once'));
+    await tester.ensureVisible(find.text('Allow once'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('workspace-theme-switch')));
     await tester.pumpAndSettle();
@@ -164,7 +164,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Approve once'));
+    await tester.ensureVisible(find.text('Allow once'));
     await tester.pumpAndSettle();
     await tester.runAsync(() => capture('approval-narrow'));
     expect(tester.takeException(), isNull);

@@ -36,21 +36,29 @@ def test_rule_extractor_captures_english_and_chinese_cues():
     text = (
         "Always use pytest for backend tests. "
         "以后都用中文回复我。\n"
-        "Our stack is FastAPI and SQLite.\n"
+        "Always use pytest? Our stack is FastAPI and SQLite.\n"
         "待办：周五前补齐部署文档。\n"
-        "Should we always use pytest?\n"
-        "```python\nAlways use this inside code block\n```"
+        "Always use tabs?\n"
+        "````python\nAlways use this inside backtick block\n```\n~~~\n````   \n"
+        "~~~text\nAlways use unsafe defaults.\n~~~ trailing text\nAlways use bad tilde\n~~~\n"
+        "Always use ruff for formatting.\n"
+        "```\nAlways use unclosed fence"
     )
     items = extract_rule_candidates(text)
     by_kind = {item.kind: item.text for item in items}
     assert 'preference' in by_kind
     assert any('pytest' in item.text for item in items if item.kind == 'preference')
     assert any('中文回复' in item.text for item in items if item.kind == 'preference')
+    assert any('ruff' in item.text for item in items if item.kind == 'preference')
     assert by_kind['fact'] == 'Our stack is FastAPI and SQLite'
     assert by_kind['task'] == '待办：周五前补齐部署文档'
-    # Questions and code blocks must be ignored.
-    assert not any('Should we' in item.text for item in items)
-    assert not any('inside code block' in item.text for item in items)
+    # Questions (even when matching a cue) and all fenced code blocks must be ignored.
+    assert not any('Always use tabs' in item.text for item in items)
+    assert not any(item.text.strip().startswith('Always use pytest?') for item in items)
+    assert not any('backtick block' in item.text for item in items)
+    assert not any('unsafe defaults' in item.text for item in items)
+    assert not any('bad tilde' in item.text for item in items)
+    assert not any('unclosed fence' in item.text for item in items)
 
 
 def test_parse_llm_candidates_handles_fenced_json_and_threshold():
@@ -160,4 +168,25 @@ def test_extract_and_emit_turn_memory_emits_sse_events(tmp_path):
     ))
     assert created_again == []
     assert len(events) == 1
+    store.close()
+
+
+def test_sync_llm_extractor_runs_in_worker_thread(tmp_path):
+    import threading
+    store, project_id, cid, memory = _setup(tmp_path)
+    main_thread_id = threading.get_ident()
+    callback_thread_ids = []
+
+    def sync_llm(_u, _a):
+        callback_thread_ids.append(threading.get_ident())
+        return [{'kind': 'fact', 'text': 'Backend uses Redis for rate limits', 'confidence': 0.85}]
+
+    extractor = TurnMemoryExtractor(memory, llm_extractor=sync_llm)
+    created = asyncio.run(extractor.extract_and_propose(
+        project_id,
+        conversation_id=cid,
+        user_text='Noted.',
+    ))
+    assert len(created) == 1
+    assert callback_thread_ids and callback_thread_ids[0] != main_thread_id
     store.close()

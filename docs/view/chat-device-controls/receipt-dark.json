@@ -1,0 +1,21 @@
+{
+  "theme": "dark",
+  "session_id": "543c1d45325f4b3ab45071ff8dd5070a",
+  "conversation_id": "6df7dd1b31854c198ff4440b560fbd26",
+  "input": "Flutter test text input, not microphone",
+  "targeting": "deterministic fixture, not live model",
+  "remote_devices": "two simulated devices; no hardware",
+  "laptop": "read-only platform status",
+  "status_is_read_only": true,
+  "atlas_job": "3626ca3e572e4c939318520a5f77e875",
+  "laptop_job": "9b5a409c13d24fdba847d3386dc2ba02",
+  "nova_job": "7a30e07489d4476cabee44f015be9ef8",
+  "artifact_id": "6e53637c6b1048d0a09b43a35962bff6",
+  "ambiguity_then_denied_without_dispatch": true,
+  "resumed_session_id": "fcfa327f753d46eba2560649e1c2d89f",
+  "restored_same_artifact": true,
+  "no_redispatch": true,
+  "followup_settled": true,
+  "disconnect_job": "1dc0104eda0b4cda90a511f27d984317",
+  "disconnect_state": "unconfirmed"
+}

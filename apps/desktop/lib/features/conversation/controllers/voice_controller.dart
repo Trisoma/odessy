@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:odessy_client/odessy_client.dart';
+
 import '../../../app/session_controller.dart';
 
 /// A transcript the coordinator already admitted for [sessionId].
@@ -10,8 +12,11 @@ import '../../../app/session_controller.dart';
 /// The composer therefore displays it and never sends it a second time.
 @immutable
 class VoiceTranscript {
-  const VoiceTranscript(
-      {required this.sessionId, required this.text, this.captureId});
+  const VoiceTranscript({
+    required this.sessionId,
+    required this.text,
+    this.captureId,
+  });
   final String sessionId, text;
   final String? captureId;
 }
@@ -49,6 +54,106 @@ class VoiceController extends ChangeNotifier {
   VoiceTranscript? transcript;
   String error = '';
   bool busy = false;
+  String? approvalId;
+  String approvalHeard = '';
+  String? _approvalBinding;
+  final _observedApprovals = <String>{};
+  final _activeApprovalSessions = <String>{};
+  bool get approvalVoiceAvailable =>
+      supported && snapshot?.approvalVoiceSupported == true;
+
+  void _observeApprovals() {
+    final sid = _sid;
+    if (sid == null || wakeMode) return;
+    if (approvalId != null &&
+        hasCapture &&
+        !(session.session?.pending.any((e) =>
+                e['id'] == approvalId && jsonEncode(e) == _approvalBinding) ??
+            false)) {
+      scheduleMicrotask(() => release());
+      return;
+    }
+    final entries = session.session?.pending
+            .where((e) => e['kind'] == 'approval')
+            .toList() ??
+        [];
+    if (_activeApprovalSessions.add(sid)) {
+      for (final e in entries) {
+        _observedApprovals.add('$sid/${e['id']}');
+      }
+      return;
+    }
+    for (final e in entries) {
+      final key = '$sid/${e['id']}';
+      if (e['allowed_channels'] is! List ||
+          !(e['allowed_channels'] as List).contains('voice') ||
+          _observedApprovals.contains(key) ||
+          !approvalVoiceAvailable ||
+          snapshot?.outputActive != true ||
+          busy ||
+          speaking ||
+          hasCapture) {
+        continue;
+      }
+      _observedApprovals.add(key);
+      scheduleMicrotask(() => approvalCommand(e, 'speak_approval'));
+    }
+  }
+
+  Future<void> approvalCommand(Json entry, String action) async {
+    if (!approvalVoiceAvailable ||
+        wakeMode ||
+        session.session?.pending.length != 1 ||
+        !session.session!.pending.any((e) => identical(e, entry)) ||
+        speaking ||
+        busy) {
+      return;
+    }
+    final sid = _sid, api = _api, epoch = _epoch;
+    if (api is! DesktopVoiceApi || sid == null) return;
+    final id = entry['id'];
+    if (id is! String) return;
+    final stamp = jsonEncode(entry);
+    if (action == 'finish_capture' &&
+        (approvalId != id || _approvalBinding != stamp)) {
+      await release();
+      return;
+    }
+    if (action == 'start_capture') {
+      approvalHeard = '';
+      _approvalBinding = stamp;
+    }
+    if (approvalId != id) approvalHeard = '';
+    approvalId = id;
+    busy = true;
+    error = '';
+    notifyListeners();
+    Future<VoiceSnapshot>? starting;
+    try {
+      final task = (api as DesktopVoiceApi).voiceCommand(sid, action,
+          captureId: snapshot?.captureId, interactionId: id);
+      if (action == 'start_capture' || action == 'speak_approval') {
+        _starting = starting = task;
+      }
+      final value = await task;
+      if (!_disposed && epoch == _epoch && _sid == sid) {
+        snapshot = value;
+        _invalidateRead();
+      }
+    } catch (failure) {
+      if (!_disposed && epoch == _epoch) {
+        error = failure is VoiceActionFailure
+            ? failure.message
+            : 'Audio unavailable. Use the approval card.';
+      }
+    } finally {
+      if (starting != null && identical(_starting, starting)) _starting = null;
+      if (!_disposed && epoch == _epoch) {
+        busy = false;
+        notifyListeners();
+      }
+    }
+  }
 
   bool get recording => snapshot?.state == 'recording';
   bool get transcribing => snapshot?.state == 'transcribing';
@@ -65,6 +170,7 @@ class VoiceController extends ChangeNotifier {
   /// Offered only for idle, non-wake audio. A failed action may be retried.
   bool get canStartCapture =>
       supported &&
+      (session.session?.pending.isEmpty ?? true) &&
       !busy &&
       !wakeMode &&
       !hasCapture &&
@@ -86,12 +192,21 @@ class VoiceController extends ChangeNotifier {
       final starting = _starting;
       _starting = null;
       if (previousSid != null && previousApi is DesktopVoiceApi) {
-        unawaited(_releaseOwner(
-            previousApi as DesktopVoiceApi, previousSid, previous, starting));
+        unawaited(
+          _releaseOwner(
+            previousApi as DesktopVoiceApi,
+            previousSid,
+            previous,
+            starting,
+          ),
+        );
       }
       _api = session.api;
       _sid = sid;
       _epoch++;
+      approvalId = null;
+      approvalHeard = '';
+      _approvalBinding = null;
       snapshot = null;
       transcript = null;
       error = '';
@@ -100,26 +215,50 @@ class VoiceController extends ChangeNotifier {
       _refreshing = null;
       if (sid != null) unawaited(refresh());
     }
-    for (final event in (session.session?.events ?? <SessionEvent>[])
-        .where((e) => e.id > _event)) {
+    for (final event in (session.session?.events ?? <SessionEvent>[]).where(
+      (e) => e.id > _event,
+    )) {
       _event = event.id;
       if (event.type == 'voice_state') {
         try {
           snapshot = VoiceSnapshot.fromJson(event.data);
           _invalidateRead();
           if (!_disposed) notifyListeners();
-        } catch (_) {/* Unknown event remains in activity. */}
+        } catch (_) {
+          /* Unknown event remains in activity. */
+        }
+      } else if (event.type == 'voice_approval') {
+        final id = event.data['interaction_id'];
+        if (wakeMode &&
+            id is String &&
+            (session.session?.pending.any((e) => e['id'] == id) ?? false)) {
+          approvalId = id;
+          approvalHeard = '';
+        }
       } else if (event.type == 'voice_transcript') {
         final text = event.data['text'], captured = _sid;
         if (captured != null && text is String && text.trim().isNotEmpty) {
+          if (approvalId != null &&
+              ((wakeMode && event.data['interaction_id'] == approvalId) ||
+                  (!wakeMode &&
+                      snapshot?.captureId != null &&
+                      event.data['capture_id'] == snapshot?.captureId))) {
+            approvalHeard = text.trim();
+          }
+          if (event.data['interaction_id'] != null) {
+            if (!_disposed) notifyListeners();
+            continue;
+          }
           transcript = VoiceTranscript(
-              sessionId: captured,
-              text: text.trim(),
-              captureId: event.data['capture_id'] as String?);
+            sessionId: captured,
+            text: text.trim(),
+            captureId: event.data['capture_id'] as String?,
+          );
           if (!_disposed) notifyListeners();
         }
       }
     }
+    _observeApprovals();
   }
 
   Future<void> refresh() async {
@@ -137,7 +276,11 @@ class VoiceController extends ChangeNotifier {
   }
 
   Future<void> _refresh(
-      DesktopVoiceApi api, String sid, int epoch, int readVersion) async {
+    DesktopVoiceApi api,
+    String sid,
+    int epoch,
+    int readVersion,
+  ) async {
     try {
       final value = await api.voiceState(sid);
       if (!_disposed && epoch == _epoch && readVersion == _readVersion) {
@@ -153,9 +296,17 @@ class VoiceController extends ChangeNotifier {
   }
 
   Future<void> command(String action) async {
+    if (const {'start_capture', 'finish_capture'}.contains(action) &&
+        (session.session?.pending.any((e) => e['kind'] == 'approval') ??
+            false)) {
+      return;
+    }
     if (session.promptBlocked &&
-        const {'start_capture', 'finish_capture', 'enable_wake'}
-            .contains(action)) {
+        const {
+          'start_capture',
+          'finish_capture',
+          'enable_wake',
+        }.contains(action)) {
       return;
     }
     if (action == 'cancel_capture' && snapshot?.mode == 'wake') {
@@ -180,10 +331,18 @@ class VoiceController extends ChangeNotifier {
         pending.length == 1 ? pending.first['id'] as String? : null;
     Future<VoiceSnapshot>? starting;
     try {
-      final task = (api as DesktopVoiceApi).voiceCommand(sid, action,
-          captureId: snapshot?.captureId, interactionId: interaction);
-      if (const {'start_capture', 'enable_wake', 'test_input', 'test_output'}
-          .contains(action)) {
+      final task = (api as DesktopVoiceApi).voiceCommand(
+        sid,
+        action,
+        captureId: snapshot?.captureId,
+        interactionId: interaction,
+      );
+      if (const {
+        'start_capture',
+        'enable_wake',
+        'test_input',
+        'test_output',
+      }.contains(action)) {
         _starting = starting = task;
       }
       final value = await task;
@@ -220,8 +379,13 @@ class VoiceController extends ChangeNotifier {
     _forgetLocal();
     try {
       if (api is DesktopVoiceApi && sid != null) {
-        final task = _releaseOwner(api as DesktopVoiceApi, sid, value, starting,
-            stopPlayback: stopPlayback);
+        final task = _releaseOwner(
+          api as DesktopVoiceApi,
+          sid,
+          value,
+          starting,
+          stopPlayback: stopPlayback,
+        );
         _releasing = task;
         await task;
       }
@@ -231,9 +395,13 @@ class VoiceController extends ChangeNotifier {
     }
   }
 
-  Future<void> _releaseOwner(DesktopVoiceApi api, String sid,
-      VoiceSnapshot? value, Future<VoiceSnapshot>? starting,
-      {bool stopPlayback = true}) async {
+  Future<void> _releaseOwner(
+    DesktopVoiceApi api,
+    String sid,
+    VoiceSnapshot? value,
+    Future<VoiceSnapshot>? starting, {
+    bool stopPlayback = true,
+  }) async {
     if (starting != null) {
       try {
         value = await starting;
@@ -252,6 +420,9 @@ class VoiceController extends ChangeNotifier {
 
   void _forgetLocal() {
     _epoch++;
+    approvalId = null;
+    approvalHeard = '';
+    _approvalBinding = null;
     snapshot = null;
     transcript = null;
     error = '';
@@ -262,12 +433,21 @@ class VoiceController extends ChangeNotifier {
   bool _ownedAudio(VoiceSnapshot value) =>
       value.mode == 'wake' ||
       value.captureId != null ||
-      const {'recording', 'preparing', 'transcribing', 'speaking', 'listening'}
-          .contains(value.state);
+      const {
+        'recording',
+        'preparing',
+        'transcribing',
+        'speaking',
+        'listening',
+      }.contains(value.state);
 
   /// Best effort, bounded to the target it was issued for.
-  Future<void> _release(DesktopVoiceApi api, String sid, VoiceSnapshot value,
-      {bool stopPlayback = true}) async {
+  Future<void> _release(
+    DesktopVoiceApi api,
+    String sid,
+    VoiceSnapshot value, {
+    bool stopPlayback = true,
+  }) async {
     final epoch = _epoch;
     Future<void> send(String action, {String? capture}) async {
       try {

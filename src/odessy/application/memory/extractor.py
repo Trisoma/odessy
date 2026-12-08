@@ -23,8 +23,8 @@ DEFAULT_MIN_CONFIDENCE = 0.65
 MAX_CANDIDATES_PER_TURN = 5
 MIN_TEXT_LEN = 6
 
-_CODE_FENCE = re.compile(r'```[\s\S]*?```')
-_SENTENCE_SPLIT = re.compile(r'(?:\r?\n|[。；;]|(?<!\d)\.(?:\s+|$))+')
+_OPEN_FENCE = re.compile(r'^[ \t]*(`{3,}|~{3,})(.*)$')
+_SENTENCE_SPLIT = re.compile(r'(?:\r?\n|[。；;]|(?<!\d)\.(?:\s+|$)|(?<=？)\s*|(?<=\?)(?:\s+|$))+')
 _QUESTION_END = re.compile(r'[?？]\s*$')
 
 _PREFERENCE_CUES = (
@@ -52,6 +52,32 @@ class ExtractedCandidate:
     text: str
     kind: str = 'fact'
     confidence: float = 0.75
+
+
+def _strip_code_fences(text: str) -> str:
+    """Exclude backtick and tilde fenced code blocks (including unclosed fences at EOF)."""
+    kept: list[str] = []
+    fence_char: str | None = None
+    fence_len = 0
+    for line in text.splitlines(keepends=True):
+        if fence_char is None:
+            match = _OPEN_FENCE.match(line.rstrip('\r\n'))
+            if match is not None:
+                marker, info = match.group(1), match.group(2)
+                if not (marker[0] == '`' and '`' in info):
+                    fence_char = marker[0]
+                    fence_len = len(marker)
+                    continue
+            kept.append(line)
+        else:
+            stripped = line.strip()
+            if (
+                len(stripped) >= fence_len
+                and all(ch == fence_char for ch in stripped)
+            ):
+                fence_char = None
+                fence_len = 0
+    return ''.join(kept)
 
 
 def _clean_sentence(raw: str) -> str:
@@ -85,7 +111,7 @@ def extract_rule_candidates(user_text: str, assistant_text: str = '') -> list[Ex
     _ = assistant_text
     if not isinstance(user_text, str) or not user_text.strip():
         return []
-    stripped = _CODE_FENCE.sub(' ', user_text)
+    stripped = _strip_code_fences(user_text)
     results: list[ExtractedCandidate] = []
     seen: set[str] = set()
     for part in _SENTENCE_SPLIT.split(stripped):
@@ -174,9 +200,12 @@ class TurnMemoryExtractor:
 
         if self.llm_extractor is not None:
             try:
-                raw = self.llm_extractor(user_text, assistant_text)
-                if inspect.isawaitable(raw):
-                    raw = await raw
+                if inspect.iscoroutinefunction(self.llm_extractor):
+                    raw = await self.llm_extractor(user_text, assistant_text)
+                else:
+                    raw = await asyncio.to_thread(self.llm_extractor, user_text, assistant_text)
+                    if inspect.isawaitable(raw):
+                        raw = await raw
                 _add(parse_llm_candidates(raw, min_confidence=self.min_confidence))
             except Exception:
                 logger.warning('LLM memory extraction failed; keeping rule-based candidates', exc_info=True)
