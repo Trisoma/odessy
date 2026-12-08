@@ -1,11 +1,15 @@
 import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:odessy_client/odessy_client.dart';
 
 /// Sequences SSH setup and command grants; the backend owns trust and execution.
 class SshConnectionController extends ChangeNotifier {
-  SshConnectionController(this.api,
-      {this.onExecutionChanged, this.beforeExecutionChange});
+  SshConnectionController(
+    this.api, {
+    this.onExecutionChanged,
+    this.beforeExecutionChange,
+  });
   final Future<void> Function()? onExecutionChanged;
   final void Function(bool enabled)? beforeExecutionChange;
   Json? execution;
@@ -14,9 +18,11 @@ class SshConnectionController extends ChangeNotifier {
 
   void _readConnections(Json result) {
     multiHost = result['multi_host'] == true;
-    connections = List.unmodifiable((result['connections'] as List? ?? const [])
-        .whereType<Map>()
-        .map((row) => Map<String, dynamic>.from(row)));
+    connections = List.unmodifiable(
+      (result['connections'] as List? ?? const []).whereType<Map>().map(
+            (row) => Map<String, dynamic>.from(row),
+          ),
+    );
   }
 
   Future<void> disconnectDevice(String connectionId) async {
@@ -28,8 +34,9 @@ class SshConnectionController extends ChangeNotifier {
     _notify();
     try {
       beforeExecutionChange?.call(false);
-      final result =
-          await (client as MultiHostSshApi).disconnectSshDevice(connectionId);
+      final result = await (client as MultiHostSshApi).disconnectSshDevice(
+        connectionId,
+      );
       if (_disposed || epoch != _epoch) return;
       _readConnections(result);
       execution = result['execution'] is Map
@@ -118,6 +125,81 @@ class SshConnectionController extends ChangeNotifier {
     }
   }
 
+  List<Json> hardwareDevices = const [];
+  bool hardwareAvailable = false;
+  String hardwareError = '';
+
+  Json? get selectedHardware {
+    for (final device in hardwareDevices) {
+      if (device['host_id'] == targetHostId) return device;
+    }
+    return null;
+  }
+
+  void _readHardware(Json result) {
+    hardwareAvailable = true;
+    hardwareDevices = ((result['devices'] as List?) ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .where((device) => device['id'] is String && device['alias'] is String)
+        .toList(growable: false);
+  }
+
+  Future<void> _loadHardware(SshConnectionApi client, int epoch) async {
+    if (client is! SshHardwareApi) return;
+    try {
+      final result = await (client as SshHardwareApi).sshHardwareStatus();
+      if (_disposed || epoch != _epoch) return;
+      _readHardware(result);
+      hardwareError = '';
+    } on SshConnectionFailure catch (failure) {
+      if (_disposed || epoch != _epoch) return;
+      hardwareDevices = const [];
+      hardwareAvailable = failure.status != 404;
+      hardwareError = failure.status == 404 ? '' : failure.message;
+    } catch (_) {
+      if (_disposed || epoch != _epoch) return;
+      hardwareDevices = const [];
+      hardwareError = 'Could not load camera and mount access.';
+    }
+  }
+
+  Future<void> enableHardware(String hostId) =>
+      _changeHardware((client) => client.enableSshHardware(hostId));
+
+  Future<void> renameHardware(String id, String alias) =>
+      _changeHardware((client) => client.renameSshHardware(id, alias));
+
+  Future<void> disableHardware(String id) =>
+      _changeHardware((client) => client.disableSshHardware(id));
+
+  Future<void> _changeHardware(
+    Future<Json> Function(SshHardwareApi) request,
+  ) async {
+    final client = api;
+    if (client is! SshHardwareApi || busy || _disposed) return;
+    final epoch = _epoch;
+    busy = true;
+    busyAction = 'hardware';
+    hardwareError = '';
+    _notify();
+    try {
+      final result = await request(client as SshHardwareApi);
+      if (!_disposed && epoch == _epoch) _readHardware(result);
+    } on SshConnectionFailure catch (failure) {
+      if (!_disposed && epoch == _epoch) hardwareError = failure.message;
+    } catch (_) {
+      if (!_disposed && epoch == _epoch) {
+        hardwareError = 'Could not update camera and mount access.';
+      }
+    } finally {
+      if (!_disposed && epoch == _epoch) {
+        busy = false;
+        busyAction = '';
+        _notify();
+      }
+    }
+  }
+
   SshConnectionApi? api;
   List<String> aliases = const [];
   String? selected;
@@ -165,6 +247,9 @@ class SshConnectionController extends ChangeNotifier {
     _poll?.cancel();
     _poll = null;
     aliases = const [];
+    hardwareDevices = const [];
+    hardwareAvailable = false;
+    hardwareError = '';
     connections = const [];
     multiHost = false;
     selected = null;
@@ -190,6 +275,8 @@ class SshConnectionController extends ChangeNotifier {
       if (_disposed || epoch != _epoch) return;
       final previousHost = targetHostId;
       target = saved;
+      await _loadHardware(client, epoch);
+      if (_disposed || epoch != _epoch) return;
       if (client is SshExecutionApi) {
         try {
           final selectedExecution =
@@ -254,8 +341,13 @@ class SshConnectionController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> connect(String address,
-      {int? port, String password = '', bool reloadSession = true}) async {
+  Future<void> connect(
+    String address, {
+    int? port,
+    String password = '',
+    String displayName = '',
+    bool reloadSession = true,
+  }) async {
     final client = api;
     if (client == null || busy || _disposed) return;
     if (address.trim().isEmpty) {
@@ -278,8 +370,18 @@ class SshConnectionController extends ChangeNotifier {
     message = 'Connecting to ${selected!}${port == null ? '' : ':$port'}…';
     _notify();
     try {
-      final result = await (client as TemporarySshConnectionApi)
-          .connectSsh(selected!, port: port, password: password);
+      final result = client is SshHardwareApi && displayName.trim().isNotEmpty
+          ? await (client as SshHardwareApi).connectNamedSsh(
+              selected!,
+              port: port,
+              password: password,
+              displayName: displayName,
+            )
+          : await (client as TemporarySshConnectionApi).connectSsh(
+              selected!,
+              port: port,
+              password: password,
+            );
       if (_disposed || epoch != _epoch) return;
       identity = result['identity'] is Map
           ? Map<String, dynamic>.from(result['identity'] as Map)
@@ -305,6 +407,7 @@ class SshConnectionController extends ChangeNotifier {
     } catch (failure) {
       if (!_disposed && epoch == _epoch) _fail(failure);
     } finally {
+      if (!_disposed && epoch == _epoch) await _loadHardware(client, epoch);
       if (!_disposed && epoch == _epoch && client is SshExecutionApi) {
         final previous = execution;
         try {
@@ -397,11 +500,15 @@ class SshConnectionController extends ChangeNotifier {
     try {
       if (password.isNotEmpty && client is! SshPasswordConnectionApi) {
         throw const SshConnectionFailure(
-            503, 'Password login requires an updated local service.');
+          503,
+          'Password login requires an updated local service.',
+        );
       }
       final result = password.isNotEmpty
-          ? await (client as SshPasswordConnectionApi)
-              .testSshPassword(alias, password)
+          ? await (client as SshPasswordConnectionApi).testSshPassword(
+              alias,
+              password,
+            )
           : await client.testSshAlias(alias);
       if (_disposed || epoch != _epoch || selected != alias) return;
       test = result['test'] is Map
@@ -436,11 +543,15 @@ class SshConnectionController extends ChangeNotifier {
     try {
       if (password.isNotEmpty && client is! SshPasswordConnectionApi) {
         throw const SshConnectionFailure(
-            503, 'Password login requires an updated local service.');
+          503,
+          'Password login requires an updated local service.',
+        );
       }
       final result = password.isNotEmpty
-          ? await (client as SshPasswordConnectionApi)
-              .saveSshPassword(alias, password)
+          ? await (client as SshPasswordConnectionApi).saveSshPassword(
+              alias,
+              password,
+            )
           : await client.saveSshTarget(alias);
       if (_disposed || epoch != _epoch || selected != alias) return;
       final previousHost = targetHostId;
@@ -483,6 +594,8 @@ class SshConnectionController extends ChangeNotifier {
       final result = await client.removeSshTarget();
       if (_disposed || epoch != _epoch) return;
       target = null;
+      await _loadHardware(client, epoch);
+      if (_disposed || epoch != _epoch) return;
       final hadExecution = execution != null;
       execution = null;
       if (hadExecution) await onExecutionChanged?.call();

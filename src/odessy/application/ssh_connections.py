@@ -37,8 +37,9 @@ class SshConnectionError(ValueError):
 
 
 class SshConnections:
-    def __init__(self, monitor):
+    def __init__(self, monitor, hardware=None):
         self.monitor = monitor
+        self.hardware = hardware
         self._lock = asyncio.Lock()
         self._login_verified = False
         self._verified_identity = None
@@ -50,9 +51,21 @@ class SshConnections:
 
     async def _enable_execution(self):
         epoch = self._execution_epoch
-        from odessy.tools.ssh_executor import connections, add, SshExecutionConnection
+        from odessy.tools.ssh_executor import connections, add
         from odessy.tools.lan_executor import current as lan_target
         if lan_target() is not None:raise SshConnectionError('Disconnect experimental LAN execution first.',status=409)
+        connection = await self._verified_connection()
+        if any(c.target == connection.target for c in connections()):
+            raise SshConnectionError('This device already has command access.', status=409)
+        if epoch != self._execution_epoch:
+            raise SshConnectionError('SSH selection was cancelled. Reconnect and review again.',status=409)
+        if lan_target() is not None:
+            raise SshConnectionError('LAN execution changed while selecting SSH. Disconnect it first.',status=409)
+        add(connection)
+        return self.execution_status()
+
+    async def _verified_connection(self):
+        from odessy.tools.ssh_executor import SshExecutionConnection
         settings=self._settings()
         if not self._login_verified or not settings.ssh_alias:
             raise SshConnectionError('Connect and verify SSH login first.',status=409)
@@ -73,21 +86,45 @@ class SshConnections:
             raise SshConnectionError('SSH execution preview supports direct connections; jump hosts are unavailable.',status=409)
         if not identity.public_keys:
             raise SshConnectionError('Trusted SSH public key unavailable. Reconnect.',status=409)
-        if any(c.host.alias == host.alias and c.host.port == host.port for c in connections()):
-            raise SshConnectionError('This device already has command access.', status=409)
         lease=getattr(self.monitor,'ssh_password_lease',None)
         if settings.ssh_authentication=='password' and not getattr(lease,'active',False):
             raise SshConnectionError('SSH password expired. Reconnect.',status=409)
         helper=getattr(settings,'binary','')
-        if epoch != self._execution_epoch:
-            raise SshConnectionError('SSH selection was cancelled. Reconnect and review again.',status=409)
-        if lan_target() is not None:
-            raise SshConnectionError('LAN execution changed while selecting SSH. Disconnect it first.',status=409)
-        connection=SshExecutionConnection(host,settings.ssh_display_name or host.alias,
-            identity.primary_fingerprint,self._binary(settings),lease,helper,
+        return SshExecutionConnection(host, settings.ssh_display_name or host.alias,
+            identity.primary_fingerprint, self._binary(settings), lease, helper,
             public_keys=identity.public_keys)
-        add(connection)
-        return self.execution_status()
+
+    async def enable_hardware(self, host_id):
+        async with self._lock:
+            settings = self._settings()
+            if host_id != settings.ssh_host_id or not host_id:
+                raise SshConnectionError('Select the verified SSH device in Devices.', status=409)
+            epoch = self._execution_epoch
+            previous = self._verified_identity
+            def revalidate():
+                if (epoch != self._execution_epoch or self._verified_identity is not previous
+                        or self._settings().ssh_host_id != host_id or not self._login_verified):
+                    raise PermissionError('Connection changed during hardware enablement.')
+            connection = await self._verified_connection()
+            try:
+                await self.hardware.enable(connection, host_id, revalidate=revalidate)
+            except (OSError, ValueError, TimeoutError) as error:
+                raise SshConnectionError('Could not verify controller capabilities. Check the staged controller and reconnect.', status=409) from error
+            return self.hardware_status()
+
+    def hardware_status(self):
+        return {'devices': self.hardware.inventory()}
+
+    def disable_hardware(self, device_id):
+        self._execution_epoch += 1
+        lease = self.hardware.disable(device_id)
+        if lease is not None and lease is not getattr(self.monitor, 'ssh_password_lease', None) and not self._owns_lease(lease):
+            lease.close()
+        return self.hardware_status()
+
+    def _owns_lease(self, lease):
+        from odessy.tools.ssh_executor import owns_lease
+        return owns_lease(lease) or (self.hardware is not None and self.hardware.owns_lease(lease))
 
     def execution_status(self):
         from odessy.tools.ssh_executor import current, connections
@@ -96,16 +133,20 @@ class SshConnections:
                 'connections': [c.public() for c in connections()], 'multi_host': True}
 
     def disable_execution(self, connection_id=None):
-        from odessy.tools.ssh_executor import clear, disconnect
+        from odessy.tools.ssh_executor import connections
         self._execution_epoch += 1
-        if connection_id is None:
-            clear()
-        else:
-            try:
-                disconnect(connection_id)
-            except PermissionError as error:
-                raise SshConnectionError(str(error), status=409) from None
+        targets = [connection for connection in connections()
+                   if connection_id is None or connection.connection_id == connection_id]
+        if connection_id is not None and not targets:
+            raise SshConnectionError('SSH connection no longer exists. Refresh the device list.', status=409)
+        for connection in targets:
+            self._disconnect_execution(connection)
         return self.execution_status()
+
+    def _disconnect_execution(self, connection):
+        from odessy.tools.ssh_executor import disconnect
+        shared = self.hardware is not None and self.hardware.owns_lease(connection.lease)
+        disconnect(connection.connection_id, keep_lease=shared)
 
     def _settings(self):
         settings = getattr(self.monitor, 'settings', None)
@@ -212,7 +253,6 @@ class SshConnections:
 
     async def save(self, alias: str, display_name: str = '', password: str = '') -> dict[str, object]:
         async with self._lock:
-            from odessy.tools.ssh_executor import owns_lease
             self._revoke_target(alias)
             self._login_verified=False
             old = getattr(self.monitor, 'ssh_password_lease', None)
@@ -226,31 +266,36 @@ class SshConnections:
                 current = getattr(self.monitor, 'ssh_password_lease', None)
                 if candidate is not old and current is not candidate and candidate:
                     candidate.close()
-                if current is candidate and old is not candidate and old and not owns_lease(old):
+                if current is candidate and old is not candidate and old and not self._owns_lease(old):
                     old.close()
                 raise
-            if old is not candidate and old and not owns_lease(old):
+            if old is not candidate and old and not self._owns_lease(old):
                 old.close()
             return result
 
-    async def connect(self, target: str, *, port: int | None = None, password: str = '') -> dict[str, object]:
+    async def connect(self, target: str, *, port: int | None = None, password: str = '', display_name: str = '') -> dict[str, object]:
         """Connect only for this running service; never write target or credentials."""
         if port is not None and (type(port) is not int or not 1 <= port <= 65535):
             raise SshConnectionError('Port must be between 1 and 65535')
+        if display_name:
+            from odessy.devices.hardware import display_alias
+            try:
+                display_name = display_alias(display_name)
+            except ValueError as error:
+                raise SshConnectionError(str(error)) from None
         async with self._lock:
-            from odessy.tools.ssh_executor import owns_lease
             self._revoke_target(target, port=port)
             self._login_verified=False
             old = getattr(self.monitor, 'ssh_password_lease', None)
             candidate = PasswordLease(password) if password else None
             try:
-                result = await self._coordinated(self._save(target, target, candidate,
+                result = await self._coordinated(self._save(target, display_name, candidate,
                     temporary=True, port=port))
             finally:
                 current = getattr(self.monitor, 'ssh_password_lease', None)
                 if candidate is not None and current is not candidate:
                     candidate.close()
-                if old is not None and current is not old and not owns_lease(old):
+                if old is not None and current is not old and not self._owns_lease(old):
                     old.close()
             return result
 
@@ -278,6 +323,7 @@ class SshConnections:
             _validate_alias(alias)
         except SshError as error:
             raise SshConnectionError(str(error), status=400) from None
+        explicit_display_name = bool(display_name.strip())
         display_name = display_name.strip() or alias
         try:
             validate_env_value(display_name)
@@ -291,7 +337,7 @@ class SshConnections:
             if temporary:
                 return {'schema_version': 1, 'connected': False, **result}
             raise SshConnectionError(str(result['test'].get('message') or 'SSH login failed'), status=409)
-        if temporary and '@' in alias:
+        if temporary and not explicit_display_name and '@' in alias:
             hostname = result['test'].get('hostname', '')
             # Accept only bounded display metadata from a successful probe.
             import re
@@ -405,23 +451,28 @@ class SshConnections:
                            'authorized_keys access on the host; remove those separately if needed.'}
 
     def _revoke_target(self, alias, *, port=None):
-        from odessy.tools.ssh_executor import connections, disconnect
+        from odessy.tools.ssh_executor import connections
+        if self.hardware is not None:
+            for device_id in self.hardware.matching_ids(alias=alias, port=port):
+                self.disable_hardware(device_id)
         for connection in connections():
             if connection.host.alias == alias and (port is None or connection.host.port == port):
-                disconnect(connection.connection_id)
+                self._disconnect_execution(connection)
 
     def close(self):
+        if self.hardware is not None:
+            for device_id in self.hardware.matching_ids():
+                self.disable_hardware(device_id)
         self.disable_execution()
         self._forget_login()
 
     def _forget_login(self):
-        from odessy.tools.ssh_executor import owns_lease
         self._login_verified=False
         self._verified_identity=None
         lease = getattr(self.monitor, 'ssh_password_lease', None)
         if lease:
             self.monitor.ssh_password_lease = None
-            if not owns_lease(lease):
+            if not self._owns_lease(lease):
                 lease.close()
 
     async def _rollback(self, path, previous, settings) -> bool:
@@ -441,10 +492,10 @@ class SshConnections:
         return file_ok and runtime_ok
 
 
-def register(app, monitor):
+def register(app, monitor, hardware=None):
     from fastapi import HTTPException, Request
 
-    manager = SshConnections(monitor)
+    manager = SshConnections(monitor, hardware)
     app.state.ssh_connections = manager
 
     async def body(request: Request) -> dict:
@@ -471,6 +522,50 @@ def register(app, monitor):
     def idle():
         if any(c.running or c.pending_approvals for c in app.state.sessions.values()):
             raise HTTPException(409,'Stop active turns before changing the SSH execution target')
+
+    def publish_devices():
+        if hardware is not None:
+            for controller in tuple(app.state.sessions.values()):
+                if getattr(controller, 'engine', None) == 'legacy':
+                    controller.emit('devices_changed', {})
+
+    if hardware is not None:
+        @app.get('/v1/ssh/hardware')
+        async def hardware_status():
+            return manager.hardware_status()
+
+        @app.post('/v1/ssh/hardware')
+        async def enable_hardware(request: Request):
+            data = await body(request)
+            if (set(data) != {'host_id', 'confirmed'} or data.get('confirmed') is not True
+                    or not isinstance(data.get('host_id'), str)):
+                raise HTTPException(400, 'Confirm camera and mount control on this verified device.')
+            try:
+                result = await manager.enable_hardware(data['host_id'])
+            except SshConnectionError as error:
+                failure(error)
+            publish_devices()
+            return result
+
+        @app.patch('/v1/ssh/hardware/{device_id}')
+        async def rename_hardware(device_id: str, request: Request):
+            data = await body(request)
+            if set(data) != {'alias'}:
+                raise HTTPException(400, 'Provide one display name.')
+            try:
+                hardware.rename(device_id, data['alias'])
+            except ValueError as error:
+                raise HTTPException(400, str(error)) from None
+            except PermissionError as error:
+                raise HTTPException(409, str(error)) from None
+            publish_devices()
+            return manager.hardware_status()
+
+        @app.delete('/v1/ssh/hardware/{device_id}')
+        async def disable_hardware(device_id: str):
+            result = manager.disable_hardware(device_id)
+            publish_devices()
+            return result
 
     @app.post('/v1/ssh/execution')
     async def ssh_enable_execution(request: Request):
@@ -538,7 +633,7 @@ def register(app, monitor):
     async def ssh_connect(request: Request):
         idle()
         data = await body(request)
-        if set(data) - {'target', 'port', 'password'} or not isinstance(data.get('target'), str) or not data['target']:
+        if set(data) - {'target', 'port', 'password', 'display_name'} or not isinstance(data.get('target'), str) or not data['target']:
             raise HTTPException(400, 'Enter user@hostname or an SSH alias')
         port = data.get('port')
         if port is not None and (type(port) is not int or not 1 <= port <= 65535):
@@ -546,10 +641,15 @@ def register(app, monitor):
         password = data.get('password', '')
         if not isinstance(password, str) or len(password) > 1024 or any(c in password for c in '\r\n\x00'):
             raise HTTPException(400, 'Invalid password')
+        display_name = data.get('display_name', '')
+        if not isinstance(display_name, str):
+            raise HTTPException(400, 'Enter a valid display name.')
         try:
-            return await manager.connect(data['target'], port=port, password=password)
+            return await manager.connect(data['target'], port=port, password=password, display_name=display_name)
         except SshConnectionError as error:
             failure(error)
+        finally:
+            publish_devices()
 
     @app.post('/v1/ssh/target')
     async def ssh_save(request: Request):
@@ -573,3 +673,5 @@ def register(app, monitor):
             return await manager.remove()
         except SshConnectionError as error:
             failure(error)
+        finally:
+            publish_devices()

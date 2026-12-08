@@ -21,7 +21,7 @@ from .simulated import DeviceFleetServer, SimulatedFleet
 from .raspfan_controller import Response, SERVO_OPERATIONS
 from .servo_plan import validate_motion_arguments
 
-CONTROLLER_COMMAND = "python3 /home/JFan/.odessy-raspfan-servo-v1/controller.py"
+CONTROLLER_COMMAND = 'python3 -B "$HOME/.odessy-raspfan-servo-v1/controller.py"'
 MAX_WIRE = 360 * 1024
 WIRE_OPERATION = {"device.status": "device.status", "device.image": "camera.capture", "servo.move": "servo.move", "servo.gesture": "servo.gesture"}
 
@@ -37,15 +37,16 @@ class RaspFanDevice:
 
 
 class SshControllerClient:
-    def __init__(self, connection):
+    def __init__(self, connection, *, preflight=None):
         self.connection = connection
+        self.preflight = preflight if preflight is not None else connection.server().preflight
         self.process = None
         self.directory = None
         self.spawn = asyncio.create_subprocess_exec
 
     def binding(self):
         c = self.connection
-        c.server().preflight()
+        self.preflight()
         value = {"connection_id": c.connection_id, "host": asdict(c.host),
                  "fingerprint": c.fingerprint, "keys": c.public_keys, "binary": c.binary,
                  "lease": id(c.lease)}
@@ -54,14 +55,14 @@ class SshControllerClient:
     async def open(self, expected):
         c = self.connection
         if self.binding() != expected:
-            raise PermissionError("RaspFan connection changed; review the target again")
+            raise PermissionError("Device connection changed; review the target again")
         identity = await asyncio.to_thread(read_identity, c.host, ssh=c.binary)
         if (self.binding() != expected
                 or c.fingerprint not in {fp for _, fp in identity.fingerprints}):
-            raise PermissionError("RaspFan SSH identity changed")
+            raise PermissionError("Device SSH identity changed")
         keys = matching_keys(c.public_keys, c.fingerprint)
         if not keys:
-            raise PermissionError("RaspFan trusted public key is unavailable")
+            raise PermissionError("Device trusted public key is unavailable")
         self.directory = tempfile.TemporaryDirectory(prefix="odessy-raspfan-")
         known = Path(self.directory.name) / "known_hosts"
         endpoint = c.host.hostname if c.host.port == 22 else f"[{c.host.hostname}]:{c.host.port}"
@@ -87,22 +88,22 @@ class SshControllerClient:
         c.processes.add(self.process)
         ready = await asyncio.wait_for(self.process.stdout.readline(), 10)
         if ready != b'{"ready": 1}\n' or self.binding() != expected:
-            raise ConnectionError("RaspFan controller did not become ready; nothing sent")
+            raise ConnectionError("Device controller did not become ready; nothing sent")
 
     def send(self, request):
         if self.process is None or self.process.returncode is not None or self.process.stdin.is_closing():
-            raise ConnectionError("RaspFan controller disconnected")
+            raise ConnectionError("Device controller disconnected")
         self.process.stdin.write(json.dumps(request, allow_nan=False).encode() + b"\n")
 
     def cancel(self, operation_id):
         if self.process is None or self.process.returncode is not None:
-            raise ConnectionError("RaspFan controller disconnected")
+            raise ConnectionError("Device controller disconnected")
         self.process.stdin.write(json.dumps({"cancel": operation_id}).encode() + b"\n")
 
     async def receive(self, timeout):
         raw = await asyncio.wait_for(self.process.stdout.readline(), timeout)
         if not raw.endswith(b"\n") or len(raw) > MAX_WIRE:
-            raise ConnectionError("RaspFan result missing or exceeds the wire limit")
+            raise ConnectionError("Device result missing or exceeds the wire limit")
         return json.loads(raw)
 
     async def close(self):
@@ -127,14 +128,14 @@ class HybridTransport:
         self.active = {}
 
     def dispatch(self, job):
-        if job.device_id != "raspfan":
+        if job.id not in self.pending and self.simulated is not None:
             return self.simulated.dispatch(job)
         client, request = self.pending.pop(job.id)
         self.active[job.id] = client
         client.send(request)
 
     def cancel(self, job):
-        if job.device_id != "raspfan":
+        if job.id not in self.active and self.simulated is not None:
             return self.simulated.cancel(job)
         if job.operation in SERVO_OPERATIONS and job.id in self.active:
             self.active[job.id].cancel(job.id)
@@ -217,6 +218,12 @@ class RaspFanServer(DeviceFleetServer):
         payload = validate_motion_arguments(name, arguments) if name in SERVO_OPERATIONS else {}
         device = self.fleet.resolve(arguments)
         client = self.fleet.client_factory(self.fleet.connection)
+        return await self._run_job(name, arguments, before_dispatch, payload, device, client)
+
+    def _resolve_operation(self, name, arguments):
+        return self.fleet.resolve(arguments)
+
+    async def _run_job(self, name, arguments, before_dispatch, payload, device, client):
         expected = client.binding()
         job = None
         try:
@@ -224,8 +231,8 @@ class RaspFanServer(DeviceFleetServer):
             # again after this await and immediately before the durable send boundary.
             await client.open(expected)
             before_dispatch()
-            if client.binding() != expected or self.fleet.resolve(arguments) != device:
-                raise PermissionError("RaspFan target changed before dispatch")
+            if client.binding() != expected or self._resolve_operation(name, arguments) != device:
+                raise PermissionError("Device target changed before dispatch")
             requested = ({'requested_moves': payload['moves']} if name == 'servo.move'
                          else {'requested_gesture': payload} if name == 'servo.gesture' else {})
             service = self.fleet.service
@@ -241,11 +248,11 @@ class RaspFanServer(DeviceFleetServer):
             if job.state == "running":
                 response = await client.receive(self.fleet.timeout)
                 if client.binding() != expected:
-                    raise ConnectionError("RaspFan connection changed after dispatch")
+                    raise ConnectionError("Device connection changed after dispatch")
                 try:
                     response = Response.parse(response, operation_id=job.id, operation=WIRE_OPERATION[name])
                 except (ValueError, TypeError) as error:
-                    raise ConnectionError("RaspFan response identity is unconfirmed") from error
+                    raise ConnectionError("Device response identity is unconfirmed") from error
                 try:
                     image = None
                     encoded = response.image_b64
@@ -261,7 +268,7 @@ class RaspFanServer(DeviceFleetServer):
                         job.generation, response.outcome, result=response.result, image=image))
                 except (ValueError, TypeError):
                     job = service.report(device.id, DeviceReport(job.id, job.session_id, device.id,
-                        job.generation, "failed", result={"error": "RaspFan returned an invalid or oversized result"}))
+                        job.generation, "failed", result={"error": "Device returned an invalid or oversized result"}))
         except asyncio.CancelledError:
             if job is not None:
                 service = self.fleet.service
@@ -279,13 +286,13 @@ class RaspFanServer(DeviceFleetServer):
                     self._progress(confirmed)
                 except Exception:
                     service.disconnect(device.id, generation=job.generation, job_id=job.id,
-                        reason="Chat stopped after dispatch; RaspFan outcome unknown")
+                        reason="Chat stopped after dispatch; device outcome unknown")
             raise
         except Exception:
             if job is None:
                 raise
             self.fleet.service.disconnect(device.id, generation=job.generation, job_id=job.id,
-                reason="Contact lost after dispatch; RaspFan outcome unknown; not retried")
+                reason="Contact lost after dispatch; device outcome unknown; not retried")
             job = self.fleet.service.get(job.session_id, job.id)
         finally:
             if job is not None:

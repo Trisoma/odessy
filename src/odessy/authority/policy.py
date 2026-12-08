@@ -216,6 +216,21 @@ class OdessyPolicy:
                 risk="high",
                 rule="tool_not_allowed",
             )
+        if request.name == 'device.lookup':
+            from odessy.devices.hardware import display_alias
+            try:
+                if set(request.arguments) != {'alias'}:
+                    raise ValueError('Provide exactly one display alias.')
+                display_alias(request.arguments['alias'])
+            except ValueError as error:
+                return PolicyDecision('deny', str(error), 'low', rule='tool_arguments')
+            return PolicyDecision('allow', 'Look up enabled device names without dispatch', 'low', rule='device_lookup')
+        if request.name == 'device.image':
+            if (set(request.arguments) != {'device_id'} or
+                    not isinstance(request.arguments.get('device_id'), str) or
+                    not 0 < len(request.arguments['device_id']) <= 160):
+                return PolicyDecision('deny', 'Name exactly one device identity', 'high', rule='tool_arguments')
+            return PolicyDecision('confirm', 'Approve one photo on the exact device', 'high', rule='device_exact_target')
         if request.name in {'servo.move', 'servo.gesture'}:
             from odessy.devices.servo_plan import validate_motion_arguments
             try:
@@ -224,7 +239,7 @@ class OdessyPolicy:
                 return PolicyDecision('deny', str(error), 'high', rule='tool_arguments')
             action = 'gesture and repeat count' if request.name == 'servo.gesture' else 'ordered servo sequence'
             return PolicyDecision('confirm', f'Approve the exact target and {action}', 'high', rule='device_exact_target')
-        if request.name in {'device.status', 'device.image'}:
+        if request.name == 'device.status':
             if (set(request.arguments) != {'device_id'} or
                     not isinstance(request.arguments.get('device_id'), str) or
                     not request.arguments['device_id'] or len(request.arguments['device_id']) > 160):

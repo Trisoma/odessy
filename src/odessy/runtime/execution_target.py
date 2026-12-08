@@ -59,7 +59,11 @@ class ExecutionTargetResolver:
             # peer identity the operator enrolled rather than just a namespace string.
             target.update(dict(getattr(config, 'target_metadata', {}) or {}))
         if name in {'ssh.run', 'device.status', 'device.image', 'servo.move', 'servo.gesture'} and callable(getattr(server, 'execution_identity', None)):
-            target.update(server.execution_identity(action.arguments))
+            operation_identity = getattr(server, 'operation_identity', None)
+            if callable(operation_identity):
+                target.update(operation_identity(name, action.arguments))
+            else:
+                target.update(server.execution_identity(action.arguments))
         if name == 'agent.delegate':
             if self._jobs is None:
                 raise PermissionError('Delegation target preflight is unavailable')

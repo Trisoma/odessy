@@ -44,6 +44,7 @@ MEMORY_TOOLS = frozenset({"memory.propose"})
 
 #: Every tool of Odessy's own the default policy knows.
 BUILTIN_TOOLS = frozenset({
+    "device.lookup",
     "device.status",
     "device.image",
     "servo.move",

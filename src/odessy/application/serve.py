@@ -21,6 +21,35 @@ def validate_binding(host, port):
     return host, port
 
 
+def create_desktop_app(*, workspace, backend=None, token=None, use_fake_model=False,
+                       runtime_configuration=None, desktop_voice=None, voice_configuration=None,
+                       usage_history=None, hardware=None, monitoring=None, model=None):
+    from odessy.application.api import create_app
+    from odessy.application.bootstrap import create_controller
+    from odessy.collaboration.config import load_config
+    turn_lock = asyncio.Lock()
+
+    async def factory(restore=None, runtime=None):
+        return await create_controller(workspace=workspace, use_fake_model=use_fake_model, model=model,
+                                       backend=backend, turn_lock=turn_lock, restore=restore,
+                                       runtime_selection=runtime, hardware=hardware)
+
+    def profiles():
+        config = load_config()
+        from odessy.models.cloud_model import CLOUD_PROVIDERS
+        chosen = backend or os.environ.get('ODESSY_MODEL_BACKEND', 'lfm')
+        label = (os.environ.get('ODESSY_CLOUD_MODEL') or CLOUD_PROVIDERS[chosen].default_model) if chosen in CLOUD_PROVIDERS else os.environ.get('ODESSY_MODEL_NAME') or os.environ.get('ODESSY_OLLAMA_MODEL') or chosen
+        return {'current': {'name': 'current', 'provider': chosen, 'model': 'fake' if use_fake_model else label},
+                'auto': {'name': 'auto', 'adapter': 'auto'},
+                'local': {'name': 'local', 'adapter': 'lfm'},
+                **{name: profile.public_dict() for name, profile in config.participants.items()}}
+
+    return create_app(factory, config=load_config(), profiles=profiles, runtime_configuration=runtime_configuration,
+                      desktop_voice=desktop_voice, token=token, usage_history=usage_history, conversations_enabled=True,
+                      voice_configuration=voice_configuration, monitoring=monitoring, hardware=hardware,
+                      device_jobs=hardware.service if hardware is not None else None)
+
+
 async def run_server(*, host='127.0.0.1', port=8765, use_fake_model=False,
                      backend=None, token=None, workspace=None, watch_stdin=False,
                      print_token=True, runtime_configuration=None, desktop_voice=None, voice_configuration=None):
@@ -38,37 +67,23 @@ async def run_server(*, host='127.0.0.1', port=8765, use_fake_model=False,
         import uvicorn
     except ImportError as exc:
         raise RuntimeError('Install odessy[ui] to run the HTTP server') from exc
-    from odessy.application.api import create_app
-    from odessy.application.bootstrap import create_controller
-    from odessy.collaboration.config import load_config
+    from odessy.application.conversations.store import default_store_path
+    from odessy.devices.hardware import HardwareFleet
     from odessy.models.usage import set_usage_history
     from odessy.models.usage_history import UsageHistory, default_history_path
 
     workspace = Path(workspace or Path.cwd()).resolve()
-    turn_lock = asyncio.Lock()
-
-    async def factory(restore=None, runtime=None):
-        # Each session captures a freshly validated config and owns its resources. An
-        # explicit ``runtime`` chooses the engine for a new session; ``None`` keeps the
-        # installation's existing resolution, so a desktop that never selects one is
-        # unchanged.
-        return await create_controller(workspace=workspace, use_fake_model=use_fake_model,
-                                       backend=backend, turn_lock=turn_lock, restore=restore,
-                                       runtime_selection=runtime)
-
-    def profiles():
-        config = load_config()
-        from odessy.models.cloud_model import CLOUD_PROVIDERS
-        chosen = backend or os.environ.get('ODESSY_MODEL_BACKEND', 'lfm')
-        model = (os.environ.get('ODESSY_CLOUD_MODEL') or CLOUD_PROVIDERS[chosen].default_model) if chosen in CLOUD_PROVIDERS else os.environ.get('ODESSY_MODEL_NAME') or os.environ.get('ODESSY_OLLAMA_MODEL') or chosen
-        return {'current': {'name': 'current', 'provider': chosen, 'model': 'fake' if use_fake_model else model},
-                'auto': {'name': 'auto', 'adapter': 'auto'},
-                'local': {'name': 'local', 'adapter': 'lfm'},
-                **{name: profile.public_dict() for name, profile in config.participants.items()}}
-
+    profile = default_store_path().parent
+    profile.mkdir(parents=True, exist_ok=True)
     history = UsageHistory(default_history_path())
-    app = create_app(factory, config=load_config(), profiles=profiles, runtime_configuration=runtime_configuration, desktop_voice=desktop_voice,
-                     token=token, usage_history=history, conversations_enabled=True, voice_configuration=voice_configuration)
+    hardware = HardwareFleet(profile / 'device-jobs.sqlite')
+    try:
+        app = create_desktop_app(workspace=workspace, backend=backend, token=token, use_fake_model=use_fake_model,
+                                 runtime_configuration=runtime_configuration, desktop_voice=desktop_voice,
+                                 voice_configuration=voice_configuration, usage_history=history, hardware=hardware)
+    except BaseException:
+        hardware.close()
+        raise
     set_usage_history(history)
     address = f'[{host}]' if ':' in host else host
     print(f'[odessy] HTTP API: http://{address}:{port}', file=sys.stderr, flush=True)
@@ -100,6 +115,7 @@ async def run_server(*, host='127.0.0.1', port=8765, use_fake_model=False,
     try:
         await server.serve()
     finally:
+        hardware.close()
         set_usage_history(None)
         from odessy.tools.lan_executor import clear
         clear()

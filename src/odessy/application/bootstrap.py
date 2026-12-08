@@ -120,7 +120,7 @@ def restored_runtime_selection(runtime_selection, record):
 
 async def create_controller(*, workspace=None, model=None, backend=None, use_fake_model=False,
                             selected_profile=None, interactive=False, turn_lock=None,
-                            mode="text", durable=True, restore=None, runtime_selection=None, simulated_fleet=None):
+                            mode="text", durable=True, restore=None, runtime_selection=None, simulated_fleet=None, hardware=None):
     """``mode`` sets the per-turn model-call default: ``voice`` for spoken turns,
     ``text`` (the default) for typed turns and the session API.
 
@@ -176,7 +176,11 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
     from odessy import cli
     from odessy.tools.ssh_executor import current as current_ssh_execution
     from odessy.runtime_backends.selection import resolve_selection
-    if current_ssh_execution() is not None and resolve_selection(runtime_selection).engine != 'legacy':
+    is_custom = resolve_selection(runtime_selection).engine == 'legacy'
+    if hardware is not None and simulated_fleet is not None:
+        raise ValueError('Choose either live hardware or an explicit simulation.')
+    device_fleet = simulated_fleet if simulated_fleet is not None else hardware if is_custom else None
+    if current_ssh_execution() is not None and not is_custom:
         raise ValueError('SSH command execution preview requires the Custom runtime. Disconnect SSH execution to use Harness.')
     configured_workspace = workspace is not None
     workspace = Path(workspace or Path.cwd()).resolve()
@@ -273,11 +277,14 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
                 service, jobs, grants=grants, brief_provider=delegation_brief)))
         from odessy.interaction.tools import build_interaction_server
         servers = (*servers, ExecutionTarget(build_interaction_server(lambda: controller.interactions)))
-        if simulated_fleet is not None:
+        if device_fleet is not None:
             from odessy.devices.simulated import DeviceFleetServer
-            device_server = getattr(simulated_fleet, "server_factory", DeviceFleetServer)(simulated_fleet, lambda: controller.id,
-                                               lambda kind, data: controller.emit(kind, data),
-                                               conversation_id=lambda: getattr(controller, "_conversation_id", None))
+            device_options = {}
+            if device_fleet is hardware:
+                device_options['turn_id'] = lambda: controller.interactions.turn_id
+            device_server = getattr(device_fleet, "server_factory", DeviceFleetServer)(
+                device_fleet, lambda: controller.id, lambda kind, data: controller.emit(kind, data),
+                conversation_id=lambda: getattr(controller, "_conversation_id", None), **device_options)
             servers = (*servers, ExecutionTarget(device_server))
         names = []
         for target in servers:
@@ -317,8 +324,9 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
             collaboration=service, jobs=jobs, config=config, audit=audit,
             durable=store, session_id=restored_id, resume=restore_request,
             runtime_selection=runtime_selection)
-        if simulated_fleet is not None:
-            controller._device_inventory = simulated_fleet.inventory
+        if device_fleet is not None:
+            controller._device_inventory = device_fleet.inventory
+            controller._live_device_inventory = device_fleet is hardware
         from odessy.tools.ssh_executor import SshFleetServer
         controller._ssh_command_fleet = any(
             isinstance(target, ExecutionTarget) and isinstance(target.server, SshFleetServer)

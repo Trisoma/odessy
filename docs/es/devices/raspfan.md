@@ -1,5 +1,7 @@
 # Consulta el estado de RaspFan y toma una foto desde el chat
 
+Usa [el control por voz desde un chat Custom](voice-control.md) para conectar la Pi con el nombre que elijas.
+
 **Vista previa desde el código fuente, no validación de la aplicación instalada.**
 RaspFan es real; Atlas y Nova siguen siendo simulados. Este cambio no incluye
 un panel nuevo, instalador ni descubrimiento automático. Consulta la [guía de servos](servo-move.md).

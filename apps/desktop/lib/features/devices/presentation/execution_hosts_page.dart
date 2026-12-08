@@ -118,6 +118,7 @@ class _SshSectionState extends State<_SshSection> {
   final targetInput = TextEditingController();
   final portInput = TextEditingController();
   final passwordInput = TextEditingController();
+  final displayNameInput = TextEditingController();
   bool obscurePassword = true;
   bool initialized = false;
   SshConnectionApi? inputService;
@@ -127,6 +128,7 @@ class _SshSectionState extends State<_SshSection> {
   @override
   void dispose() {
     targetInput.dispose();
+    displayNameInput.dispose();
     portInput.dispose();
     passwordInput.clear();
     passwordInput.dispose();
@@ -148,7 +150,10 @@ class _SshSectionState extends State<_SshSection> {
     var password = passwordInput.text;
     passwordInput.clear();
     try {
-      await controller.connect(address, port: port, password: password);
+      await controller.connect(address,
+          port: port,
+          password: password,
+          displayName: displayNameInput.text.trim());
     } finally {
       password = '';
     }
@@ -168,6 +173,7 @@ class _SshSectionState extends State<_SshSection> {
         if (!identical(inputService, c.api)) {
           inputService = c.api;
           targetInput.clear();
+          displayNameInput.clear();
           portInput.clear();
           passwordInput.clear();
           initialized = false;
@@ -211,6 +217,20 @@ class _SshSectionState extends State<_SshSection> {
                                 helperText: 'Example: jaimef@10.1.1.2'),
                             onChanged: (_) => _edited(),
                             onSubmitted: (_) => _connect()),
+                        if (c.hardwareAvailable) ...[
+                          const SizedBox(height: 12),
+                          TextField(
+                              key: const Key('ssh-display-name'),
+                              controller: displayNameInput,
+                              enabled: !c.busy,
+                              maxLength: 120,
+                              textCapitalization: TextCapitalization.words,
+                              decoration: const InputDecoration(
+                                  labelText: 'Device name (optional)',
+                                  helperText:
+                                      'Use this name when asking Odessy to control the device.'),
+                              onSubmitted: (_) => _connect()),
+                        ],
                         const SizedBox(height: 12),
                         ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 180),
@@ -293,6 +313,11 @@ class _SshSectionState extends State<_SshSection> {
                       ]))),
           if (c.test != null) _testCard(context, c.test!),
           if (c.hasTarget) _targetCard(context, c, c.status),
+          if (c.hardwareAvailable &&
+              (c.hasTarget ||
+                  c.hardwareDevices.isNotEmpty ||
+                  c.hardwareError.isNotEmpty))
+            _hardwareCard(context, c),
           if (c.hasTarget && c.api is SshExecutionApi)
             Card(
                 child: Padding(
@@ -371,6 +396,167 @@ class _SshSectionState extends State<_SshSection> {
               ]),
         ]);
       });
+  Future<void> _enableHardware(BuildContext context, String hostId) async {
+    final service = controller.api;
+    final name =
+        '${controller.target?['target']?['display_name'] ?? controller.target?['target']?['alias']}';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Enable camera and mount for $name?'),
+        content: const Text(
+          'Odessy will check which controls are available. Each action still needs approval in Chat.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Enable'),
+          ),
+        ],
+      ),
+    );
+    if (mounted &&
+        confirmed == true &&
+        identical(service, controller.api) &&
+        controller.targetHostId == hostId) {
+      await controller.enableHardware(hostId);
+    }
+  }
+
+  Future<void> _renameHardware(BuildContext context, Json device) async {
+    final service = controller.api;
+    final form = GlobalKey<FormState>();
+    var alias = device['alias'] as String;
+    final updated = await showDialog<String>(
+      context: context,
+      builder: (context) {
+        void submit() {
+          if (form.currentState?.validate() == true) {
+            Navigator.pop(context, alias.trim());
+          }
+        }
+
+        return AlertDialog(
+          title: const Text('Rename device'),
+          content: Form(
+            key: form,
+            child: TextFormField(
+              autofocus: true,
+              initialValue: alias,
+              maxLength: 120,
+              decoration: const InputDecoration(labelText: 'Device name'),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'Enter a device name.'
+                  : null,
+              onChanged: (value) => alias = value,
+              onFieldSubmitted: (_) => submit(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(onPressed: submit, child: const Text('Rename')),
+          ],
+        );
+      },
+    );
+    if (mounted && updated != null && identical(service, controller.api)) {
+      await controller.renameHardware(device['id'] as String, updated);
+    }
+  }
+
+  Widget _hardwareCard(BuildContext context, SshConnectionController c) {
+    final hostId = c.targetHostId;
+    final selected = c.selectedHardware;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Camera and mount',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Use an enabled device by name in a Custom chat. Approve each action in Chat.',
+            ),
+            if (c.hardwareError.isNotEmpty)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  c.hardwareError,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            if (c.busyAction == 'hardware') const LinearProgressIndicator(),
+            if (hostId != null && c.target?['target']?['connected'] != false)
+              FilledButton.icon(
+                key: const Key('ssh-enable-hardware'),
+                onPressed:
+                    c.busy ? null : () => _enableHardware(context, hostId),
+                icon: const Icon(Icons.videocam_outlined),
+                label: Text(
+                  selected == null
+                      ? 'Enable camera and mount'
+                      : 'Recheck capabilities',
+                ),
+              ),
+            for (final device in c.hardwareDevices) ...[
+              const Divider(),
+              Text(
+                device['alias'] as String,
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              Wrap(
+                spacing: 18,
+                runSpacing: 8,
+                children: [
+                  for (final (label, capability) in const [
+                    ('Status', 'device.status'),
+                    ('Photo', 'device.image'),
+                    ('Calibrated motion', 'servo.move'),
+                  ])
+                    _capability(
+                      context,
+                      label,
+                      (device['capabilities'] as List?)?.contains(capability) ==
+                              true
+                          ? 'available'
+                          : 'unavailable',
+                    ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                children: [
+                  TextButton(
+                    onPressed:
+                        c.busy ? null : () => _renameHardware(context, device),
+                    child: const Text('Rename'),
+                  ),
+                  TextButton(
+                    onPressed: c.busy
+                        ? null
+                        : () => c.disableHardware(device['id'] as String),
+                    child: const Text('Disable camera and mount'),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   String _fingerprints(Object? value) =>
       value is List && value.isNotEmpty ? value.join(', ') : 'none';
 

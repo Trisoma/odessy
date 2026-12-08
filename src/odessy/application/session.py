@@ -459,7 +459,7 @@ class SessionController:
 
     def chat_devices(self):
         provider = getattr(self, '_device_inventory', None)
-        if provider is not None:
+        if provider is not None and not getattr(self, '_live_device_inventory', False):
             return provider()
         from odessy.tools.ssh_executor import connections
         devices = [{'id': 'local-laptop', 'name': 'This laptop', 'connected': True,
@@ -471,6 +471,8 @@ class SessionController:
             public = item.public()
             devices.append({'id': item.connection_id, 'name': public.get('name') or public['target'],
                             'connected': not item.revoked, 'kind': 'ssh', 'simulated': False})
+        if provider is not None:
+            devices.extend(provider())
         return devices
 
     def public_snapshot(self):

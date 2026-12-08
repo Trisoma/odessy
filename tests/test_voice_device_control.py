@@ -1,0 +1,364 @@
+"""Exercise the ordinary desktop service with fixture SSH and the real wake session."""
+from __future__ import annotations
+
+import asyncio
+import base64
+from dataclasses import replace
+
+import httpx
+import pytest
+
+from odessy.application.desktop_voice import DesktopVoice
+from odessy.application.serve import create_desktop_app
+from odessy.devices.hardware import HardwareFleet
+from odessy.devices.job_simulator import fixture_png
+from odessy.devices.raspfan import SshControllerClient
+from odessy.devices.servo_controller import ServoController
+from odessy.devices.servo_simulation import EXAMPLE_CONFIG, SimulatedPulseDriver
+from odessy.runtime.types import FinalResponse, ToolRequest
+from odessy.ssh.identity import SshHost, SshIdentity
+from test_ssh_connections_api import FakeMonitor, identity
+from test_wake_session import Harness, SILENCE, SPEECH, WAKE
+
+PHOTO = 'Take a photo with Desk Camera.'
+LEFT = 'Turn Desk Camera left one small step.'
+NOD = 'Desk Camera, nod twice.'
+APPROVALS = {
+    PHOTO: ('device.image', {}),
+    LEFT: ('servo.move', {'moves': [{'direction': 'left', 'steps': 1}]}),
+    NOD: ('servo.gesture', {'gesture': 'nod', 'repeats': 2}),
+}
+
+
+class DeviceModel:
+    model = 'scripted voice-device test'
+
+    def __init__(self):
+        self.lookups = []
+        self.attempt_retry = False
+        self.resolved = None
+
+    def propose(self, text, **_):
+        alias = next((name for name in ('Shelf Camera', 'Other Camera', 'Missing Camera')
+                      if name in text), 'Desk Camera')
+        self.lookups.append(alias)
+        return ToolRequest('device.lookup', {'alias': alias})
+
+    def respond_to_observation(self, text, observation):
+        result = observation.result
+        if observation.request.name == 'device.lookup':
+            if result.get('status') == 'ok':
+                self.resolved = result['device_id']
+            # A scripted adversarial choice still cannot dispatch against a stale ID.
+            name, args = APPROVALS.get(text, APPROVALS[PHOTO])
+            if self.resolved:
+                return ToolRequest(name, {'device_id': self.resolved, **args})
+        if result.get('state') == 'unconfirmed' and self.attempt_retry:
+            self.attempt_retry = False
+            return ToolRequest(observation.request.name, dict(observation.request.arguments))
+        return FinalResponse('Scripted interpretation of the result.')
+
+
+class ControllerFixture:
+    def __init__(self, root):
+        import json
+
+        root.mkdir()
+        (root / 'servo-config.json').write_text(json.dumps(EXAMPLE_CONFIG), encoding='utf-8')
+        self.driver = SimulatedPulseDriver()
+        self.controller = ServoController(root, driver=self.driver, boot_id='voice-fixture', sleep=lambda _: None)
+        self.controller.reference({'pan': 1500, 'tilt': 1500}, supervised=True)
+        self.sent = []
+        self.settled = []
+        self.links = {}
+        self.photo = True
+        self.motion = True
+        self.drop = False
+
+    def client(self, connection, *, preflight):
+        fixture = self
+        self.links[connection.connection_id] = connection
+
+        class Client(SshControllerClient):
+            async def open(self, expected):
+                if self.binding() != expected:
+                    raise PermissionError('Fixture connection changed')
+
+            def send(self, request):
+                self.request = request
+                if request['operation'] != 'controller.capabilities':
+                    fixture.sent.append((connection.host.alias, request))
+
+            async def receive(self, timeout):
+                request = self.request
+                operation, identifier, args = (request[key] for key in ('operation', 'operation_id', 'arguments'))
+                wire_image = None
+                outcome = 'completed'
+                if operation == 'controller.capabilities':
+                    result = {'status': True, 'photo': fixture.photo, 'motion': fixture.motion}
+                elif fixture.drop:
+                    raise ConnectionError('Fixture transport dropped after send')
+                elif operation == 'camera.capture':
+                    result = {'simulated': True}
+                    wire_image = base64.b64encode(fixture_png()).decode('ascii')
+                elif operation == 'servo.move':
+                    outcome, result = fixture.controller.run(identifier, args['moves'], lambda: False)
+                elif operation == 'servo.gesture':
+                    outcome, result = fixture.controller.gesture(identifier, args, lambda: False)
+                else:
+                    result = {'hostname': 'fixture'}
+                fixture.settled.append(identifier)
+                return {'version': 1, 'operation_id': identifier, 'operation': operation,
+                        'outcome': outcome, 'result': result, 'image_b64': wire_image}
+
+            async def close(self):
+                pass
+
+        return Client(connection, preflight=preflight)
+
+
+class RecordedWake:
+    def __init__(self, text, speak):
+        self.harness = Harness([WAKE, *([SPEECH] * 6), *([SILENCE] * 6)], transcripts=[text])
+        self.speak = speak
+        self.task = None
+        self.timing = None
+
+    def make_wake(self, **options):
+        self.session = self.harness.build()
+        self.session.run_turn = options['submit_voice']
+        self.session.speak = self.speak
+        self.session.options = replace(self.session.options, settling_ms=0)
+        return self
+
+    async def start(self):
+        self.task = asyncio.create_task(self.session.run())
+        return True
+
+    async def aclose(self, **_):
+        await self.session.aclose(preserve_turn=True)
+        if self.task is not None:
+            await asyncio.gather(self.task, return_exceptions=True)
+
+    async def close(self):
+        pass
+
+    async def set_typed_turn(self, active):
+        self.session.set_utterance_admission(not active)
+
+
+async def until(predicate, timeout=12):
+    async with asyncio.timeout(timeout):
+        while not (value := predicate()):
+            await asyncio.sleep(.01)
+        return value
+
+
+def isolate(monkeypatch, tmp_path):
+    for key, value in {'ODESSY_CONFIG_FILE': str(tmp_path / 'odessy.env'),
+                       'ODESSY_COLLABORATION_FILE': str(tmp_path / 'peers.toml'),
+                       'ODESSY_RUNTIME_ENGINE': 'legacy', 'ODESSY_DEPLOYMENT': 'single',
+                       'ODESSY_USAGE_HISTORY': 'off'}.items():
+        monkeypatch.setenv(key, value)
+
+    def host(alias, *, port=None, **_):
+        return SshHost(alias, alias.split('@')[-1], 'tester', port or 22)
+
+    def inspected(alias, **kwargs):
+        resolved = host(alias, **kwargs)
+        return {**identity(), 'alias': alias, 'hostname': resolved.hostname, 'port': resolved.port,
+                'known_fingerprints': ['SHA256:fixture']}
+
+    monkeypatch.setattr('odessy.application.ssh_connections.inspect_alias', inspected)
+    monkeypatch.setattr('odessy.application.ssh_connections.resolve_host', host)
+    monkeypatch.setattr('odessy.application.ssh_connections.probe_connection',
+                        lambda *args, **kwargs: {'ok': True})
+    monkeypatch.setattr('odessy.ssh.identity.read_identity', lambda host, **_: SshIdentity(
+        host, (('ssh-ed25519', 'SHA256:fixture'),), public_keys=(('ssh-ed25519', 'fixture'),)))
+
+
+async def request(client, method, path, **kwargs):
+    response = await client.request(method, path, **kwargs)
+    assert response.is_success, response.text
+    return response.json() if response.content else None
+
+
+async def connect(client, host, name):
+    return (await request(client, 'POST', '/v1/ssh/connect', json={
+        'target': host, 'display_name': name,
+    }))['target']['host_id']
+
+
+async def enable(client, host_id):
+    return (await request(client, 'POST', '/v1/ssh/hardware', json={
+        'host_id': host_id, 'confirmed': True,
+    }))['devices']
+
+
+@pytest.mark.parametrize('case', ['happy', 'denial', 'revoke', 'reconnect', 'identity', 'drop', 'unsupported', 'names'])
+def test_voice_devices(tmp_path, monkeypatch, case):
+    isolate(monkeypatch, tmp_path)
+
+    async def scenario():
+        fixture = ControllerFixture(tmp_path / 'mount')
+        if case == 'unsupported':
+            fixture.photo = False
+        model = DeviceModel()
+        model.attempt_retry = case == 'drop'
+        spoken = []
+        wake_adapters = []
+        queued_text = PHOTO
+
+        async def speak(text):
+            spoken.append((text, list(fixture.settled), len(fixture.sent)))
+
+        def audio():
+            adapter = RecordedWake(queued_text, speak)
+            wake_adapters.append(adapter)
+            return adapter
+
+        voice = DesktopVoice(audio, host='fixture audio')
+        fleet = HardwareFleet(tmp_path / 'jobs.sqlite', client_factory=fixture.client, simulated=True)
+        workspace = tmp_path / 'workspace'
+        workspace.mkdir()
+        monkeypatch.chdir(workspace)
+        app = create_desktop_app(workspace=workspace, token='fixture', model=model,
+                                 desktop_voice=voice, hardware=fleet, monitoring=FakeMonitor())
+        try:
+            async with app.router.lifespan_context(app), httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app), base_url='http://test',
+                    headers={'Authorization': 'Bearer fixture'}) as client:
+                assert (await client.get('/v1/ssh/hardware', headers={'Authorization': 'bad'})).status_code == 401
+                host_id = await connect(client, 'tester@one.test', 'Desk Camera')
+                assert (await client.post('/v1/ssh/hardware', json={'host_id': host_id})).status_code == 400
+                desk, = await enable(client, host_id)
+                assert desk['alias'] == 'Desk Camera'
+                sid = (await request(client, 'POST', '/v1/sessions', json={'runtime': 'legacy'}))['id']
+                route = f'/v1/sessions/{sid}'
+                c = app.state.sessions[sid]
+                # Checkpoint capture is unrelated to external device jobs.
+                c._breakpoint_hook = None
+
+                async def wake(text):
+                    nonlocal queued_text
+                    queued_text = text
+                    await request(client, 'POST', route + '/voice', json={'action': 'enable_wake'})
+
+                async def stop_wake():
+                    await request(client, 'POST', route + '/voice', json={'action': 'disable_wake'})
+
+                async def typed(text):
+                    await request(client, 'POST', route + '/turns', json={'text': text})
+
+                async def finish_turn():
+                    await asyncio.gather(*tuple(app.state.turn_tasks.values()))
+
+                async def approve(approval, yes=True):
+                    await request(client, 'POST', route + '/approvals/' + approval['id'], json={'approved': yes})
+
+                if case == 'names':
+                    second = await connect(client, 'tester@two.test', 'Other Camera')
+                    devices = await enable(client, second)
+                    other = next(device for device in devices if device['id'] != desk['id'])
+                    await typed('Take a photo with Other Camera.')
+                    approval, = await until(lambda: c.interactions.pending)
+                    assert approval['arguments']['device_id'] == other['id']
+                    await approve(approval, False)
+                    await finish_turn()
+                    await typed('Take a photo with Missing Camera.')
+                    await finish_turn()
+                    assert not c.interactions.pending and not fixture.sent
+                    alias_route = '/v1/ssh/hardware/' + other['id']
+                    await request(client, 'PATCH', alias_route, json={'alias': 'Desk Camera'})
+                    await typed(PHOTO)
+                    await finish_turn()
+                    assert not c.interactions.pending and not fixture.sent
+                    devices = (await request(client, 'PATCH', alias_route,
+                                             json={'alias': 'Shelf Camera'}))['devices']
+                    assert next(d for d in devices if d['alias'] == 'Shelf Camera')['id'] == other['id']
+                    await typed('Take a photo with Shelf Camera.')
+                    approval, = await until(lambda: c.interactions.pending)
+                    assert approval['target_identity']['alias'] == 'Shelf Camera'
+                    await approve(approval)
+                    await finish_turn()
+                    assert [host for host, _ in fixture.sent] == ['tester@two.test']
+                    return
+
+                for text in APPROVALS if case == 'happy' else (PHOTO,):
+                    before = len(fixture.sent)
+                    await wake(text)
+                    if case == 'unsupported':
+                        await until(lambda: not app.state.turn_tasks and wake_adapters[-1].harness.transcribed)
+                        assert not c.interactions.pending and not fixture.sent
+                        await stop_wake()
+                        return
+                    try:
+                        approval, = await until(lambda: c.interactions.pending, timeout=30)
+                    except TimeoutError:
+                        snapshot = await request(client, 'GET', route)
+                        pytest.fail(str((snapshot['events'], wake_adapters[-1].harness.statuses, spoken)))
+                    await until(lambda: c.interactions.pending[0]['ready'])
+                    operation, args = APPROVALS[text]
+                    assert approval['operation'] == operation
+                    assert approval['arguments'] == {'device_id': desk['id'], **args}
+                    target = approval['target_identity']
+                    assert target['alias'] == 'Desk Camera' and target['session_id'] == sid
+                    assert target['fingerprint'] == 'SHA256:fixture' and target['generation'] == 1
+                    assert len(fixture.sent) == before and len(spoken) == before
+                    if case == 'revoke':
+                        await request(client, 'DELETE', '/v1/ssh/hardware/' + desk['id'])
+                    elif case == 'reconnect':
+                        reconnect = await client.post('/v1/ssh/connect', json={'target': 'tester@one.test'})
+                        assert reconnect.status_code == 409
+                        refreshed, = await enable(client, host_id)
+                        assert refreshed['id'] == desk['id']
+                    elif case == 'identity':
+                        fixture.links[target['connection_id']].fingerprint = 'SHA256:changed'
+                    elif case == 'drop':
+                        fixture.drop = True
+                    await approve(approval, case != 'denial')
+                    if case in {'denial', 'revoke', 'reconnect', 'identity'}:
+                        await finish_turn()
+                        assert not fixture.sent
+                        await stop_wake()
+                        if case == 'reconnect':
+                            restored, = await enable(client, await connect(client, 'tester@one.test', 'Desk Camera'))
+                            assert restored['id'] == desk['id']
+                        return
+                    try:
+                        await until(lambda: len(spoken) > before)
+                    except TimeoutError:
+                        snapshot = await request(client, 'GET', route)
+                        pytest.fail(str((snapshot['events'][-15:], wake_adapters[-1].harness.statuses, fixture.sent)))
+                    await stop_wake()
+                    assert len(fixture.sent) == before + 1
+                    assert fixture.sent[-1][1]['arguments'] == args
+                    assert wake_adapters[-1].harness.transcribed
+                    if case == 'drop':
+                        assert 'could not confirm' in spoken[-1][0] and 'did not retry' in spoken[-1][0]
+                        jobs = (await request(client, 'GET', route + '/device-jobs'))['jobs']
+                        assert len(jobs) == 1 and jobs[0]['state'] == 'unconfirmed'
+                        return
+                    assert fixture.sent[-1][1]['operation_id'] in spoken[-1][1]
+                    assert 'Desk Camera' in spoken[-1][0]
+
+                snapshot = await request(client, 'GET', route)
+                assert [e['data']['text'] for e in snapshot['events'] if e['type'] == 'voice_transcript'] == list(APPROVALS)
+                cid = snapshot['conversation_id']
+                await request(client, 'DELETE', route)
+                conversation = '/v1/conversations/' + cid
+                saved = await request(client, 'GET', conversation)
+                await request(client, 'POST', conversation + '/resume', json={'expected_revision': saved['revision']})
+                jobs = (await request(client, 'GET', conversation + '/device-jobs'))['jobs']
+                assert len(fixture.sent) == len(jobs) == 3
+                records = {job['operation']: job for job in jobs}
+                photo = records['device.image']
+                image = await client.get(f"{conversation}/device-jobs/{photo['id']}/artifacts/{photo['artifact']['artifact_id']}")
+                assert image.content == fixture_png()
+                assert records['servo.gesture']['result']['completed_repeats'] == 2
+                assert records['servo.move']['result']['pwm_off_confirmed']
+        finally:
+            await voice.close()
+            fleet.close()
+
+    asyncio.run(scenario())
