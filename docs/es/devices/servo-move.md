@@ -46,3 +46,29 @@ python scripts/check_desktop_contracts.py --check
 ```
 
 Desde `apps/desktop`, ejecuta `flutter analyze --no-pub` y `flutter test --no-pub`. La integración nativa admite `ODESSY_SERVO_SIMULATION=true`, con estado nuevo y los parámetros existentes de URL/token. Estas pruebas no califican wheel, instalador ni aplicación instalada. Movimiento físico, calibración, micrófono y modelo real requieren evidencia separada. Consulta también la [guía canónica](../../devices/servo-move.md).
+
+## Pide un gesto desde el chat
+
+Abre PowerShell en la raíz del código fuente en Windows, con Python y Flutter preparados. Inicia la vista previa aislada.
+
+```powershell
+.\scripts\raspfan_preview_windows.ps1 -SimulateServo -Port 8891
+```
+
+Escribe **RaspFan, nod twice.** Revisa **RaspFan · Nod × 2** y selecciona **Allow once**. El chat debe mostrar **Confirmed 2 of 2 repeats** y **PWM off confirmed**. Abre el chat desde **Recent** para ver el resultado guardado. **Reject** no envía nada. Cierra la vista previa o pulsa `q` en PowerShell para detener el servicio. Usa `-Python` y `-Flutter` si tus herramientas no están en `PATH`.
+
+`servo.gesture` acepta el dispositivo registrado, `nod` o `shake` y una o dos repeticiones. La Pi conserva el ritmo de SP5 mediante recorridos de un paso calibrado a cada lado de la referencia. `nod` solo mueve la inclinación en GPIO22 y `shake` solo gira el eje horizontal en GPIO17. Al terminar, el eje vuelve a su referencia. Al detenerse conserva la última posición ordenada e informa de las repeticiones completas confirmadas. Comprueba un resultado incierto antes de pedir más movimiento. Para direcciones explícitas sigue usando `servo.move`. Cada foto requiere su propia solicitud y aprobación.
+
+### Verificación humana en RaspFan
+
+Usa los tres archivos del controlador y el directorio de la Pi descritos arriba. Registra la referencia supervisada con el controlador actualizado para guardar por separado la referencia y la última posición ordenada. Reutiliza la referencia y los límites de pulso verificados. Registrar la referencia no activa los ejes. Si faltan límites de pulso o el sentido, compruébalos bajo supervisión antes de aprobar el movimiento. Un límite en grados no indica el recorrido en pulsos.
+
+```powershell
+.\scripts\raspfan_preview_windows.ps1
+```
+
+Con el soporte a la vista y espacio libre en ambos ejes, pide **RaspFan, nod once.** Revisa **RaspFan · Nod × 1** y aprueba una vez. Confirma que solo se inclina y vuelve a la referencia. Después pide **RaspFan, shake once.** Comprueba **RaspFan · Shake × 1** y aprueba por separado. Confirma que solo gira horizontalmente y vuelve a la referencia. Cada resultado debe confirmar una repetición y PWM apagado. Indica qué se movió tras cada gesto. Usa la simulación para dos repeticiones y las pruebas de transcripción para la misma aprobación.
+
+```powershell
+python -m pytest tests/test_servo_gesture.py tests/test_servo_move.py tests/test_raspfan.py -q
+```

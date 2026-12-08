@@ -46,3 +46,29 @@ python scripts/check_desktop_contracts.py --check
 ```
 
 在 `apps/desktop` 运行 `flutter analyze --no-pub` 和 `flutter test --no-pub`。原生集成测试支持 `ODESSY_SERVO_SIMULATION=true`，配合新状态目录及原有 API URL/令牌参数。此验证不代表 wheel、安装器或已安装应用通过验收。实机运动、方向标定、真实麦克风及模型分别记录验收证据。英文完整说明见 [servo-move.md](../../devices/servo-move.md)。
+
+## 在聊天中点头或摇头
+
+在已配置 Python 和 Flutter 的 Windows 源码仓库根目录打开 PowerShell，启动独立预览。
+
+```powershell
+.\scripts\raspfan_preview_windows.ps1 -SimulateServo -Port 8891
+```
+
+输入 **RaspFan, nod twice.**，核对 **RaspFan · Nod × 2** 后点击 **Allow once**。聊天应显示 **Confirmed 2 of 2 repeats** 和 **PWM off confirmed**。从 **Recent** 重新打开聊天可查看保存的结果。点击 **Reject** 不发送请求。关闭预览或在 PowerShell 按 `q` 结束，启动脚本会关闭本地服务。若工具不在 `PATH`，用 `-Python` 和 `-Flutter` 指定已有工具路径。
+
+`servo.gesture` 接收已注册的设备、`nod` 或 `shake` 及一到两次重复。Pi 使用已标定的步长，在已保存的参考位置两侧各走一步，保留 SP5 的往复节奏。点头只驱动 GPIO22 的俯仰；摇头只驱动 GPIO17 的水平旋转。完成时该轴回到参考位置。停止时保留最后的命令位置并报告控制器确认的完整次数。结果不确定时先检查，再请求新的动作。显式方向仍用 `servo.move`，拍照须独立请求和审批。
+
+### RaspFan 人工验收
+
+沿用上文的三个控制器文件和 Pi 目录。用更新后的控制器记录受监督确认的参考位置，使参考与最后的命令位置分开保存。沿用已确认的参考、脉宽范围和方向。记录参考不会驱动两个轴。若缺少脉宽范围或方向映射，先在监督下确认，再审批动作。角度范围无法直接换算为脉宽范围。
+
+```powershell
+.\scripts\raspfan_preview_windows.ps1
+```
+
+注视支架并确认两轴有足够空间后，输入 **RaspFan, nod once.**，核对 **RaspFan · Nod × 1** 并点击 **Allow once**。确认只有俯仰轴运动，结束后回到参考位置。然后单独输入并审批 **RaspFan, shake once.**，卡片应显示 **RaspFan · Shake × 1**。确认只有水平轴运动且回到参考位置。每次应显示确认完成一次和 PWM 关闭。分别反馈实际运动。两次重复用模拟器验证，语音转写自动测试验证同一审批流程。
+
+```powershell
+python -m pytest tests/test_servo_gesture.py tests/test_servo_move.py tests/test_raspfan.py -q
+```

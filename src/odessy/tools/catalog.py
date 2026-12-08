@@ -47,6 +47,7 @@ BUILTIN_TOOLS = frozenset({
     "device.status",
     "device.image",
     "servo.move",
+    "servo.gesture",
     "ssh.run",
     "time.now",
     "user.ask",

@@ -17,7 +17,8 @@ from pathlib import Path
 VERSION = 1
 MAX_REQUEST = 4096
 MAX_IMAGE = 256 * 1024
-OPERATIONS = frozenset(("device.status", "camera.capture", "servo.move"))
+SERVO_OPERATIONS = frozenset(("servo.move", "servo.gesture"))
+OPERATIONS = frozenset(("device.status", "camera.capture")) | SERVO_OPERATIONS
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,12 @@ class Request:
             if set(request.arguments) != {"moves"}:
                 raise ValueError("Only an ordered sequence is accepted")
             validate_moves(request.arguments["moves"])
+        elif request.operation == "servo.gesture":
+            try:
+                from .servo_plan import validate_gesture
+            except ImportError:
+                from servo_plan import validate_gesture
+            validate_gesture(request.arguments)
         elif request.arguments != {}:
             raise ValueError("This operation accepts no arguments")
         return request
@@ -135,15 +142,19 @@ def main():
             raise ValueError("Controller request exceeds byte limit")
         request = Request.parse(json.loads(raw))
         outcome = "completed"
-        if request.operation == "servo.move":
+        if request.operation in SERVO_OPERATIONS:
             try:
                 from .servo_controller import ServoController, InputControl
             except ImportError:
                 from servo_controller import ServoController, InputControl
             control = InputControl(sys.stdin.buffer, request.operation_id)
-            outcome, result = ServoController(Path(__file__).resolve().parent).run(
-                request.operation_id, request.arguments["moves"], control.cancelled,
-                control.disconnected, request.deadline)
+            controller = ServoController(Path(__file__).resolve().parent)
+            if request.operation == "servo.gesture":
+                outcome, result = controller.gesture(request.operation_id, request.arguments,
+                    control.cancelled, control.disconnected, request.deadline)
+            else:
+                outcome, result = controller.run(request.operation_id, request.arguments["moves"],
+                    control.cancelled, control.disconnected, request.deadline)
             image = None
         else:
             result, image = execute(request)

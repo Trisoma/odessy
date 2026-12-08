@@ -82,15 +82,28 @@ class _InteractionCardState extends State<InteractionCard> {
                 move is Map ? '${move['direction']} × ${move['steps']}' : '?')
             .join(', then ')
         : '';
-    final headline = e['operation'] == 'servo.move' && target is Map
-        ? '${servoSequence.isEmpty ? '' : servoSequence[0].toUpperCase() + servoSequence.substring(1)} on ${target['alias'] ?? target['device_id']}.'
-        : target is Map &&
-                target['device_id'] is String &&
-                const ['device.image', 'device.status'].contains(e['operation'])
-            ? '${e['operation'] == 'device.image' ? 'Take one photo' : 'Read device status'} on ${target['alias'] ?? target['host'] ?? target['device_id']}.'
-            : _format(e['authoritative_prompt'] ??
-                e['prompt'] ??
-                'Review this exact action.');
+    final gesture = arguments is Map ? arguments['gesture'] : null;
+    final repeats = arguments is Map ? arguments['repeats'] : null;
+    final String headline;
+    if (e['operation'] == 'servo.gesture' &&
+        target is Map &&
+        (gesture == 'nod' || gesture == 'shake') &&
+        (repeats == 1 || repeats == 2)) {
+      final label = gesture == 'nod' ? 'Nod' : 'Shake';
+      headline =
+          '${target['alias'] ?? target['device_id']} · $label × $repeats';
+    } else {
+      headline = e['operation'] == 'servo.move' && target is Map
+          ? '${servoSequence.isEmpty ? '' : servoSequence[0].toUpperCase() + servoSequence.substring(1)} on ${target['alias'] ?? target['device_id']}.'
+          : target is Map &&
+                  target['device_id'] is String &&
+                  const ['device.image', 'device.status']
+                      .contains(e['operation'])
+              ? '${e['operation'] == 'device.image' ? 'Take one photo' : 'Read device status'} on ${target['alias'] ?? target['host'] ?? target['device_id']}.'
+              : _format(e['authoritative_prompt'] ??
+                  e['prompt'] ??
+                  'Review this exact action.');
+    }
     final amber = theme.brightness == Brightness.dark
         ? const Color(0xffe7b85b)
         : const Color(0xff795006);

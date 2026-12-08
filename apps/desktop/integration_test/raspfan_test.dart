@@ -26,7 +26,7 @@ void main() {
   const captureApproved =
       bool.fromEnvironment('ODESSY_RASPFAN_CAPTURE_APPROVED');
 
-  testWidgets('real RaspFan approval, inline evidence and saved chat',
+  testWidgets('RaspFan approval, inline evidence and saved chat',
       (tester) async {
     expect(endpoint, isNotEmpty);
     expect(token, isNotEmpty);
@@ -119,6 +119,7 @@ void main() {
       expect(plan['operation'], operation);
       expect(plan['arguments'], {
         'device_id': 'raspfan',
+        if (operation == 'servo.gesture') ...{'gesture': 'nod', 'repeats': 2},
         if (operation == 'servo.move')
           'moves': [
             {'direction': 'left', 'steps': 3},
@@ -128,6 +129,9 @@ void main() {
       if (operation == 'servo.move') {
         expect(find.textContaining('Left × 3, then right × 2 on RaspFan'),
             findsWidgets);
+      }
+      if (operation == 'servo.gesture') {
+        expect(find.text('RaspFan · Nod × 2'), findsOneWidget);
       }
       final target = plan['target_identity'] as Map;
       expect(target['device_id'], 'raspfan');
@@ -147,7 +151,9 @@ void main() {
       expect(job.state, 'completed');
       expect(job.deviceId, 'raspfan');
       expect(job.result!['simulated'], servoSimulation);
-      if (operation != 'servo.move') expect(job.result!['hostname'], 'RaspFan');
+      if (operation.startsWith('device.')) {
+        expect(job.result!['hostname'], 'RaspFan');
+      }
       completed.add(job.id);
       await until(
           () => find
@@ -160,6 +166,7 @@ void main() {
 
     DeviceJob? status;
     DeviceJob? servo;
+    DeviceJob? gesture;
     DeviceJob? photo;
     if (servoSimulation) {
       servo = await complete(
@@ -170,6 +177,13 @@ void main() {
       expect(servo.result!['pwm_off_confirmed'], true);
       expect(find.textContaining('Simulated RaspFan: completed'), findsWidgets);
       await screenshot('servo-result');
+      gesture = await complete('RaspFan, nod twice.', 'servo.gesture');
+      expect(gesture.result!['completed_repeats'], 2);
+      expect(gesture.result!['position'], {'pan': 1510, 'tilt': 1500});
+      expect(gesture.result!['pwm_off_confirmed'], true);
+      expect(gesture.artifact, isNull);
+      expect(find.textContaining('Confirmed 2 of 2 repeats'), findsWidgets);
+      await screenshot('gesture-result');
     } else {
       status = await complete("How's RaspFan?", 'device.status');
       expect(status.result!['camera_available'], isTrue);
@@ -220,6 +234,16 @@ void main() {
               .isNotEmpty,
           'saved servo result');
     }
+    if (gesture != null) {
+      final saved = restored.singleWhere((job) => job.id == gesture!.id);
+      expect(saved.result!['completed_repeats'], 2);
+      await until(
+          () => find
+              .textContaining('Confirmed 2 of 2 repeats')
+              .evaluate()
+              .isNotEmpty,
+          'saved gesture result');
+    }
     if (photo != null) {
       final bytes = await tester
           .runAsync(() => api.conversationDeviceArtifact(conversation, photo!));
@@ -239,6 +263,7 @@ void main() {
       'jobs': completed,
       'real_status': !servoSimulation,
       'servo_simulation': servoSimulation,
+      'simulated_nod_repeats': gesture?.result?['completed_repeats'],
       'real_photo': photo != null,
       'reopened_without_dispatch': true,
       'input': 'automated native Flutter chat controls; no live model',

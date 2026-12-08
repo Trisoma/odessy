@@ -46,3 +46,29 @@ python scripts/check_desktop_contracts.py --check
 ```
 
 Run `flutter analyze --no-pub` and `flutter test --no-pub` from `apps/desktop`. The native integration test supports `ODESSY_SERVO_SIMULATION=true`; use a fresh simulator state and set its existing API token/base URL defines. This slice does not qualify a wheel, installer or the user's installed application. Live movement, direction calibration, microphone input and a live model require their own acceptance evidence.
+
+## Run a nod or shake from chat
+
+From a source checkout on Windows with Python and Flutter set up, start the isolated preview with one command. Use a fresh PowerShell window from the repository root.
+
+```powershell
+.\scripts\raspfan_preview_windows.ps1 -SimulateServo -Port 8891
+```
+
+Type **RaspFan, nod twice.** Review **RaspFan · Nod × 2** and select **Allow once**. Expect **Confirmed 2 of 2 repeats** and **PWM off confirmed** in the chat. Reopen the conversation from **Recent** to see the saved result. **Reject** sends nothing. Close the preview or press `q` in PowerShell when finished. The launcher stops its local service. Use `-Python` and `-Flutter` to select existing tool paths if they aren't on `PATH`.
+
+`servo.gesture` accepts the registered device, `nod` or `shake`, and one or two repeats. The Pi expands the SP5 pattern into alternating excursions, one calibrated step on each side of the stored reference. Nod moves only tilt on GPIO22. Shake moves only pan on GPIO17. On completion that axis returns to its reference. Stop leaves the last commanded position and reports the number of complete repeats the controller confirmed. Check an unknown outcome before requesting more motion. Explicit movement requests still use `servo.move`. Photos require their own request and approval.
+
+### Human verification on RaspFan
+
+Use the same three controller files and Pi directory documented above. Gesture support needs a supervised reference recorded by the updated controller so it can retain the reference separately from the last commanded position. Reuse an established reference and verified pulse bounds. The reference command records those values without energizing either axis. If the pulse limits or direction mapping are missing, establish them under supervision before approving motion. An angle limit alone does not give a pulse range.
+
+```powershell
+.\scripts\raspfan_preview_windows.ps1
+```
+
+When you are watching and both axes have clearance, ask **RaspFan, nod once.** Check **RaspFan · Nod × 1** and select **Allow once**. Confirm the camera tilts, pan stays still, and tilt returns to its reference. Then ask **RaspFan, shake once.** Check **RaspFan · Shake × 1** and approve it separately. Confirm pan moves, tilt stays still, and pan returns to its reference. Each result should confirm one repeat and PWM off. Report what moved after each request. Use the simulator to test two repeats and voice-transcript automation to test the shared approval path.
+
+```powershell
+python -m pytest tests/test_servo_gesture.py tests/test_servo_move.py tests/test_raspfan.py -q
+```

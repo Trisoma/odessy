@@ -153,6 +153,9 @@ def build_action_approval(request, decision, policy, *, call_id: str, execution_
     if request.name == 'servo.move':
         from odessy.devices.servo_plan import sequence_label
         prompt += ' Exact sequence: ' + sequence_label(args['moves']) + '.'
+    elif request.name == 'servo.gesture':
+        label = _display(target.get('alias') or host) if isinstance(target, dict) else _display(host)
+        prompt = f'{label} · {args["gesture"].title()} × {args["repeats"]}. Risk: {decision.risk}.'
     display_paths = paths or {key: value for key, value in args.items() if key in PATH_ARGUMENTS and isinstance(value, str)}
     for key, value in sorted(display_paths.items()):
         prompt += f' {key}: {_display(value)}.'

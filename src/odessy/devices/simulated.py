@@ -135,7 +135,7 @@ class DeviceFixtureModel:
 
     def propose(self, user_text, **kwargs):
         text = user_text.lower()
-        if re.search(r'\b(left|right|up|down)\b', text) and hasattr(self.fleet, 'servo_request'):
+        if re.search(r'\b(left|right|up|down|nod|shake|tease)\b', text) and hasattr(self.fleet, 'servo_request'):
             return self.fleet.servo_request(user_text)
         named_device = any(re.search(r'\b' + re.escape(name.lower()) + r'\b', text)
                            for device in self.fleet.devices.values()
@@ -163,7 +163,7 @@ class DeviceFixtureModel:
         if observation.request.name == 'user.ask':
             if result.get('status') != 'ok':
                 return FinalResponse('No device selected. Nothing ran.')
-            if re.search(r'\b(left|right|up|down)\b', user_text.lower()) and hasattr(self.fleet, 'servo_request'):
+            if re.search(r'\b(left|right|up|down|nod|shake|tease)\b', user_text.lower()) and hasattr(self.fleet, 'servo_request'):
                 return self.fleet.servo_request(user_text, selected=result.get('answer'))
             operation = 'image' if re.search(r'\b(?:image|photo|png)\b', user_text.lower()) else 'status'
             return self.propose(f"{result.get('answer', '')} {operation}")
@@ -172,6 +172,13 @@ class DeviceFixtureModel:
         alias, state = result['alias'], result['state']
         if state == 'unconfirmed':
             return FinalResponse(f'I sent the request to {alias}, but contact dropped before confirmation. The outcome is unknown. I have not retried it or used another device.')
+        if observation.request.name == 'servo.gesture':
+            data = result.get('result') or {}
+            if 'completed_repeats' in data:
+                label = 'Simulated RaspFan' if data.get('simulated') else alias
+                shutdown = 'PWM off confirmed.' if data.get('pwm_off_confirmed') else 'PWM shutdown unconfirmed.'
+                return FinalResponse(f"{label} · {data['gesture'].title()} × {data['repeats']}: {state}. "
+                    f"Confirmed {data['completed_repeats']} of {data['repeats']} repeats. {shutdown}")
         if state in ('completed', 'cancelled') and observation.request.name == 'servo.move':
             data = result.get('result') or {}
             label = 'Simulated RaspFan' if data.get('simulated') else alias
