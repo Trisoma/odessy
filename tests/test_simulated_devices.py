@@ -28,7 +28,9 @@ def test_exact_device_approval_and_structured_result(tmp_path, alias, device_id)
         assert len(plans) == len(fleet.jobs) == 1
         assert fleet.jobs[0].result == {'connected': True, 'health': 'ok', 'simulated': True}
         assert fleet.jobs[0].device_id == device_id
-        assert device_id in result.final_text
+        assert alias in result.final_text
+        assert device_id not in result.final_text
+        assert fleet.jobs[-1].device_id == device_id
         assert [e[1]['message'].split()[1] for e in events] == ['running', 'completed']
     asyncio.run(run())
 
@@ -68,7 +70,7 @@ def test_ambiguity_and_disconnected_device_do_not_fall_back():
     assert model.propose('atlas and nova status').name == 'user.ask'
     fleet.set_connected('sim-atlas-001', False)
     assert 'disconnected' in model.propose('atlas status').text
-    assert 'sim-atlas-001' in model.propose('atlas status').text
+    assert 'atlas is disconnected' in model.propose('atlas status').text
     assert not fleet.jobs
     with pytest.raises(PermissionError): fleet.resolve({'device_id': 'sim-atlas-001'})
     with pytest.raises(PermissionError): fleet.resolve({})

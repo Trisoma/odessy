@@ -24,16 +24,20 @@ from odessy.tools.external_tools import NamespacedServer
 class OwnedResources:
     """Enter and exit task-bound MCP/context scopes in their owning task."""
     def __init__(self, factory):
+        from odessy.tools.persistent_sessions import current_persistent_sessions
+        self._persistent_sessions = current_persistent_sessions()
         self.ready = asyncio.get_running_loop().create_future()
         self.closing = asyncio.Event()
         self.task = asyncio.create_task(self._own(factory))
 
     async def _own(self, factory):
+        from odessy.tools.persistent_sessions import persistent_sessions_scope
         try:
-            async with factory() as servers:
-                from odessy.tools.external_tools import external_tools
-                self.ready.set_result((servers, tuple(external_tools()), current_audit()))
-                await self.closing.wait()
+            with persistent_sessions_scope(self._persistent_sessions):
+                async with factory() as servers:
+                    from odessy.tools.external_tools import external_tools
+                    self.ready.set_result((servers, tuple(external_tools()), current_audit()))
+                    await self.closing.wait()
         except BaseException as exc:
             if not self.ready.done():
                 self.ready.set_exception(exc)
@@ -271,7 +275,7 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
         servers = (*servers, ExecutionTarget(build_interaction_server(lambda: controller.interactions)))
         if simulated_fleet is not None:
             from odessy.devices.simulated import DeviceFleetServer
-            device_server = DeviceFleetServer(simulated_fleet, lambda: controller.id,
+            device_server = getattr(simulated_fleet, "server_factory", DeviceFleetServer)(simulated_fleet, lambda: controller.id,
                                                lambda kind, data: controller.emit(kind, data),
                                                conversation_id=lambda: getattr(controller, "_conversation_id", None))
             servers = (*servers, ExecutionTarget(device_server))
@@ -313,6 +317,8 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
             collaboration=service, jobs=jobs, config=config, audit=audit,
             durable=store, session_id=restored_id, resume=restore_request,
             runtime_selection=runtime_selection)
+        if simulated_fleet is not None:
+            controller._device_inventory = simulated_fleet.inventory
         from odessy.tools.ssh_executor import SshFleetServer
         controller._ssh_command_fleet = any(
             isinstance(target, ExecutionTarget) and isinstance(target.server, SshFleetServer)

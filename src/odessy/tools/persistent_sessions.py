@@ -20,8 +20,9 @@ revocation is enforced independently of connection reuse.
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
+from typing import Any, AsyncIterator, Callable, Iterator, Mapping
 
 from odessy.tools.external_tools import ExternalSessions
 from odessy.tools.mcp_client import (
@@ -102,6 +103,16 @@ class PersistentSessions:
         # Also clear any other generation that might linger.
         await self._sessions.discard(config.name, fingerprint=conn_fp)
 
+    async def revoke_all(self) -> None:
+        """Close all currently kept sessions while keeping this owner open for future calls."""
+
+        self._credential_by_key.clear()
+        keys = list(self._sessions._sessions.keys())
+        for key in keys:
+            session = self._sessions._sessions.pop(key, None)
+            if session is not None:
+                await session.close()
+
     def active_sessions(self) -> int:
         """How many live sessions this owner holds. Diagnostics only."""
 
@@ -120,4 +131,30 @@ class PersistentSessions:
         await self.shutdown()
 
 
-__all__ = ["PersistentSessions"]
+_persistent_sessions: ContextVar[PersistentSessions | None] = ContextVar(
+    "odessy_persistent_sessions", default=None,
+)
+
+
+def current_persistent_sessions() -> PersistentSessions | None:
+    """The ambient process-scoped ``PersistentSessions`` owner, if one is active."""
+
+    return _persistent_sessions.get()
+
+
+@contextmanager
+def persistent_sessions_scope(owner: PersistentSessions | None) -> Iterator[None]:
+    """Bind a ``PersistentSessions`` owner for nested session construction."""
+
+    token = _persistent_sessions.set(owner)
+    try:
+        yield
+    finally:
+        _persistent_sessions.reset(token)
+
+
+__all__ = [
+    "PersistentSessions",
+    "current_persistent_sessions",
+    "persistent_sessions_scope",
+]

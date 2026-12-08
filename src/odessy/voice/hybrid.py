@@ -461,7 +461,7 @@ class HybridAudioAdapter:
 
     # -- interactions ------------------------------------------------------------
 
-    async def handle_interaction(self, entry: dict) -> None:
+    async def handle_interaction(self, entry: dict, **review) -> None:
         """Serve one pending prompt by voice, through the injected broker.
 
         Raises :class:`AudioUnavailable` when voice cannot serve it, *before* touching
@@ -482,7 +482,10 @@ class HybridAudioAdapter:
         session = self._session
         if session is None:
             raise AudioUnavailable("the voice session is not running")
-        await session.handle_interaction(entry, self.interactions)
+        speech_epoch = self._speech_epoch
+        await session.handle_interaction(entry, self.interactions,
+            can_listen=lambda: self.input_available and self.output_available
+                and self._speech_epoch == speech_epoch, **review)
 
     # -- input construction ------------------------------------------------------
 
@@ -551,18 +554,21 @@ class HybridAudioAdapter:
                     )
                     return False
                 try:
+                    from .native_audio import prepare_wake_dependency
+                    prepare_wake_dependency('openwakeword.model')
                     self._wake = await self._run_blocking(OpenWakeWordDetector, str(model))
                 except Exception as error:  # noqa: BLE001 - optional dependency
                     self._fail_input(WAKE, f"wake word detection is unavailable: {error}")
                     return False
         if self._vad is None:
             try:
-                self._vad = (
-                    await self._run_blocking(self.vad_factory)
-                    if self.vad_factory is not None
-                    else await self._run_blocking(SileroSpeechDetector,
+                if self.vad_factory is not None:
+                    self._vad = await self._run_blocking(self.vad_factory)
+                else:
+                    from .native_audio import prepare_wake_dependency
+                    prepare_wake_dependency('openwakeword.vad')
+                    self._vad = await self._run_blocking(SileroSpeechDetector,
                         model_path=Path(self.config.wake_model).parent / 'silero_vad.onnx')
-                )
             except Exception as error:  # noqa: BLE001 - optional dependency
                 self._fail_input(CAPTURE, f"speech detection could not start: {error}")
                 return False

@@ -109,13 +109,21 @@ def prepare_native_dependencies():
     if threading.current_thread() is not threading.main_thread():
         raise RuntimeError('Prepare native audio on the main thread before starting workers')
     unavailable = []
-    for name in ('numpy', 'onnxruntime', 'sounddevice', 'openwakeword.model',
-                 'openwakeword.vad', 'kokoro_onnx'):
+    for name in ('numpy', 'onnxruntime', 'sounddevice', 'kokoro_onnx'):
         try:
             importlib.import_module(name)
         except (ImportError, OSError, RuntimeError):
             unavailable.append(name)
     return tuple(unavailable)
+
+def prepare_wake_dependency(name):
+    """On Windows, load the first requested wake module before dispatching model construction."""
+    if sys.platform != 'win32' or name in sys.modules:
+        return
+    if threading.current_thread() is not threading.main_thread():
+        raise RuntimeError('Initialize wake dependencies on the main thread')
+    importlib.import_module(name)
+
 
 def backend_name(value):
     return ('command' if sys.platform.startswith('linux') else 'native') if value=='auto' else value
@@ -303,14 +311,10 @@ class NativePlayer:
     def generation(self):
         with self.lock:return self._generation
     def stop(self):
-        with _using_backend():
-            self._stop()
-    def _stop(self):
+        # Let playback abort and close after the in-flight native call returns.
+        # Closing the stream here can race PortAudio's blocking write.
         with self.lock:
-            self._generation+=1;stream=self.stream;self.stream=None
-        if stream is not None:
-            try:stream.abort()
-            finally:stream.close()
+            self._generation += 1
     def sequence(self, *, generation=None):
         return _NativePlayback(self, self.generation if generation is None else generation)
 
@@ -376,7 +380,6 @@ class _NativePlayback:
             with player.lock:
                 if player.stream is stream:
                     player.stream = None
-            # Stop may have detached the handle while start() was still blocked.
             try:
                 if not drain or self.generation != player.generation:
                     stream.abort()

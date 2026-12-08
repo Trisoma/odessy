@@ -85,7 +85,10 @@ class SetupShell extends StatelessWidget {
                             style: Theme.of(context)
                                 .textTheme
                                 .bodySmall
-                                ?.copyWith(color: Colors.grey)),
+                                ?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant)),
                     ])),
                 if (stepLabel != null)
                   Padding(
@@ -211,10 +214,8 @@ class SetupSection extends StatelessWidget {
         if (description != null) ...[
           const SizedBox(height: OdessyTokens.spaceSmall),
           Text(description!,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: Colors.grey)),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
         ],
         const SizedBox(height: OdessyTokens.spaceMedium),
         child,

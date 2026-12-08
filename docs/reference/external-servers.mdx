@@ -123,7 +123,7 @@ an individual server to change that behavior.
 |---|---|
 | `session_mode = "stateless"` | Open a new connection for each listing or call. |
 | `session_mode = "per-run"` | Keep either transport in the run's pool when a pool is available. |
-| `session_mode = "persistent"` | Uses the same lifetime as `per-run` in the built-in entry points. An embedding must own a `PersistentSessions` instance to keep a connection across runs. |
+| `session_mode = "persistent"` | Reuses connections across sessions in the HTTP API service via process-scoped `PersistentSessions` (automatically evicted on credential rotation or settings save), and falls back to `per-run` in single-run CLI invocations. |
 | `protocol_mode` | `"auto"` negotiates by default. Choose `"legacy"` for the legacy handshake or set an exact protocol version. |
 
 - A server that has exited is started again on its next use.

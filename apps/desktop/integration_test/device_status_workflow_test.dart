@@ -72,7 +72,7 @@ void main() {
       await ask('status on $alias');
       await until(() => c.session!.pending.isNotEmpty);
       expect(find.textContaining('device_id=sim-$alias-'), findsOneWidget);
-      await tapText('Approve once');
+      await tapText('Allow once');
       await until(() =>
           !c.session!.running &&
           c.session!.messages
@@ -84,7 +84,7 @@ void main() {
     await until(() => c.session!.pending.isNotEmpty);
     await tapText('nova');
     await until(() => c.session!.pending.any((p) => p['kind'] == 'approval'));
-    await tapText('Deny');
+    await tapText('Reject');
     await until(() => !c.session!.running);
     final http = HttpClient();
     addTearDown(() => http.close(force: true));
