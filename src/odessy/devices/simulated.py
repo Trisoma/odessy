@@ -74,7 +74,7 @@ class DeviceFleetServer:
     def execution_identity(self, arguments):
         device = self.fleet.resolve(arguments)
         return {'host': device.alias, 'device_id': device.id, 'alias': device.alias,
-                'generation': device.generation, 'session_id': self.session_id(), 'simulated': device.id != 'local-laptop'}
+                'generation': device.generation, 'session_id': self.session_id(), 'simulated': getattr(device, 'simulated', device.id != 'local-laptop')}
 
     async def list_tools(self):
         from odessy.tools.tool_contracts import DEVICE_SCHEMAS
@@ -131,10 +131,14 @@ class DeviceFixtureModel:
 
     def __init__(self, fleet):
         self.fleet = fleet
+        self.model = getattr(fleet, "model_label", self.model)
 
     def propose(self, user_text, **kwargs):
         text = user_text.lower()
-        if not re.search(r'\b(status|check|image|photo|png|device|pi|atlas|nova|laptop|computer)\b', text):
+        named_device = any(re.search(r'\b' + re.escape(name.lower()) + r'\b', text)
+                           for device in self.fleet.devices.values()
+                           for name in (device.alias, device.id, *device.names))
+        if not named_device and not re.search(r'\b(status|check|image|photo|png|device|pi|atlas|nova|laptop|computer)\b', text):
             return FinalResponse('Your saved device results are still here. What would you like to check next?')
         matches = []
         for device in self.fleet.devices.values():
@@ -168,6 +172,9 @@ class DeviceFixtureModel:
             if result.get('artifact'):
                 return FinalResponse(f'{alias} returned an image. You can see it below.')
             health = (result.get('result') or {}).get('health')
+            if (result.get('result') or {}).get('hostname'):
+                status = result['result']
+                return FinalResponse(f"{alias} reports hostname {status['hostname']}. Camera available: {status.get('camera_available', 'not reported')}.")
             return FinalResponse(f'{alias} is connected' + (' and healthy.' if health == 'ok' else '. The recorded status is available below.'))
         if state == 'cancelled':
             return FinalResponse(f'{alias} confirmed the request was cancelled.')

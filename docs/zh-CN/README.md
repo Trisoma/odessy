@@ -21,3 +21,5 @@
 ## 正确理解证据
 
 [截图集](../view/README.md)展示桌面界面。构建和安装记录只适用于其中标明的版本。
+
+[RaspFan 状态与照片](devices/raspfan.md)

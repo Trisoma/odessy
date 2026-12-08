@@ -19,3 +19,5 @@
 ## Reading evidence correctly
 
 See the [screenshot gallery](view/README.md) for desktop views. Build and install receipts apply to the revisions they identify.
+
+[RaspFan status and photo](devices/raspfan.md)
