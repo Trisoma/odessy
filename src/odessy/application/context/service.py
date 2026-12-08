@@ -398,6 +398,47 @@ class ContextService:
             budget.record_chars('prepared_context', self._used_chars(prepared))
         return prepared
 
+    def prepare_memory_prefix(self, conversation_id, *, query, max_chars=4000):
+        """Build a cache-stable approved-memory prefix for Harness engines and record usage."""
+        _check_id(conversation_id)
+        if not isinstance(query, str) or not query.strip():
+            raise Invalid('query must be nonempty text')
+        max_chars = _check_int(max_chars, 'max_chars', 256)
+        row = self.store.get(conversation_id)
+        raw_facts = self.memory.select_for_query(row['project_id'], query)
+        # Keep prefix order deterministic for prompt cache stability (preferences first, then id).
+        ordered = sorted(
+            raw_facts,
+            key=lambda fact: (0 if fact.get('kind') == 'preference' else 1, fact['id']),
+        )
+        selected = []
+        used = len(HEADER)
+        for fact in ordered:
+            piece = FACT_LABEL + fact['text']
+            if used + len(piece) + 1 > max_chars:
+                break
+            selected.append(fact)
+            used += len(piece) + 1
+        if not selected:
+            return {'prefix': '', 'facts': [], 'fingerprint': ''}
+        lines = [FACT_LABEL + fact['text'] for fact in selected]
+        prefix = HEADER + '\n'.join(lines)
+        fingerprint = _sha(json.dumps(
+            [[fact['id'], fact['revision']] for fact in selected],
+            separators=(',', ':'),
+        ))
+        prepared = PreparedContext(
+            conversation_id=conversation_id,
+            revision=row['revision'],
+            turns=(),
+            summary='',
+            memory_ids=tuple(fact['id'] for fact in selected),
+            facts=tuple(selected),
+            citations=(),
+        )
+        self._record_usage(conversation_id, prepared, None, max_chars)
+        return {'prefix': prefix, 'facts': selected, 'fingerprint': fingerprint}
+
     def _used_chars(self, prepared):
         """Characters the request will actually carry, both labelled blocks included.
 
