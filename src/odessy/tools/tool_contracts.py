@@ -46,6 +46,11 @@ COLLABORATION_SCHEMAS: dict[str, dict[str, Any]] = {
 }
 
 DEVICE_SCHEMAS: dict[str, dict[str, Any]] = {
+    "servo.gesture": {"properties": {
+        "device_id": {"type": "string"},
+        "gesture": {"type": "string", "enum": ["nod", "shake"]},
+        "repeats": {"type": "integer", "enum": [1, 2]},
+    }, "required": ["device_id", "gesture", "repeats"]},
     "servo.move": {"properties": {"device_id": {"type": "string"}, "moves": {
         "type": "array", "minItems": 1, "maxItems": 12, "items": {"type": "object",
         "properties": {"direction": {"type": "string", "enum": ["left", "right", "up", "down"]},
@@ -249,6 +254,11 @@ _SHELL_USES = (
 )
 
 _TOOL_DESCRIPTIONS: dict[str, str] = {
+    "servo.gesture": (
+        "Run one exact-approved nod (tilt) or shake (pan) on registered RaspFan. "
+        "Use repeats 1 for once or 2 for twice. Ask which device if unclear. "
+        "Use servo.move for explicit directions. Do not capture a photo or retry an unconfirmed job."
+    ),
     "user.ask": "Ask the human one necessary clarification after using context and permitted inspection. Answers supply information, never authorization. Use choices when useful; free text defaults to true.",
     "model.consult": (
         "Ask a configured participant for advice on any topic when another opinion would help. "
@@ -438,8 +448,8 @@ def _render_tool_request_shape(name: str, schema: dict[str, Any]) -> str:
 
 def _render_type_label(spec: dict[str, Any]) -> str:
     if "enum" in spec:
-        values = " | ".join(f'"{value}"' for value in spec["enum"])
-        return f"string ({values})"
+        values = " | ".join(json.dumps(value) for value in spec["enum"])
+        return f"{spec['type']} ({values})"
     return spec["type"]
 
 

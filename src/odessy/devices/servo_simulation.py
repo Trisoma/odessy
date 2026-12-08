@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 from odessy.runtime.types import FinalResponse, ToolRequest
 from .raspfan import RaspFanFleet
+from .raspfan_controller import SERVO_OPERATIONS
 from .servo_controller import ServoController
 from .servo_plan import validate_moves
 
@@ -21,24 +22,43 @@ EXAMPLE_CONFIG = {'revision': 'simulation-only', 'step_seconds': .1, 'max_durati
 
 def servo_request(fleet, text, selected=None):
     words = {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10}
-    moves = []
-    for match in re.finditer(r'\b(left|right|up|down)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b', text.lower()):
-        value = match[2]
-        moves.append({'direction': match[1], 'steps': int(value) if value.isdigit() else words[value]})
-    if not moves:
-        return FinalResponse('Specify an ordered direction and positive number of steps. Nothing ran.')
-    try:
-        validate_moves(moves)
-    except ValueError as error:
-        return FinalResponse(str(error) + '. Nothing ran.')
+    text_lower = text.lower()
+    gesture = re.search(r'\b(nod|shake|tease)\b', text_lower)
+    if re.search(r"\b(?:not|never|don't|cancel|stop)\b", text_lower):
+        return FinalResponse('No motion requested. Nothing ran.')
+    if gesture:
+        suffix = text_lower[gesture.end():].strip(' .,!?:')
+        suffix = re.sub(r'(?:^|\s)(?:for me(?: please)?|please)$', '', suffix).strip(' ,')
+        repeats = {'': 1, 'once': 1, 'one time': 1, '1 time': 1, '1': 1,
+                   'twice': 2, 'two times': 2, '2 times': 2, '2': 2}.get(suffix)
+        if (repeats is None or gesture[1] == 'tease'
+                or re.search(r'\b(?:photo|image|left|right|up|down)\b', text_lower)):
+            return FinalResponse('Request one nod or shake, once or twice. Nothing ran.')
+        operation, payload = 'servo.gesture', {'gesture': gesture[1], 'repeats': repeats}
+    else:
+        moves = []
+        for match in re.finditer(r'\b(left|right|up|down)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b', text.lower()):
+            value = match[2]
+            moves.append({'direction': match[1], 'steps': int(value) if value.isdigit() else words[value]})
+        if not moves:
+            small_move = re.search(r'\b(?:a little|a bit|slightly)\s+(left|right|up|down)\b', text_lower)
+            if small_move and len(re.findall(r'\b(left|right|up|down)\b', text_lower)) == 1:
+                moves = [{'direction': small_move[1], 'steps': 1}]
+            else:
+                return FinalResponse('Specify an ordered direction and positive number of steps. Nothing ran.')
+        try:
+            validate_moves(moves)
+        except ValueError as error:
+            return FinalResponse(str(error) + '. Nothing ran.')
+        operation, payload = 'servo.move', {'moves': moves}
     names = [d for d in fleet.devices.values() if any(re.search(r'\b' + re.escape(name.lower()) + r'\b', (selected or text).lower())
               for name in (d.id, d.alias, *d.names))]
     if len(names) != 1:
         return ToolRequest('user.ask', {'question': 'Which device should move?',
             'choices': [d.alias for d in fleet.devices.values()], 'allow_free_text': False})
     if names[0].id != 'raspfan':
-        return FinalResponse('Only registered RaspFan supports servo.move. Nothing ran.')
-    return ToolRequest('servo.move', {'device_id': 'raspfan', 'moves': moves})
+        return FinalResponse('Only registered RaspFan supports servo motion. Nothing ran.')
+    return ToolRequest(operation, {'device_id': 'raspfan', **payload})
 
 
 class SimulatedPulseDriver:
@@ -72,11 +92,15 @@ class SimulatedServoClient:
     def send(self, request):
         self.request = request
         self.connection.sent.append(request)
-        if request['operation'] != 'servo.move':
+        if request['operation'] not in SERVO_OPERATIONS:
             return
-        self.task = asyncio.create_task(asyncio.to_thread(self.connection.controller.run,
-            request['operation_id'], request['arguments']['moves'], self.cancelled.is_set,
-            self.disconnected.is_set, request['deadline']))
+        controller = self.connection.controller
+        if request['operation'] == 'servo.gesture':
+            operation, arguments = controller.gesture, request['arguments']
+        else:
+            operation, arguments = controller.run, request['arguments']['moves']
+        self.task = asyncio.create_task(asyncio.to_thread(operation, request['operation_id'], arguments,
+            self.cancelled.is_set, self.disconnected.is_set, request['deadline']))
 
     def cancel(self, operation_id):
         if operation_id != self.request['operation_id']:
@@ -85,7 +109,7 @@ class SimulatedServoClient:
 
     async def receive(self, timeout):
         request = self.request
-        if request['operation'] == 'servo.move':
+        if request['operation'] in SERVO_OPERATIONS:
             try:
                 outcome, result = await asyncio.wait_for(asyncio.shield(self.task), timeout)
             except ValueError as error:

@@ -15,13 +15,15 @@ from types import SimpleNamespace
 from odessy.application.artifacts import MAX_IMAGE_BYTES, validate_png
 from odessy.ssh.identity import read_identity, ssh_argv
 from odessy.tools.ssh_executor import matching_keys
+from odessy.tools.tool_contracts import tool_description
 from .jobs import DeviceJob, DeviceReport
 from .simulated import DeviceFleetServer, SimulatedFleet
-from .raspfan_controller import Response
+from .raspfan_controller import Response, SERVO_OPERATIONS
+from .servo_plan import validate_motion_arguments
 
 CONTROLLER_COMMAND = "python3 /home/JFan/.odessy-raspfan-servo-v1/controller.py"
 MAX_WIRE = 360 * 1024
-WIRE_OPERATION = {"device.status": "device.status", "device.image": "camera.capture", "servo.move": "servo.move"}
+WIRE_OPERATION = {"device.status": "device.status", "device.image": "camera.capture", "servo.move": "servo.move", "servo.gesture": "servo.gesture"}
 
 
 @dataclass(frozen=True)
@@ -134,7 +136,7 @@ class HybridTransport:
     def cancel(self, job):
         if job.device_id != "raspfan":
             return self.simulated.cancel(job)
-        if job.operation == 'servo.move' and job.id in self.active:
+        if job.operation in SERVO_OPERATIONS and job.id in self.active:
             self.active[job.id].cancel(job.id)
         # Status and camera v1 have no cancellation acknowledgement.
 
@@ -154,12 +156,12 @@ class RaspFanFleet(SimulatedFleet):
         self.preview_identity = {"preview": "raspfan-v1", "fingerprint": connection.fingerprint}
 
     def resolve(self, arguments):
-        if 'moves' in arguments:
-            from .servo_plan import validate_moves
-            if set(arguments) != {'device_id', 'moves'} or arguments['device_id'] != 'raspfan':
+        if set(arguments) & {'moves', 'gesture', 'repeats'}:
+            if arguments.get('device_id') != 'raspfan':
                 raise PermissionError('Servo motion requires the registered RaspFan')
-            validate_moves(arguments['moves'])
-            return super().resolve({'device_id': arguments['device_id']})
+            operation = 'servo.move' if 'moves' in arguments else 'servo.gesture'
+            validate_motion_arguments(operation, arguments)
+            return super().resolve({'device_id': 'raspfan'})
         return super().resolve(arguments)
 
     def inventory(self):
@@ -186,6 +188,8 @@ class RaspFanServer(DeviceFleetServer):
             'Preserve the ordered directions and positive step counts, never combine or cancel opposite moves. '
             'Ask which device if ambiguous. Typed and voice transcripts use this same tool. '
             'No calibration, pulse or pin arguments. Unconfirmed means never retry.'))
+        tools.append(SimpleNamespace(name='servo.gesture', inputSchema=DEVICE_SCHEMAS['servo.gesture'],
+            description=tool_description('servo.gesture')))
         return tools
 
     def execution_identity(self, arguments):
@@ -202,14 +206,15 @@ class RaspFanServer(DeviceFleetServer):
 
     async def call_tool(self, name, arguments, *, before_dispatch=None):
         if arguments.get("device_id") != "raspfan":
+            if name in SERVO_OPERATIONS:
+                raise PermissionError('Servo motion requires the registered RaspFan')
             return await super().call_tool(name, arguments, before_dispatch=before_dispatch)
         if name not in WIRE_OPERATION or before_dispatch is None:
             raise PermissionError("An exact-target approval is required")
-        if name == 'servo.move' and set(arguments) != {'device_id', 'moves'}:
-            raise PermissionError('An ordered servo sequence is required')
-        if name != 'servo.move' and set(arguments) != {'device_id'}:
+        if name not in SERVO_OPERATIONS and set(arguments) != {'device_id'}:
             raise PermissionError('Unexpected device arguments')
         before_dispatch()
+        payload = validate_motion_arguments(name, arguments) if name in SERVO_OPERATIONS else {}
         device = self.fleet.resolve(arguments)
         client = self.fleet.client_factory(self.fleet.connection)
         expected = client.binding()
@@ -221,13 +226,15 @@ class RaspFanServer(DeviceFleetServer):
             before_dispatch()
             if client.binding() != expected or self.fleet.resolve(arguments) != device:
                 raise PermissionError("RaspFan target changed before dispatch")
+            requested = ({'requested_moves': payload['moves']} if name == 'servo.move'
+                         else {'requested_gesture': payload} if name == 'servo.gesture' else {})
             service = self.fleet.service
             job = service.admit(DeviceJob(uuid.uuid4().hex, self.session_id(), device.id, device.alias,
                 device.generation, name, conversation_id=self.conversation_id(),
-                result={'requested_moves': arguments['moves']} if name == 'servo.move' else None), timeout=self.fleet.timeout)
+                result=requested or None), timeout=self.fleet.timeout)
             request = {"version": 1, "operation_id": job.id, "operation": WIRE_OPERATION[name],
                        "deadline": time.time() + self.fleet.timeout,
-                       "arguments": {"moves": arguments["moves"]} if name == 'servo.move' else {}}
+                       "arguments": payload}
             self.fleet.transport.pending[job.id] = (client, request)
             job = service.dispatch(job.session_id, job.id)
             self._progress(job)
@@ -249,8 +256,7 @@ class RaspFanServer(DeviceFleetServer):
                         validate_png(image, "image/png")
                     elif encoded is not None:
                         raise ValueError("Unexpected image result")
-                    if name == 'servo.move':
-                        response.result['requested_moves'] = arguments['moves']
+                    response.result.update(requested)
                     job = service.report(device.id, DeviceReport(job.id, job.session_id, device.id,
                         job.generation, response.outcome, result=response.result, image=image))
                 except (ValueError, TypeError):
@@ -261,13 +267,13 @@ class RaspFanServer(DeviceFleetServer):
                 service = self.fleet.service
                 service.cancel(job.session_id, job.id)
                 try:
-                    if name != 'servo.move':
+                    if name not in SERVO_OPERATIONS:
                         raise ConnectionError('No cancellation protocol for this operation')
                     data = await asyncio.shield(client.receive(3))
                     response = Response.parse(data, operation_id=job.id, operation=WIRE_OPERATION[name])
                     if client.binding() != expected:
                         raise ConnectionError('Target changed during cancellation')
-                    response.result['requested_moves'] = arguments['moves']
+                    response.result.update(requested)
                     confirmed = service.report(device.id, DeviceReport(job.id, job.session_id, device.id,
                         job.generation, response.outcome, result=response.result))
                     self._progress(confirmed)

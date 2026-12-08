@@ -5,6 +5,27 @@ DIRECTIONS = ("left", "right", "up", "down")
 MAX_MOVES = 12
 MAX_STEPS = 20
 MAX_TOTAL_STEPS = 40
+GESTURES = {"nod": ("tilt", "up", "down"), "shake": ("pan", "left", "right")}
+
+
+def validate_gesture(arguments):
+    if (not isinstance(arguments, dict) or set(arguments) != {"gesture", "repeats"}
+            or not isinstance(arguments["gesture"], str) or arguments["gesture"] not in GESTURES
+            or type(arguments["repeats"]) is not int or arguments["repeats"] not in (1, 2)):
+        raise ValueError("Choose nod or shake, with one or two repeats")
+    return dict(arguments)
+
+
+def validate_motion_arguments(operation, arguments):
+    if (not isinstance(arguments, dict) or not isinstance(arguments.get("device_id"), str)
+            or not 0 < len(arguments["device_id"]) <= 160):
+        raise ValueError("Name exactly one device identity")
+    payload = {key: value for key, value in arguments.items() if key != "device_id"}
+    if operation == "servo.gesture":
+        return validate_gesture(payload)
+    if operation == "servo.move" and set(payload) == {"moves"}:
+        return {"moves": validate_moves(payload["moves"])}
+    raise ValueError("Provide only the ordered moves")
 
 
 def validate_moves(moves):
@@ -52,7 +73,34 @@ def validate_config(config):
 
 def plan_sequence(config, position, moves):
     config = validate_config(config)
-    directions = expand_moves(moves)
+    return _plan_directions(config, position, expand_moves(moves))
+
+
+def plan_gesture(config, position, reference, arguments):
+    config = validate_config(config)
+    gesture = validate_gesture(arguments)
+    _plan_directions(config, position, [])
+    _plan_directions(config, reference, [])
+    name, forward, backward = GESTURES[gesture["gesture"]]
+    axis = config["axes"][name]
+    delta = reference[name] - position[name]
+    steps, remainder = divmod(abs(delta), axis["step_us"])
+    if remainder:
+        raise ValueError("Position cannot reach the supervised reference in calibrated steps")
+    toward_reference = (forward if (delta > 0) == (axis["positive_direction"] == forward)
+                        else backward)
+    # Keep the SP5 rhythm, but use one calibrated step on either side of center,
+    # not the legacy pulse widths. Midpoint crossings are also validated steps.
+    cycle = [forward, backward, backward, forward, forward,
+             backward, backward, forward, forward, backward]
+    directions = [toward_reference] * steps + cycle * gesture["repeats"]
+    checkpoints = tuple(steps + len(cycle) * i for i in range(1, gesture["repeats"] + 1))
+    return _plan_directions(config, position, directions), checkpoints
+
+
+def _plan_directions(config, position, directions):
+    if len(directions) > MAX_TOTAL_STEPS:
+        raise ValueError("Sequence exceeds forty steps")
     if len(directions) * config["step_seconds"] > config["max_duration"]:
         raise ValueError("Sequence exceeds configured duration")
     if not isinstance(position, dict) or set(position) != {"pan", "tilt"}:

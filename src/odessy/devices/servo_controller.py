@@ -8,13 +8,13 @@ import json
 import sqlite3
 import subprocess
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 try:
-    from .servo_plan import plan_sequence, validate_config
+    from .servo_plan import plan_gesture, plan_sequence, validate_config
 except ImportError:
-    from servo_plan import plan_sequence, validate_config
+    from servo_plan import plan_gesture, plan_sequence, validate_config
 
 
 class PigsDriver:
@@ -83,7 +83,7 @@ class ServoController:
             except (BlockingIOError, OSError):
                 raise ValueError('The mount is busy; nothing moved') from None
             self.lock_fd = lock.fileno()
-            with sqlite3.connect(self.directory / 'servo.sqlite') as db:
+            with closing(sqlite3.connect(self.directory / 'servo.sqlite')) as db, db:
                 db.execute('CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, value TEXT)')
                 db.execute('CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, value TEXT)')
                 yield db
@@ -102,13 +102,20 @@ class ServoController:
                 axis = config['axes'][name]
                 if type(position.get(name)) is not int or not axis['minimum'] <= position[name] <= axis['maximum']:
                     raise ValueError('Reference is outside calibrated travel')
-            state = {'position': position, 'known': True, 'config': digest, 'boot': self.boot_id,
+            state = {'position': dict(position), 'reference': dict(position), 'known': True,
+                     'config': digest, 'boot': self.boot_id,
                      'position_kind': 'commanded, not measured', 'supervised': True}
             db.execute('INSERT OR REPLACE INTO state VALUES (1, ?)', (json.dumps(state),))
             db.commit()
             return state
 
     def run(self, operation_id, moves, cancelled, disconnected=lambda: False, deadline=None):
+        return self._run(operation_id, moves, None, cancelled, disconnected, deadline)
+
+    def gesture(self, operation_id, arguments, cancelled, disconnected=lambda: False, deadline=None):
+        return self._run(operation_id, None, arguments, cancelled, disconnected, deadline)
+
+    def _run(self, operation_id, moves, gesture, cancelled, disconnected, deadline):
         with self.locked() as db:
             if db.execute('SELECT 1 FROM operations WHERE id=?', (operation_id,)).fetchone():
                 raise ValueError('Duplicate operation ID; never replayed')
@@ -117,7 +124,11 @@ class ServoController:
             state = json.loads(row[0]) if row else {}
             if not state.get('known') or state.get('boot') != self.boot_id or state.get('config') != digest:
                 raise ValueError('Position is unknown; establish a supervised reference')
-            plan = plan_sequence(config, state['position'], moves)
+            checkpoints = ()
+            if gesture is None:
+                plan = plan_sequence(config, state['position'], moves)
+            else:
+                plan, checkpoints = plan_gesture(config, state['position'], state.get('reference'), gesture)
             if deadline is not None and time.time() + len(plan) * config['step_seconds'] >= deadline:
                 raise ValueError('Insufficient deadline for the whole sequence')
             position = dict(state['position'])
@@ -160,6 +171,9 @@ class ServoController:
             result = {'completed_steps': completed, 'directions': directions, 'position': position,
                       'position_kind': 'commanded, not measured', 'position_known': known,
                       'pwm_off_confirmed': shutdown, 'simulated': False}
+            if gesture is not None:
+                result.update(gesture=gesture['gesture'], repeats=gesture['repeats'],
+                              completed_repeats=sum(step <= completed for step in checkpoints))
             state.update(position=position, known=known)
             db.execute('UPDATE state SET value=? WHERE id=1', (json.dumps(state),))
             db.execute('UPDATE operations SET value=? WHERE id=?',
