@@ -12,11 +12,11 @@ from odessy.collaboration.context import ApprovalGrants
 from odessy.config.protected import guarded_config_files, protected_config_paths
 from odessy.runtime.types import PolicyDecision, ToolRequest
 from odessy.tools.catalog import BUILTIN_TOOLS, PROCESS_TOOLS, READ_ONLY_TOOLS
-from odessy.tools.tool_contracts import COLLABORATION_SCHEMAS, INTERACTION_SCHEMAS, TOOL_REQUEST_SCHEMAS
+from odessy.tools.tool_contracts import COLLABORATION_SCHEMAS, DEVICE_SCHEMAS, INTERACTION_SCHEMAS, TOOL_REQUEST_SCHEMAS
 
 
 def test_every_builtin_tool_has_a_contract():
-    schemas = TOOL_REQUEST_SCHEMAS | COLLABORATION_SCHEMAS | INTERACTION_SCHEMAS
+    schemas = TOOL_REQUEST_SCHEMAS | COLLABORATION_SCHEMAS | INTERACTION_SCHEMAS | DEVICE_SCHEMAS
     assert BUILTIN_TOOLS <= set(schemas)
     assert PROCESS_TOOLS | READ_ONLY_TOOLS <= BUILTIN_TOOLS
 

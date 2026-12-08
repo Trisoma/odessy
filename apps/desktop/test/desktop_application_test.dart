@@ -196,14 +196,14 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip('Send message'));
     await tester.pumpAndSettle();
-    expect(find.text('Approve once'), findsOneWidget);
-    expect(find.text('Deny'), findsOneWidget);
-    final deny = find.widgetWithText(TextButton, 'Deny');
+    expect(find.text('Allow once'), findsOneWidget);
+    expect(find.text('Reject'), findsOneWidget);
+    final deny = find.widgetWithText(OutlinedButton, 'Reject');
     await tester.ensureVisible(deny);
     await tester.pumpAndSettle();
     await tester.tap(deny);
     await tester.pumpAndSettle();
-    expect(find.text('Approve once'), findsNothing);
+    expect(find.text('Allow once'), findsNothing);
   });
 }
 

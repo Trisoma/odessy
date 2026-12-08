@@ -190,8 +190,9 @@ void main() {
     expect(contextStrip.bottom, surface.top);
     expect(contextStrip.height, lessThanOrEqualTo(44));
     expect(initialHeight, greaterThan(contextStrip.height));
-    final branch = find.byKey(const Key('composer-branch'));
-    expect(tester.getCenter(branch).dy, closeTo(contextStrip.center.dy, 1));
+    expect(find.byKey(const Key('composer-branch')), findsNothing);
+    expect(tester.getCenter(find.byKey(const Key('chat-device-status'))).dy,
+        closeTo(contextStrip.center.dy, 1));
     expect(tester.getSize(find.byKey(const Key('composer-toolbar'))).height,
         lessThan(initialHeight));
     final portrait =
@@ -591,9 +592,9 @@ void main() {
     api.state = 'speaking';
     await voice.refresh();
     await tester.pump();
-    expect(find.text('Audio: speaking'), findsOneWidget);
-    expect(find.text('Stop playback'), findsOneWidget);
-    await tester.tap(find.text('Stop playback'));
+    expect(find.text('Audio: speaking'), findsNothing);
+    expect(find.byTooltip('Stop playback'), findsOneWidget);
+    await tester.tap(find.byTooltip('Stop playback'));
     await tester.pumpAndSettle();
     expect(api.commands, contains('stop_playback'));
     expect(tester.takeException(), isNull);
@@ -616,12 +617,81 @@ void main() {
     await mountConversation(tester, c,
         body: ConversationPage(controller: c, voice: voice));
     expect(find.text('Check voice availability'), findsNothing);
-    expect(find.text('Wake listening'), findsOneWidget);
-    expect(find.text('Stop wake listening'), findsOneWidget);
-    await tester.tap(find.text('Stop wake listening'));
+    expect(find.text('Wake listening'), findsNothing);
+    expect(find.byTooltip('Stop wake listening'), findsOneWidget);
+    await tester.tap(find.byTooltip('Stop wake listening'));
     await tester.pumpAndSettle();
     expect(api.commands, contains('disable_wake'));
   });
+
+  for (final (width, scale) in [(800.0, 1.0), (360.0, 1.6)]) {
+    testWidgets(
+        'voice stop icons share the composer status row at $width ($scale×)',
+        (tester) async {
+      await (FontLoader('OdessyJakarta')
+            ..addFont(rootBundle.load('assets/fonts/plus-jakarta-sans.ttf')))
+          .load();
+      final api = AudioApi()..state = 'speaking';
+      final c = DesktopSession(api);
+      addTearDown(c.dispose);
+      await c.start();
+      final voice = VoiceController(c);
+      addTearDown(voice.dispose);
+      await voice.refresh();
+      voice.snapshot = VoiceSnapshot.fromJson({
+        'supported': true,
+        'state': 'speaking',
+        'mode': 'wake',
+      });
+      await mountConversation(tester, c,
+          size: Size(width, 900),
+          scale: scale,
+          body: ConversationPage(controller: c, voice: voice));
+      final status = find.byKey(const Key('composer-status'));
+      final actions = find.byKey(const Key('composer-voice-actions'));
+      expect(find.descendant(of: status, matching: actions), findsOneWidget);
+      expect(find.text('Wake listening'), findsNothing);
+      expect(find.text('Audio: speaking'), findsNothing);
+
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pump();
+        final bounds = tester.getRect(status);
+        final actionBounds = tester.getRect(actions);
+        expect(actionBounds.left, greaterThanOrEqualTo(bounds.left));
+        expect(actionBounds.right, lessThanOrEqualTo(bounds.right));
+        for (final (caption, tooltip, glyph) in [
+          ('Stop wake', 'Stop wake listening', Icons.hearing_outlined),
+          ('Stop playback', 'Stop playback', Icons.stop),
+        ]) {
+          final button = find.descendant(
+            of: actions,
+            matching: find.widgetWithText(OutlinedButton, caption),
+          );
+          final surface = find.descendant(
+            of: button,
+            matching: find.byType(Material),
+          );
+          final shape =
+              tester.widget<Material>(surface).shape! as OutlinedBorder;
+          expect(shape.side.style, BorderStyle.solid);
+          expect(shape.side.width, greaterThan(0));
+          expect(find.byTooltip(tooltip), findsOneWidget);
+          expect(tester.getSize(find.byIcon(glyph)), const Size.square(12));
+          expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(48));
+          expect(tester.getCenter(button).dy, actionBounds.center.dy);
+          expect(tester.getSemantics(button).getSemanticsData().label, tooltip);
+        }
+        if (width == 800) {
+          expect(
+              tester.getCenter(find.text('Ready')).dy, actionBounds.center.dy);
+        }
+      } finally {
+        semantics.dispose();
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('recording status and cancel remain visible with options closed',
       (tester) async {
@@ -902,7 +972,7 @@ void main() {
     expect(position.extentAfter, lessThan(1));
   });
 
-  for (final action in ['Deny', 'Approve once']) {
+  for (final action in ['Reject', 'Allow once']) {
     testWidgets('$action binds to the displayed authoritative request',
         (tester) async {
       final api = ConversationFixtureApi()..pending = [interactionFixture()];
@@ -919,7 +989,7 @@ void main() {
       await tester.tap(button);
       await tester.pumpAndSettle();
       expect(api.approvals, 1);
-      expect(api.approved, action == 'Approve once');
+      expect(api.approved, action == 'Allow once');
       expect(api.requestId, 'request-1');
       expect(api.responseSession, 'demo');
       expect(api.answers, 0);
@@ -955,12 +1025,13 @@ void main() {
       expect(
           tester
               .widget<FilledButton>(
-                  find.widgetWithText(FilledButton, 'Approve once'))
+                  find.widgetWithText(FilledButton, 'Allow once'))
               .onPressed,
           isNull);
       expect(
           tester
-              .widget<TextButton>(find.widgetWithText(TextButton, 'Deny'))
+              .widget<OutlinedButton>(
+                  find.widgetWithText(OutlinedButton, 'Reject'))
               .onPressed,
           isNull);
       expect(api.approvals, 0);
@@ -976,7 +1047,7 @@ void main() {
     addTearDown(c.dispose);
     await c.start();
     await mountConversation(tester, c);
-    expect(find.text('Approve once'), findsNothing);
+    expect(find.text('Allow once'), findsNothing);
     final submit = find.widgetWithText(FilledButton, 'Answer');
     expect(tester.widget<FilledButton>(submit).onPressed, isNull);
     final answer = find.widgetWithText(TextField, 'Your answer');
@@ -1027,8 +1098,7 @@ void main() {
         await mountConversation(tester, c,
             size: const Size(360, 640), scale: 2, brightness: brightness);
         await tester.pumpAndSettle();
-        final action =
-            find.text(kind == 'approval' ? 'Approve once' : 'Answer');
+        final action = find.text(kind == 'approval' ? 'Allow once' : 'Answer');
         await tester.ensureVisible(action);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);

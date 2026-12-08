@@ -9,12 +9,14 @@ class VoiceError(RuntimeError):
     def __init__(self,message,code=409):super().__init__(message);self.code=code
 
 class DesktopVoice:
-    def __init__(self,audio_factory,*,host):
+    def __init__(self,audio_factory,*,host,inline_approval_enabled=True):
+        self.inline_approval_enabled=inline_approval_enabled
         self.factory=audio_factory;self.host=host;self.audio=None
         self.owner=None;self.capture_id=None;self.expected=None;self.state='idle';self.error=''
         self._epoch=0;self._decoding=False;self._preparing=False;self._speaking=False;self._playback=None;self._draining=None
         self.wake=None;self._wake_controller=None;self._previous_handler=None;self._wake_handler=None
         self.enabled=True;self.reconfiguring=False;self._spoken_pause=None
+        self._approval_spoken=set();self._approval_binding=None;self._approval_prompted={}
     @property
     def busy(self):
         return (self.reconfiguring or self.owner is not None or self._playback is not None
@@ -40,7 +42,7 @@ class DesktopVoice:
         return lambda snapshot:self._report_timing(c,snapshot)
     def snapshot(self,controller):
         own=self.owner==controller.id
-        return {'supported':self.enabled,'state':self.state if own or self.owner is None else 'busy',
+        return {'supported':self.enabled,'approval_voice_supported':self.inline_approval_enabled,'output_active':self.enabled,'state':self.state if own or self.owner is None else 'busy',
                 'capture_id':self.capture_id if own else None,'recorder_host':self.host,
                 'message':self.error if own or not self.owner else '', 'mode':'wake' if own and self.wake is not None else 'push_to_talk'}
     def _emit(self,c):c.emit('voice_state',self.snapshot(c))
@@ -57,6 +59,8 @@ class DesktopVoice:
             self.audio=self.factory()
             def status(message):
                 if epoch!=self._epoch:return
+                if message=='Voice review unavailable. Use the approval card.':
+                    self.error=message;self.state='error';self._emit(c);return
                 self.state={'Listening':'listening','Recording speech':'recording','Transcribing speech':'transcribing','Speaking':'speaking'}.get(message,'listening')
                 self._emit(c)
             def failure(stage,message):
@@ -72,7 +76,35 @@ class DesktopVoice:
                 try:
                     if not voice_allowed(entry):raise AudioUnavailable('This action requires keyboard or authenticated UI confirmation.')
                     if self.wake is None:raise AudioUnavailable('Wake audio stopped; answer in the application.')
-                    await self.wake.handle_interaction(entry)
+                    if entry['kind']=='approval':
+                        from .inline_approval import binding, spoken_review
+                        from odessy.interaction.phrases import normalize_answer
+                        prompt=spoken_review(entry)
+                        if not self.inline_approval_enabled or prompt is None:
+                            raise AudioUnavailable('Review this request with the buttons in chat.')
+                        stamp=binding(entry)
+                        ready_stamp=None
+                        def on_ready():
+                            nonlocal ready_stamp
+                            current=self._entry(c,entry['id'])
+                            if current is not None and binding({**current,'ready':entry['ready'],
+                                    'expires_at':entry['expires_at']})==stamp:
+                                ready_stamp=binding(current)
+                        c.emit('voice_approval',{'interaction_id':entry['id']})
+                        def resolve(text):
+                            current=self._entry(c,entry['id'])
+                            if (epoch!=self._epoch or self.owner!=c.id or self.wake is None
+                                    or current is None or len(c.interactions.pending)!=1
+                                    or ready_stamp is None or binding(current)!=ready_stamp or not voice_allowed(current)):
+                                return False
+                            c.emit('voice_transcript',{'text':c._public(text),'interaction_id':entry['id']})
+                            answer=normalize_answer(text)
+                            if answer not in ('allow once','reject'):return False
+                            c.interactions.resolve_approval(entry['id'],answer=='allow once',channel='voice')
+                            return True
+                        await self.wake.handle_interaction(entry,prompt=prompt,resolve=resolve,on_ready=on_ready)
+                    else:
+                        await self.wake.handle_interaction(entry)
                 except AudioUnavailable as error:
                     # Preserve the same pending request and stronger-channel gate.
                     if c.interactions.is_pending(entry['id']):c.interactions.mark_ready(entry['id'])
@@ -127,12 +159,41 @@ class DesktopVoice:
         if bind is not None:bind(self._timing_reporter(c))
     def _entry(self,c,identifier):
         return next((e for e in c.interactions.pending if e['id']==identifier and c.interactions.is_pending(identifier)),None)
+    async def prompt_approval(self,c,identifier):
+        from .inline_approval import binding, spoken_review
+        self._available()
+        if not self.inline_approval_enabled:raise VoiceError('Approval voice is not enabled; use the card.',503)
+        entry=self._entry(c,identifier)
+        if entry is None:raise VoiceError('Approval expired or changed',410)
+        if len(c.interactions.pending)!=1 or not voice_allowed(entry):
+            raise VoiceError('Review this request with the buttons in chat.',403)
+        stamp=binding(entry)
+        key=(c.id,identifier)
+        if key in self._approval_spoken:return self.snapshot(c)
+        text=spoken_review(entry)
+        if text is None:
+            raise VoiceError('Review the exact action and arguments in the approval card.',422)
+        if self.busy:raise VoiceError('Finish playback or capture before reviewing approval',409)
+        self._approval_spoken.add(key)
+        epoch=self._epoch
+        await self.speak(c,text)
+        current=self._entry(c,identifier)
+        if epoch==self._epoch and not self.error and current is not None and binding(current)==stamp:
+            self._approval_prompted[key]=stamp
+        return self.snapshot(c)
+
     async def start(self,c,expected=None,*,preview=False):
         self._available()
         pending=c.interactions.pending
         if preview and pending:raise VoiceError('Answer the pending interaction before testing speech input')
         entry=self._entry(c,expected) if expected else None
         if pending and entry is None:raise VoiceError('Select the exact pending question or approval before recording')
+        if entry is not None and entry['kind']=='approval':
+            from .inline_approval import binding, spoken_review
+            if not self.inline_approval_enabled:raise VoiceError('Approval voice is not enabled; use the card.',503)
+            if (len(pending)!=1 or spoken_review(entry) is None
+                    or self._approval_prompted.get((c.id,expected))!=binding(entry)):
+                raise VoiceError('Listen to the approval prompt, then use its microphone or the buttons.',403)
         if entry is not None and not voice_allowed(entry):raise VoiceError('This action requires keyboard or authenticated UI confirmation.',403)
         if self.busy:
             pause=self._spoken_pause
@@ -152,7 +213,10 @@ class DesktopVoice:
             self._bind_timing(c)
             await self._owned(c,self.audio.start())
             if epoch!=self._epoch:raise VoiceError('Capture superseded',410)
-            if entry is not None:c.interactions.mark_ready(entry['id'])
+            if entry is not None:
+                c.interactions.mark_ready(entry['id'])
+                from .inline_approval import binding
+                self._approval_binding=binding(self._entry(c,entry['id']))
             self.state='recording';self._emit(c);return self.snapshot(c)
         except Exception as exc:
             from odessy.voice.native_audio import AudioDeviceUnavailable
@@ -169,13 +233,23 @@ class DesktopVoice:
             text=await self._owned(c,self.audio.finish())
             if epoch!=self._epoch:raise VoiceError('Transcription superseded',410)
             if not text.strip():raise VoiceError('No speech recognized. Retry recording or type instead.',422)
-            c.emit('voice_transcript',{'text':c._public(text),'capture_id':identifier})
+            c.emit('voice_transcript',{'text':c._public(text),'capture_id':identifier,
+                **({'interaction_id':self.expected} if self.expected else {})})
             if self.preview:
                 c.emit('voice_test_result',{'text':c._public(text),'source':'speech_input_test'})
             elif self.expected:
                 entry=self._entry(c,self.expected)
                 if entry is None:raise VoiceError('Interaction already resolved or expired',410)
-                if is_cancel(text):await c.stop()
+                if entry['kind']=='approval':
+                    from .inline_approval import binding, spoken_review
+                    from odessy.interaction.phrases import normalize_answer
+                    if len(c.interactions.pending)!=1 or binding(entry)!=self._approval_binding or spoken_review(entry) is None:
+                        raise VoiceError('Approval changed. Review the card and record again.',410)
+                    decision=normalize_answer(text)
+                    if decision not in ('allow once','reject'):
+                        raise VoiceError('Not accepted. Say Allow once or Reject, or use the card.',422)
+                    c.interactions.resolve_approval(entry['id'],decision=='allow once',channel='voice')
+                elif is_cancel(text):await c.stop()
                 elif not resolve_spoken_answer(entry,c.interactions,text):raise VoiceError('Answer not accepted. Positive approval requires the exact displayed phrase.',422)
             elif c.interactions.pending:raise VoiceError('A new interaction needs a fresh recording',410)
             elif is_cancel(text):await c.stop()
@@ -213,7 +287,7 @@ class DesktopVoice:
         """Speak genuine model sentences under one audio lease; never replay work.
 
         Queue overflow stops streaming and leaves the unspoken final suffix for
-        playback after generation. Only eight phrases may wait for the speaker.
+        playback after generation. The text queue holds up to eight phrases.
         """
         from odessy.runtime.speech import SpeechStream, speech_scope, speech_phrases
         self._available()
@@ -225,34 +299,77 @@ class DesktopVoice:
         overflow=False;failed=False;accepting=True
         suspended=False;lease_active=True;speaker_task=None
         heard=SpeechStream(lambda text:None)
+        scheduled=SpeechStream(lambda text:None)
+        stream_audio=None
+        remainder=''
+
+        def record(stream, text):
+            stream.begin()
+            stream.feed(text)
+            stream.end()
 
         def deliver(text):
             nonlocal overflow
             if not accepting or epoch!=self._epoch or overflow:return
-            try:queue.put_nowait(text)
-            except asyncio.QueueFull:overflow=True
+            try:
+                queue.put_nowait(text)
+            except asyncio.QueueFull:
+                overflow=True
+            else:
+                if stream_audio is not None:
+                    record(scheduled, text)
 
         def emit(text):
             for phrase in speech_phrases(text):
                 with contextlib.suppress(RuntimeError):loop.call_soon_threadsafe(deliver,phrase)
 
-        async def say(text):
+        def failed_output():
             nonlocal failed
+            failed=True
+            self.error='Audio output unavailable. The text answer was not retried.'
+            c.emit('audio_error',{'message':self.error})
+
+        async def say(text):
             if failed or suspended or epoch!=self._epoch:return
             try:
                 await self.audio.speak(text)
                 if not suspended:
-                    heard.begin();heard.feed(text);heard.end()
+                    record(heard, text)
             except Exception:
-                failed=True
-                self.error='Audio output unavailable. The text answer was not retried.'
-                c.emit('audio_error',{'message':self.error})
+                failed_output()
+
+        async def phrases():
+            while not suspended and epoch==self._epoch:
+                text=await queue.get()
+                if text is None:
+                    if not suspended and epoch==self._epoch:
+                        for phrase in speech_phrases(remainder):
+                            yield phrase
+                    return
+                yield text
 
         async def speaker():
-            while True:
-                text=await queue.get()
-                if text is None:return
-                await say(text)
+            if stream_audio is None:
+                while True:
+                    text=await queue.get()
+                    if text is None:return
+                    await say(text)
+            else:
+                try:
+                    await stream_audio(phrases(), lambda text: record(heard, text))
+                except Exception:
+                    failed_output()
+
+        async def finish_speaker(task):
+            if not task.done():
+                finish=asyncio.create_task(queue.put(None))
+                try:
+                    await asyncio.wait((finish, task), return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    if not finish.done():
+                        finish.cancel()
+                    await asyncio.gather(finish, return_exceptions=True)
+            await task
 
         async def pause_for_answer():
             nonlocal accepting,suspended,lease_active
@@ -261,8 +378,7 @@ class DesktopVoice:
             accepting=False;suspended=True
             await self._cancel_audio()
             if speaker_task is not None and not speaker_task.done():
-                await queue.put(None)
-                await speaker_task
+                await finish_speaker(speaker_task)
             self._speaking=False;self.owner=None;self.state='idle';lease_active=False
             self._emit(c)
 
@@ -270,10 +386,11 @@ class DesktopVoice:
         self._spoken_pause=pause_binding
 
         async def operation():
-            nonlocal accepting,failed,speaker_task,suspended,lease_active,epoch
+            nonlocal accepting,failed,speaker_task,suspended,lease_active,epoch,stream_audio,remainder
             try:
                 if self.audio is None:self.audio=self.factory()
                 self._bind_timing(c)
+                stream_audio=getattr(self.audio,'speak_stream',None)
             except Exception:
                 failed=True
                 self.error='Audio output unavailable. Typed output remains available.'
@@ -285,14 +402,17 @@ class DesktopVoice:
                 # Thread-safe deliveries queued by the completed turn precede this fence.
                 await asyncio.sleep(0)
                 accepting=False
-                if not task.done():await queue.put(None)
-                await task
+                if stream_audio is not None and not suspended and epoch==self._epoch:
+                    remainder=scheduled.unspoken(result.final_text)
+                await finish_speaker(task)
                 if suspended:
                     if self.busy:return result
                     self.owner=c.id;self.state='speaking';self._speaking=True
                     lease_active=True;suspended=False;epoch=self._epoch
-                remainder=heard.unspoken(result.final_text)
-                if remainder:await say(remainder)
+                    stream_audio=None
+                if stream_audio is None:
+                    remainder=heard.unspoken(result.final_text)
+                    if remainder:await say(remainder)
                 return result
             finally:
                 accepting=False

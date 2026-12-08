@@ -22,7 +22,7 @@ class StageList extends StatelessWidget {
     final colour = switch (stage.state) {
       SetupStageState.failed => scheme.error,
       SetupStageState.complete => OdessyTokens.accent,
-      SetupStageState.cancelled => Colors.grey,
+      SetupStageState.cancelled => scheme.onSurfaceVariant,
       _ => scheme.onSurfaceVariant,
     };
     final started = stage.startedAt;
@@ -50,7 +50,7 @@ class StageList extends StatelessWidget {
                   child: Text(stage.label,
                       style: TextStyle(
                           color: stage.state == SetupStageState.waiting
-                              ? Colors.grey
+                              ? scheme.onSurfaceVariant
                               : null,
                           fontWeight: running ? FontWeight.w600 : null))),
               if (timing.isNotEmpty)

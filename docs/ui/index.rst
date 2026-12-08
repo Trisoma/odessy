@@ -23,3 +23,9 @@ Flutter desktop client architecture, contracts, and UX decisions.
    settings-extension
    settings-draft-lifecycle
    terminal-checkpoints
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Device preview verification
+
+   ../view/chat-device-controls/README

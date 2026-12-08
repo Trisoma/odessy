@@ -24,16 +24,20 @@ from odessy.tools.external_tools import NamespacedServer
 class OwnedResources:
     """Enter and exit task-bound MCP/context scopes in their owning task."""
     def __init__(self, factory):
+        from odessy.tools.persistent_sessions import current_persistent_sessions
+        self._persistent_sessions = current_persistent_sessions()
         self.ready = asyncio.get_running_loop().create_future()
         self.closing = asyncio.Event()
         self.task = asyncio.create_task(self._own(factory))
 
     async def _own(self, factory):
+        from odessy.tools.persistent_sessions import persistent_sessions_scope
         try:
-            async with factory() as servers:
-                from odessy.tools.external_tools import external_tools
-                self.ready.set_result((servers, tuple(external_tools()), current_audit()))
-                await self.closing.wait()
+            with persistent_sessions_scope(self._persistent_sessions):
+                async with factory() as servers:
+                    from odessy.tools.external_tools import external_tools
+                    self.ready.set_result((servers, tuple(external_tools()), current_audit()))
+                    await self.closing.wait()
         except BaseException as exc:
             if not self.ready.done():
                 self.ready.set_exception(exc)
@@ -116,7 +120,7 @@ def restored_runtime_selection(runtime_selection, record):
 
 async def create_controller(*, workspace=None, model=None, backend=None, use_fake_model=False,
                             selected_profile=None, interactive=False, turn_lock=None,
-                            mode="text", durable=True, restore=None, runtime_selection=None):
+                            mode="text", durable=True, restore=None, runtime_selection=None, simulated_fleet=None):
     """``mode`` sets the per-turn model-call default: ``voice`` for spoken turns,
     ``text`` (the default) for typed turns and the session API.
 
@@ -259,11 +263,22 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
 
         for adapter in ("codex", "claude_code", "custom_agent"):
             service.register_adapter(adapter, coding_advice)
+
+        def delegation_brief(task):
+            provider = getattr(controller, "_delegation_brief", None)
+            return provider(task) if callable(provider) else task
+
         if config.settings.enabled:
             servers = (*servers, ExecutionTarget(build_collaboration_server(
-                service, jobs, grants=grants)))
+                service, jobs, grants=grants, brief_provider=delegation_brief)))
         from odessy.interaction.tools import build_interaction_server
         servers = (*servers, ExecutionTarget(build_interaction_server(lambda: controller.interactions)))
+        if simulated_fleet is not None:
+            from odessy.devices.simulated import DeviceFleetServer
+            device_server = getattr(simulated_fleet, "server_factory", DeviceFleetServer)(simulated_fleet, lambda: controller.id,
+                                               lambda kind, data: controller.emit(kind, data),
+                                               conversation_id=lambda: getattr(controller, "_conversation_id", None))
+            servers = (*servers, ExecutionTarget(device_server))
         names = []
         for target in servers:
             server = target.server if isinstance(target, ExecutionTarget) else target
@@ -302,6 +317,8 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
             collaboration=service, jobs=jobs, config=config, audit=audit,
             durable=store, session_id=restored_id, resume=restore_request,
             runtime_selection=runtime_selection)
+        if simulated_fleet is not None:
+            controller._device_inventory = simulated_fleet.inventory
         from odessy.tools.ssh_executor import SshFleetServer
         controller._ssh_command_fleet = any(
             isinstance(target, ExecutionTarget) and isinstance(target.server, SshFleetServer)

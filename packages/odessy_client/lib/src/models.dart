@@ -1,3 +1,5 @@
+import 'device_jobs.dart';
+
 typedef Json = Map<String, dynamic>;
 
 class ChatMessage {
@@ -11,16 +13,19 @@ class Session {
       {this.conversationId,
       this.sshCommandTarget,
       List<Json>? sshCommandTargets,
+      List<ChatDevice> chatDevices = const [],
       this.reportsSshCommandTarget = false,
       this.selectedProfile = 'auto',
       this.activeProfile,
       this.running = false,
       List<String>? availableProfiles,
       this.engine,
+      this.handoffsAvailable = true,
       List<ChatMessage> messages = const [],
       List<Json> pending = const [],
       List<SessionEvent> events = const []})
-      : sshCommandTargets = sshCommandTargets == null
+      : chatDevices = List.unmodifiable(chatDevices),
+        sshCommandTargets = sshCommandTargets == null
             ? null
             : List.unmodifiable(sshCommandTargets.map(freezeJson)),
         availableProfiles = availableProfiles == null
@@ -33,6 +38,7 @@ class Session {
   final String? conversationId;
   final Json? sshCommandTarget;
   final List<Json>? sshCommandTargets;
+  final List<ChatDevice> chatDevices;
   final bool reportsSshCommandTarget;
   final String? activeProfile;
   final bool running;
@@ -43,6 +49,7 @@ class Session {
   /// Which backend runs this session and what it can actually do. Null for an older
   /// service; diagnostics only — a conversation must render without it.
   final EngineInfo? engine;
+  final bool handoffsAvailable;
   final List<ChatMessage> messages;
   final List<Json> pending;
   final List<SessionEvent> events;
@@ -100,6 +107,10 @@ class Session {
     }
     return Session(json['id'] as String,
         conversationId: json['conversation_id'] as String?,
+        chatDevices: (json['chat_devices'] as List? ?? const [])
+            .map(
+                (v) => ChatDevice.fromJson(Map<String, dynamic>.from(v as Map)))
+            .toList(),
         reportsSshCommandTarget: json.containsKey('ssh_command_target'),
         sshCommandTargets: targets == null
             ? null
@@ -122,6 +133,7 @@ class Session {
             ? EngineInfo.fromJson(
                 Map<String, dynamic>.from(json['engine'] as Map))
             : null,
+        handoffsAvailable: json['handoffs_available'] != false,
         pending: List<Json>.unmodifiable([
           ...(json['pending_approvals'] as List? ?? [])
               .map((e) => Map<String, dynamic>.from(e)),
@@ -215,6 +227,7 @@ Session reduceSessionSnapshot(Session? current, Session incoming) {
     ..sort((a, b) => a.id.compareTo(b.id));
   return Session(incoming.id,
       conversationId: incoming.conversationId,
+      chatDevices: incoming.chatDevices,
       reportsSshCommandTarget: incoming.reportsSshCommandTarget,
       sshCommandTarget: incoming.sshCommandTarget,
       sshCommandTargets: incoming.sshCommandTargets,
@@ -225,6 +238,7 @@ Session reduceSessionSnapshot(Session? current, Session incoming) {
       messages: incoming.messages,
       pending: incoming.pending,
       engine: incoming.engine,
+      handoffsAvailable: incoming.handoffsAvailable,
       events: events);
 }
 
