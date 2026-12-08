@@ -148,10 +148,12 @@ class RecordedWake:
 
 
 async def until(predicate, timeout=12):
-    async with asyncio.timeout(timeout):
+    async def poll():
         while not (value := predicate()):
             await asyncio.sleep(.01)
         return value
+
+    return await asyncio.wait_for(poll(), timeout)
 
 
 def isolate(monkeypatch, tmp_path):

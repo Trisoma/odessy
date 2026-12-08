@@ -88,7 +88,8 @@ def test_chat_jobs_cancel_disconnect_image_and_restore(tmp_path, monkeypatch):
                     listed = (await client.get(route + '/device-jobs')).json()['jobs']
                     assert listed[-1]['artifact']['artifact_id'] == ref.artifact_id
                     saved = await client.get('/v1/conversations/' + cid + '/messages')
-                    assert 'nova returned an image' in saved.text and 'outcome is unknown' in saved.text
+                    assert 'nova returned an image' in saved.text
+                    assert 'I could not confirm what happened on atlas. I did not retry.' in saved.text
                     assert (await client.get(image_route, headers={'Authorization': 'Bearer wrong'})).status_code == 401
                     other = (await client.post('/v1/sessions')).json()['id']
                     assert (await client.get(image_route.replace(sid, other))).status_code == 404
