@@ -37,7 +37,7 @@ import {
 import { createWorkspaceGuard } from "./workspace/path-guard.js";
 import { redactResult } from "./output/prepare.js";
 import { resolveHostConfinement } from "./execution/seam.js";
-import { defaultExecutionProviders } from "./execution/registry.js";
+import { defaultExecutionProviders } from "./execution/providers/index.js";
 import { withUnconfinedFallback, type ProviderRegistry } from "./execution/registry.js";
 
 const workspaceRoot = process.env.ODESSY_WORKSPACE_ROOT || process.cwd();
