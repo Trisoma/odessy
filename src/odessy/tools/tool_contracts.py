@@ -42,6 +42,10 @@ COLLABORATION_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "agent.job_status": {"properties": {"job_id": {"type": "string"}}, "required": ["job_id"]},
     "agent.cancel": {"properties": {"job_id": {"type": "string"}}, "required": ["job_id"]},
+    "agent.apply_patch": {
+        "properties": {"job_id": {"type": "string"}, "expected_sha256": {"type": "string"}},
+        "required": ["job_id", "expected_sha256"],
+    },
 
 }
 
@@ -252,6 +256,7 @@ _TOOL_DESCRIPTIONS: dict[str, str] = {
     "agent.delegate": "Submit a task to a configured coding agent on its authorized host. Requires confirmation.",
     "agent.job_status": "Inspect progress and results of a delegated job.",
     "agent.cancel": "Request cancellation of a delegated job; completed changes are not undone.",
+    "agent.apply_patch": "Apply a delegated patch after preview and approval, using the preview hash.",
     "agent.run": (
         "Have one coding agent pass its work to another. document_to_code: from_participant writes a "
         "document, to_participant implements it. code_to_review: from_participant changes code, "

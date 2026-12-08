@@ -808,6 +808,9 @@ def collaboration_decision(request: ToolRequest, participants: Mapping[str, Any]
         return PolicyDecision("confirm", "Run a multi-agent handoff plan using the configured child-agent permissions", "high", rule="collaboration_handoff")
     if name == "agent.run":
         return PolicyDecision("deny", "Multi-step handoff runs are no longer supported", "high", rule="collaboration_handoff")
+    if name == "agent.apply_patch":
+        return PolicyDecision("confirm", "Apply the previewed delegated patch to the workspace",
+                              "high", rule="collaboration_apply_patch")
     if name == "agent.delegate":
         profile = participants.get(arguments.get("participant") or default_participant)
         if profile is None or "delegate" not in profile.capabilities:
