@@ -54,6 +54,21 @@ Json mode() => {
       'effective': true
     };
 void main() {
+  test('retrieve accepts old responses and validates the search status', () async {
+    final response = <String, dynamic>{
+      'version': 1,
+      'citations': [],
+      'stale_document_ids': [],
+    };
+    final client = AgentBasicsClient((path, method, body) async => response);
+    expect((await client.retrieve(pid, 's1', 'symbol'))['search_status'], isNull);
+    response['search_status'] = 'model_missing';
+    expect((await client.retrieve(pid, 's1', 'symbol'))['search_status'],
+        'model_missing');
+    response['search_status'] = 'unknown';
+    await expectLater(client.retrieve(pid, 's1', 'symbol'), throwsFormatException);
+  });
+
   test('resume accepts service projection and rejects malformed loose ends',
       () {
     final receipt = <String, dynamic>{

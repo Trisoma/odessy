@@ -674,7 +674,23 @@ class AgentBasicsClient {
   Future<Json> retrieve(String pid, String sid, String query) async {
     final v = await _get(_query('${_project(pid)}/retrieve',
         {'session_id': sid, 'query': query, 'limit': '5'}));
-    _shape(v, {'version', 'citations', 'stale_document_ids'});
+    _shape(v, {
+      'version',
+      'citations',
+      'stale_document_ids',
+      if (v.containsKey('search_status')) 'search_status',
+    });
+    if (v.containsKey('search_status') &&
+        !const {
+          'keyword',
+          'hybrid',
+          'model_missing',
+          'model_failed',
+          'refresh_required',
+          'vector_limit',
+        }.contains(v['search_status'])) {
+      _invalid('search_status');
+    }
     _list(v, 'citations', Citation.fromJson, max: 10);
     if (v['stale_document_ids'] is! List) _invalid('stale documents');
     for (final id in v['stale_document_ids'] as List) {

@@ -86,10 +86,9 @@ def register(app, dependencies, *, service: RetrievalService) -> None:
                                       'message': f'query must be 1-{MAX_QUERY} characters'})
         try:
             limit_value = int_arg(limit, 'limit', 5, minimum=1, maximum=MAX_LIMIT)
-            await service.verify_project(project_id, session_id=session_id,
-                                         service_instance_id=service_instance_id)
-            result = await asyncio.to_thread(service.retrieve, project_id, query,
-                                             limit=limit_value)
+            result = await service.search(project_id, query, session_id=session_id,
+                                          service_instance_id=service_instance_id,
+                                          limit=limit_value)
             return {'version': 1, **result}
         except (StorageError, Exception) as exc:
             if isinstance(exc, StorageError):

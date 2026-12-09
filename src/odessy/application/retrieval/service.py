@@ -10,6 +10,7 @@ grants, and nothing here executes or exports a file.
 """
 from __future__ import annotations
 
+import asyncio
 import re
 import sqlite3
 import uuid
@@ -20,7 +21,7 @@ from ..conversations.store import (Conflict, ConversationStore, Invalid, NotFoun
                                    PayloadTooLarge, StorageError, _check_id, _check_int,
                                    utc_now)
 from .chunker import chunk_document
-from .embeddings import dot, pack, rrf, unpack
+from .embeddings import EmbeddingUnavailable, dot, pack, rrf, unpack
 
 MAX_FILE_BYTES = 256 * 1024
 MAX_FILES = 100
@@ -351,10 +352,22 @@ class RetrievalService:
             raise Invalid('Binary files are not indexed')
         now = self.clock()
         chunks = chunk_document(redact_text(text), suffix=PurePosixPath(path).suffix.casefold())
-        # Embedded before the write, never inside it: a model call or a network round
-        # trip would hold the store's serialized write lock for its whole duration.
-        vectors = (self.embeddings([chunk['text'] for chunk in chunks])
-                   if self.embeddings is not None and chunks else [])
+        # CPU inference must leave both the event loop and the store writer free.
+        vectors = []
+        if self.embeddings is not None and chunks:
+            try:
+                vectors = await asyncio.to_thread(self.embeddings, [chunk['text'] for chunk in chunks])
+            except Exception:
+                # Commit the current keyword index even if the encoder is unavailable.
+                pass
+            current, current_cid = self._authorize(project_id, session_id, service_instance_id)
+            if current_cid != conversation_id or identity(current) != identity(binding):
+                raise Conflict('Indexing authority changed during embedding')
+            latest = await self.read_file(conversation_id, path)
+            current, current_cid = self._authorize(project_id, session_id, service_instance_id)
+            if (current_cid != conversation_id or identity(current) != identity(binding)
+                    or _hash_of(latest) != source_hash):
+                raise Conflict('Indexing source or authority changed during embedding')
 
         def work(db):
             self._project_exists(db, project_id)
@@ -420,7 +433,31 @@ class RetrievalService:
         return await self.ingest(project_id, session_id=session_id,
                                  service_instance_id=service_instance_id, path=path)
 
-    async def verify_project(self, project_id, *, session_id, service_instance_id):
+    async def search(self, project_id, query, *, session_id, service_instance_id=None, limit=5):
+        binding, conversation_id = self._authorize(project_id, session_id, service_instance_id)
+        await self.verify_project(project_id, session_id=session_id,
+                                  service_instance_id=service_instance_id)
+        result = await asyncio.to_thread(self.retrieve, project_id, query, limit=limit)
+        if self.embeddings is not None and result['citations']:
+            # Inference can finish after an edit or a concurrent index replacement.
+            ids = {citation['document_id'] for citation in result['citations']}
+            latest = await self.verify_project(project_id, session_id=session_id,
+                                               service_instance_id=service_instance_id,
+                                               document_ids=ids)
+            documents = latest['documents']
+            ready = {doc['id']: doc['source_hash'] for doc in documents if doc['status'] == 'ready'}
+            result['citations'] = [citation for citation in result['citations']
+                                   if ready.get(citation['document_id']) == citation['source_hash']]
+            result['stale_document_ids'] = [doc['id'] for doc in documents
+                                            if doc['status'] != 'ready']
+        current, current_cid = self._authorize(project_id, session_id, service_instance_id)
+        identity = lambda value: value.identity() if hasattr(value, 'identity') else value
+        if current_cid != conversation_id or identity(current) != identity(binding):
+            raise Conflict('Search authority changed during retrieval')
+        return result
+
+    async def verify_project(self, project_id, *, session_id, service_instance_id,
+                             document_ids=None):
         """Recheck every indexed file hash; drifted documents become stale.
 
         Chunks of a stale document are never returned until a refresh re-reads and
@@ -430,6 +467,8 @@ class RetrievalService:
         listed = self.documents(project_id)
         verified = 0
         for document in listed:
+            if document_ids is not None and document['id'] not in document_ids:
+                continue
             try:
                 value = await self.read_file(conversation_id, document['path'])
                 text = _text_of(value)
@@ -447,10 +486,10 @@ class RetrievalService:
         now = self.clock()
 
         def work(db):
-            self._document(db, project_id, document_id)
             db.execute('UPDATE retrieval_documents SET status = ?, error = ?, verified_at = ?, '
-                       'updated_at = ? WHERE id = ? AND revision = ? AND source_hash = ?',
-                       (status, error, now if verified else None, now, document_id,
+                       'updated_at = ? WHERE project_id = ? AND id = ? AND revision = ? '
+                       'AND source_hash = ?',
+                       (status, error, now if verified else None, now, project_id, document_id,
                         document['revision'], document['source_hash']))
 
         self.store._write('extension', work)
@@ -530,8 +569,6 @@ class RetrievalService:
         unrelated query adds nothing to the fusion.
         """
 
-        if self.embeddings is None:
-            return []
         rows = db.execute(
             'SELECT c.*, d.path AS path, d.source_hash AS document_hash, '
             'v.vector AS vector, v.dims AS dims '
@@ -542,10 +579,14 @@ class RetrievalService:
             'AND v.dims = ? LIMIT ?',
             (project_id, self.embeddings.model_id, self.embeddings.dims,
              MAX_VECTORS + 1)).fetchall()
-        if not rows or len(rows) > MAX_VECTORS:
-            return []
+        if len(rows) > MAX_VECTORS:
+            raise EmbeddingUnavailable('vector_limit')
+        if not rows:
+            if self.embeddings.check_ready is not None:
+                self.embeddings.check_ready()
+            raise EmbeddingUnavailable('refresh_required')
         stored = [unpack(row['vector'], row['dims']) for row in rows]
-        similarities = dot(self.embeddings([query])[0], stored)
+        similarities = dot(self.embeddings([query], query=True)[0], stored)
         ranked = sorted(zip(rows, similarities), key=lambda item: (-item[1], item[0]['id']))
         return [(row, float(score)) for row, score in ranked[:limit] if score > 0]
 
@@ -593,14 +634,20 @@ class RetrievalService:
             # middle of a run, and the whole project rather than a row prefix.
             tiers.append(self._substring_rows(db, project_id, patterns, limit=limit))
             found = _merged(tiers, limit * 4)
+            search_status = 'keyword'
             if self.embeddings is not None:
-                # A wording-free hit is the reason vectors exist here: a document that
-                # says "credential" should answer a question about a "token". Only
-                # fused when there is something to fuse, so a project that was indexed
-                # before a backend was configured keeps its keyword scores.
-                similar = self._vector_rows(db, project_id, query, limit=limit * 4)
-                if similar:
-                    found = self._fuse(found, similar, limit)
+                try:
+                    if self.embeddings.check_assets is not None:
+                        self.embeddings.check_assets()
+                    similar = self._vector_rows(db, project_id, query, limit=limit * 4)
+                except EmbeddingUnavailable as exc:
+                    search_status = str(exc)
+                except Exception:
+                    search_status = 'model_failed'
+                else:
+                    search_status = 'hybrid'
+                    if similar:
+                        found = self._fuse(found, similar, limit)
             citations = []
             for row, score in found[:limit]:
                 citations.append({'document_id': row['document_id'], 'path': row['path'],
@@ -608,7 +655,7 @@ class RetrievalService:
                                   'source_hash': row['source_hash'], 'text': row['text'],
                                   'symbol_name': row['symbol_name'],
                                   'score': round(score, 4)})
-            return {'citations': citations, 'stale_document_ids': stale}
+            return {'citations': citations, 'stale_document_ids': stale, 'search_status': search_status}
 
         with self.store.connection() as db:
             if self._trigram is not False and not db.execute(
