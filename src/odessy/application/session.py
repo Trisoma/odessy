@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import inspect
+import logging
 import os
 import re
 import threading
@@ -953,6 +954,56 @@ class SessionController:
                 worker.exception()
             raise
 
+    def _compaction_request(self):
+        if (self.engine != 'legacy' or self._closed
+                or getattr(self, '_conversation_recorder', None) is None):
+            return None
+        lookup = getattr(self, '_compaction_profile', None)
+        name = self.selected_profile
+        profile = lookup(name) if lookup is not None else None
+        if profile is None or not profile.model_written_compaction:
+            return None
+        selected = self.model_profile
+        route = ('adapter', 'provider', 'model', 'endpoint', 'credential_env')
+        if any(selected.get(key) != getattr(profile, key) for key in route):
+            return None
+        from .context.compaction import text_completion
+        complete = text_completion(self._model)
+        if complete is None:
+            return None
+        return name, profile, self._model, complete
+
+    @property
+    def context_compaction_enabled(self):
+        return self._compaction_request() is not None
+
+    async def compact_context(self, *, automatic=False):
+        request = self._compaction_request()
+        composition = getattr(self, '_basics_composition', None)
+        provider = getattr(composition, 'context_provider', None)
+        if request is None or provider is None:
+            return 'unavailable'
+        name, profile, model, completion = request
+
+        def still_enabled():
+            return (not self._closed and self.selected_profile == name and self._model is model
+                    and self._compaction_profile(name) == profile)
+
+        try:
+            if automatic:
+                from odessy.context_budget.registry import BudgetRegistry
+                from .context.compaction import input_budget
+                budget = input_budget(model, BudgetRegistry.from_env().window_tokens)
+                if not await asyncio.to_thread(provider.near_input_budget, self._conversation_id,
+                                               input_tokens=budget):
+                    return 'none'
+            row = await provider.refresh_summary(self._conversation_id, summarizer=completion,
+                                                 still_enabled=still_enabled)
+            return row['method'] if row else 'none'
+        except Exception:
+            logging.getLogger(__name__).exception('Could not compact conversation context')
+            return 'extractive-v1'
+
     async def run_turn(self, text, participant=None, **kwargs):
         attachments = kwargs.pop('attachments', ())
         from odessy.context_budget import context_budget_turn
@@ -988,7 +1039,8 @@ class SessionController:
                 if validator is not None:
                     await validator(self._conversation_id)
                 prepared_data = await asyncio.to_thread(provider.prepare, self._conversation_id,
-                                                        query=self._public(text), max_chars=24000)
+                                                        query=self._public(text), max_chars=24000,
+                                                        allow_semantic=self.context_compaction_enabled)
                 prepared = composition.prepare_context(self, self._public(text), prepared=prepared_data)
                 if prepared.conversation_id != self._conversation_id:
                     raise RuntimeError('Prepared context belongs to another conversation')
@@ -999,6 +1051,8 @@ class SessionController:
                 recorder.interrupted('stopped')
             else:
                 recorder.activity('Turn completed', name='turn_completed')
+                if self.context_compaction_enabled:
+                    asyncio.create_task(self.compact_context(automatic=True))
             return result
         except BaseException:
             try:

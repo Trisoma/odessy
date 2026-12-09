@@ -1,6 +1,8 @@
 import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:odessy_client/odessy_client.dart';
+
 import '../../../app/session_controller.dart';
 
 class ModelProfilesController extends ChangeNotifier {
@@ -64,7 +66,12 @@ class ModelProfilesController extends ChangeNotifier {
   }
 
   Future<bool> save(
-      String name, String model, String endpoint, Json expected) async {
+    String name,
+    String model,
+    String endpoint,
+    Json expected, {
+    bool? modelWrittenCompaction,
+  }) async {
     if (!available ||
         loading ||
         saving ||
@@ -84,9 +91,12 @@ class ModelProfilesController extends ChangeNotifier {
         'revision': version['revision'],
         'model': model,
         'endpoint': endpoint,
+        if (modelWrittenCompaction != null)
+          'model_written_compaction': modelWrittenCompaction,
       });
       if (!_current(epoch, api)) return false;
       document = result;
+      await session.refresh();
       return true;
     } catch (_) {
       if (_current(epoch, api)) {
@@ -119,34 +129,49 @@ class ModelProfilesController extends ChangeNotifier {
     }
   }
 
-  Future<bool> create(String name, String adapter, String provider,
-          String model, String endpoint, Json expected) =>
+  Future<bool> create(
+    String name,
+    String adapter,
+    String provider,
+    String model,
+    String endpoint,
+    Json expected,
+  ) =>
       _manage(
-          (api, version) => api.createModelProfile({
-                ...version,
-                'name': name,
-                'adapter': adapter,
-                'provider': provider,
-                'model': model,
-                'endpoint': endpoint,
-              }),
-          expected);
+        (api, version) => api.createModelProfile({
+          ...version,
+          'name': name,
+          'adapter': adapter,
+          'provider': provider,
+          'model': model,
+          'endpoint': endpoint,
+        }),
+        expected,
+      );
 
   Future<bool> remove(String name, Json expected) => _manage(
-      (api, version) => api.deleteModelProfile(name, version), expected);
+        (api, version) => api.deleteModelProfile(name, version),
+        expected,
+      );
 
-  Future<bool> switchProvider(String name, String provider, String model,
-      String endpoint, Json expected) {
+  Future<bool> switchProvider(
+    String name,
+    String provider,
+    String model,
+    String endpoint,
+    Json expected,
+  ) {
     if (!canSwitch) return Future.value(false);
     return _manage(
-        (api, version) => (api as ModelProviderSwitchApi).switchModelProvider(
-                name, {
-              ...version,
-              'provider': provider,
-              'model': model,
-              'endpoint': endpoint
-            }),
-        expected);
+      (api, version) =>
+          (api as ModelProviderSwitchApi).switchModelProvider(name, {
+        ...version,
+        'provider': provider,
+        'model': model,
+        'endpoint': endpoint,
+      }),
+      expected,
+    );
   }
 
   Future<Json?> pricing(String name, Json expected) async {
@@ -155,8 +180,9 @@ class ModelProfilesController extends ChangeNotifier {
     }
     final api = _api!, epoch = _epoch;
     try {
-      final data =
-          await (api as ModelProfilePricingApi).modelProfilePricing(name);
+      final data = await (api as ModelProfilePricingApi).modelProfilePricing(
+        name,
+      );
       if (!_current(epoch, api) ||
           !identical(document, expected) ||
           data['instance_id'] != expected['instance_id'] ||
@@ -180,8 +206,9 @@ class ModelProfilesController extends ChangeNotifier {
     }
     final api = _api!, epoch = _epoch;
     try {
-      final data =
-          await (api as ModelProfileLimitsApi).modelProfileLimits(name);
+      final data = await (api as ModelProfileLimitsApi).modelProfileLimits(
+        name,
+      );
       if (!_current(epoch, api) ||
           !identical(document, expected) ||
           data['instance_id'] != expected['instance_id'] ||
@@ -199,7 +226,11 @@ class ModelProfilesController extends ChangeNotifier {
   }
 
   Future<bool> saveLimits(
-      String name, int timeout, int maxTokens, Json expected) {
+    String name,
+    int timeout,
+    int maxTokens,
+    Json expected,
+  ) {
     if (!canSetLimits ||
         timeout < 1 ||
         timeout > 3600 ||
@@ -208,17 +239,23 @@ class ModelProfilesController extends ChangeNotifier {
       return Future.value(false);
     }
     return _manage(
-        (api, version) => (api as ModelProfileLimitsApi).saveModelProfileLimits(
-            name, {...version, 'timeout': timeout, 'max_tokens': maxTokens}),
-        expected);
+      (api, version) => (api as ModelProfileLimitsApi).saveModelProfileLimits(
+        name,
+        {...version, 'timeout': timeout, 'max_tokens': maxTokens},
+      ),
+      expected,
+    );
   }
 
   Future<bool> savePricing(String name, Json? pricing, Json expected) {
     if (!canPrice) return Future.value(false);
     return _manage(
-        (api, version) => (api as ModelProfilePricingApi)
-            .saveModelProfilePricing(name, {...version, 'pricing': pricing}),
-        expected);
+      (api, version) => (api as ModelProfilePricingApi).saveModelProfilePricing(
+        name,
+        {...version, 'pricing': pricing},
+      ),
+      expected,
+    );
   }
 
   Future<Json?> credentialReference(String name, Json expected) async {
@@ -250,18 +287,25 @@ class ModelProfilesController extends ChangeNotifier {
   }
 
   Future<bool> saveCredentialReference(
-      String name, String reference, Json expected) {
+    String name,
+    String reference,
+    Json expected,
+  ) {
     if (!canReferenceCredentials) return Future.value(false);
     return _manage(
-        (api, version) => (api as ModelCredentialReferenceApi)
-            .saveModelCredentialReference(
-                name, {...version, 'credential_env': reference}),
-        expected);
+      (api, version) =>
+          (api as ModelCredentialReferenceApi).saveModelCredentialReference(
+        name,
+        {...version, 'credential_env': reference},
+      ),
+      expected,
+    );
   }
 
   Future<bool> _manage(
-      Future<Json> Function(ModelProfileManagementApi, Json) operation,
-      Json expected) async {
+    Future<Json> Function(ModelProfileManagementApi, Json) operation,
+    Json expected,
+  ) async {
     if (!canManage ||
         loading ||
         saving ||
@@ -272,15 +316,17 @@ class ModelProfilesController extends ChangeNotifier {
     final api = _api!, epoch = _epoch, current = document!;
     final version = <String, dynamic>{
       'instance_id': current['instance_id'],
-      'revision': current['revision']
+      'revision': current['revision'],
     };
     document = null;
     saving = true;
     error = null;
     notifyListeners();
     try {
-      final response =
-          await operation(api as ModelProfileManagementApi, version);
+      final response = await operation(
+        api as ModelProfileManagementApi,
+        version,
+      );
       if (!_current(epoch, api)) return false;
       document = response;
       return true;

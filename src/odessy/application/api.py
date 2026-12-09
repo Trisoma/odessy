@@ -395,6 +395,8 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
 
     def snapshot(controller):
         value = controller.public_snapshot()
+        if getattr(controller, 'context_compaction_enabled', False):
+            value['context_compaction_enabled'] = True
         if getattr(controller, '_conversation_id', None):
             value['conversation_id'] = controller._conversation_id
         return value
@@ -448,6 +450,8 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                         pending_controller, controller = controller, None
                         controller = await pending_controller
                 controller._workspace_inspector = workspace_inspector
+                controller._compaction_profile = lambda name: (
+                    app.state.config.participants.get(name) if app.state.config is not None else None)
                 if restore is not None:
                     # An explicit restore is answered now: either the runtime still has this
                     # conversation, or the caller is told it does not. A controller that fails
@@ -762,7 +766,8 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
 
     def editable_profiles():
         return [{'name': name, 'adapter': profile.adapter, 'provider': profile.provider,
-                 'model': profile.model, 'endpoint': profile.endpoint}
+                 'model': profile.model, 'endpoint': profile.endpoint,
+                 'model_written_compaction': profile.model_written_compaction}
                 for name, profile in sorted(app.state.config.participants.items())
                 if profile.adapter in {'cloud', 'ollama'}]
 
@@ -841,7 +846,9 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
     @app.put('/v1/settings/model-profiles/{name}')
     async def put_model_profile(name: str, request: Request):
         data = await body(request)
-        if (set(data) != {'instance_id', 'revision', 'model', 'endpoint'}
+        required = {'instance_id', 'revision', 'model', 'endpoint'}
+        if (not required <= data.keys() <= required | {'model_written_compaction'}
+                or type(data.get('model_written_compaction', False)) is not bool
                 or not isinstance(data['instance_id'], str)
                 or type(data['revision']) is not int or data['revision'] < 0
                 or not isinstance(data['model'], str) or not isinstance(data['endpoint'], str)
@@ -857,7 +864,11 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
             if profile is None or profile.adapter not in {'cloud', 'ollama'}:
                 raise HTTPException(404, 'Editable profile not found')
             document = app.state.config.public_dict()
-            document['participants'][name].update(model=data['model'], endpoint=data['endpoint'])
+            changed_route = (data['model'], data['endpoint']) != (profile.model, profile.endpoint)
+            enabled = False if changed_route else data.get(
+                'model_written_compaction', profile.model_written_compaction)
+            document['participants'][name].update(
+                model=data['model'], endpoint=data['endpoint'], model_written_compaction=enabled)
             try:
                 await save_coordinated(document)
             except (ValueError, TypeError) as exc:
@@ -930,7 +941,8 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 raise HTTPException(400, 'Choose a different provider')
             document = current.public_dict()
             target = document['participants'][name]
-            target.update(provider=data['provider'], model=data['model'], endpoint=data['endpoint'])
+            target.update(provider=data['provider'], model=data['model'], endpoint=data['endpoint'],
+                          model_written_compaction=False)
             target.pop('pricing', None)
             try:
                 await save_coordinated(document)
@@ -1038,7 +1050,10 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
             if profile is None or profile.adapter != 'cloud':
                 raise HTTPException(404, 'Cloud profile not found')
             document = current.public_dict()
-            document['participants'][name]['credential_env'] = data['credential_env']
+            target = document['participants'][name]
+            if profile.credential_env != data['credential_env']:
+                target['model_written_compaction'] = False
+            target['credential_env'] = data['credential_env']
             try:
                 await save_coordinated(document)
             except (ValueError, TypeError) as exc:
@@ -1122,6 +1137,15 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
     @app.get('/v1/sessions/{sid}')
     async def get_session(sid: str):
         return snapshot(find(sid))
+
+    @app.post('/v1/sessions/{sid}/compact')
+    async def compact_session(sid: str):
+        controller = find(sid)
+        if not controller.context_compaction_enabled:
+            raise HTTPException(409, 'Enable model-written compaction on the current Custom model profile.')
+        if controller.running or controller._conversation_recorder.turn_id is not None:
+            raise HTTPException(409, 'Wait for the current reply before compacting.')
+        return {'method': await controller.compact_context()}
 
     @app.delete('/v1/sessions/{sid}', status_code=204)
     async def delete_session(sid: str):

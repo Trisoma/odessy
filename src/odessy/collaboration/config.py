@@ -62,6 +62,7 @@ class ParticipantProfile:
     pricing: Pricing | None = None
     timeout: int = 120
     max_tokens: int = 4096
+    model_written_compaction: bool = False
 
     def __post_init__(self):
         if not isinstance(self.name, str) or not _NAME.fullmatch(self.name):
@@ -91,6 +92,8 @@ class ParticipantProfile:
             object.__setattr__(self, name, values)
         _count(self.timeout, 'timeout', 1, 3600)
         _count(self.max_tokens, 'max_tokens', 1, 1_000_000)
+        if type(self.model_written_compaction) is not bool:
+            raise ValueError('model_written_compaction must be a boolean')
         pricing = self.pricing
         if isinstance(pricing, Mapping):
             pricing = Pricing(**pricing)

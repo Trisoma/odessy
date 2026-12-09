@@ -9,22 +9,24 @@ class ChatMessage {
 }
 
 class Session {
-  Session(this.id,
-      {this.conversationId,
-      this.sshCommandTarget,
-      List<Json>? sshCommandTargets,
-      List<ChatDevice> chatDevices = const [],
-      this.reportsSshCommandTarget = false,
-      this.selectedProfile = 'auto',
-      this.activeProfile,
-      this.running = false,
-      List<String>? availableProfiles,
-      this.engine,
-      this.handoffsAvailable = true,
-      List<ChatMessage> messages = const [],
-      List<Json> pending = const [],
-      List<SessionEvent> events = const []})
-      : chatDevices = List.unmodifiable(chatDevices),
+  Session(
+    this.id, {
+    this.conversationId,
+    this.sshCommandTarget,
+    List<Json>? sshCommandTargets,
+    List<ChatDevice> chatDevices = const [],
+    this.reportsSshCommandTarget = false,
+    this.selectedProfile = 'auto',
+    this.activeProfile,
+    this.running = false,
+    this.contextCompactionEnabled = false,
+    List<String>? availableProfiles,
+    this.engine,
+    this.handoffsAvailable = true,
+    List<ChatMessage> messages = const [],
+    List<Json> pending = const [],
+    List<SessionEvent> events = const [],
+  })  : chatDevices = List.unmodifiable(chatDevices),
         sshCommandTargets = sshCommandTargets == null
             ? null
             : List.unmodifiable(sshCommandTargets.map(freezeJson)),
@@ -41,7 +43,7 @@ class Session {
   final List<ChatDevice> chatDevices;
   final bool reportsSshCommandTarget;
   final String? activeProfile;
-  final bool running;
+  final bool running, contextCompactionEnabled;
 
   /// Null means an older service did not provide session-scoped profiles.
   final List<String>? availableProfiles;
@@ -69,14 +71,25 @@ class Session {
     // Events include the in-flight user message that isn't in bounded memory yet.
     final transcripts = events.where((e) => e.type == 'transcript').toList();
     if (messages.isEmpty) {
-      messages.addAll(transcripts.map((e) => ChatMessage(
-          e.data['role'] as String, e.data['text'] as String,
-          sentAt: e.occurredAt)));
+      messages.addAll(
+        transcripts.map(
+          (e) => ChatMessage(
+            e.data['role'] as String,
+            e.data['text'] as String,
+            sentAt: e.occurredAt,
+          ),
+        ),
+      );
     } else if (json['running'] == true &&
         transcripts.isNotEmpty &&
         transcripts.last.data['role'] == 'user') {
-      messages.add(ChatMessage('user', transcripts.last.data['text'] as String,
-          sentAt: transcripts.last.occurredAt));
+      messages.add(
+        ChatMessage(
+          'user',
+          transcripts.last.data['text'] as String,
+          sentAt: transcripts.last.occurredAt,
+        ),
+      );
     }
     // Match backwards: history and event windows can have different bounds, and
     // repeated prompts must retain the most recent matching occurrence.
@@ -88,8 +101,11 @@ class Session {
         final event = transcripts[j];
         if (event.data['role'] == message.role &&
             event.data['text'] == message.text) {
-          messages[i] =
-              ChatMessage(message.role, message.text, sentAt: event.occurredAt);
+          messages[i] = ChatMessage(
+            message.role,
+            message.text,
+            sentAt: event.occurredAt,
+          );
           eventIndex = j - 1;
           break;
         }
@@ -98,48 +114,56 @@ class Session {
     final targets = json['ssh_command_targets'];
     if (targets != null &&
         (targets is! List ||
-            targets.any((v) =>
-                v is! Map<String, dynamic> ||
-                v['target'] is! String ||
-                v['connection_id'] is! String ||
-                v['execution'] is! bool))) {
+            targets.any(
+              (v) =>
+                  v is! Map<String, dynamic> ||
+                  v['target'] is! String ||
+                  v['connection_id'] is! String ||
+                  v['execution'] is! bool,
+            ))) {
       throw const FormatException('Invalid SSH device list');
     }
-    return Session(json['id'] as String,
-        conversationId: json['conversation_id'] as String?,
-        chatDevices: (json['chat_devices'] as List? ?? const [])
-            .map(
-                (v) => ChatDevice.fromJson(Map<String, dynamic>.from(v as Map)))
-            .toList(),
-        reportsSshCommandTarget: json.containsKey('ssh_command_target'),
-        sshCommandTargets: targets == null
-            ? null
-            : (targets as List)
-                .map((v) => Map<String, dynamic>.from(v as Map))
-                .toList(),
-        sshCommandTarget: json['ssh_command_target'] is Map
-            ? freezeJson(
-                Map<String, dynamic>.from(json['ssh_command_target'] as Map))
-            : null,
-        selectedProfile: json['selected_profile'] as String,
-        activeProfile: json['active_profile'] as String?,
-        running: json['running'] == true,
-        availableProfiles: json['available_profiles'] == null
-            ? null
-            : List<String>.from(json['available_profiles'] as List),
-        messages: List.unmodifiable(messages),
-        events: List.unmodifiable(events),
-        engine: json['engine'] is Map
-            ? EngineInfo.fromJson(
-                Map<String, dynamic>.from(json['engine'] as Map))
-            : null,
-        handoffsAvailable: json['handoffs_available'] != false,
-        pending: List<Json>.unmodifiable([
-          ...(json['pending_approvals'] as List? ?? [])
-              .map((e) => Map<String, dynamic>.from(e)),
-          ...(json['pending_questions'] as List? ?? [])
-              .map((e) => Map<String, dynamic>.from(e)),
-        ]));
+    return Session(
+      json['id'] as String,
+      conversationId: json['conversation_id'] as String?,
+      chatDevices: (json['chat_devices'] as List? ?? const [])
+          .map((v) => ChatDevice.fromJson(Map<String, dynamic>.from(v as Map)))
+          .toList(),
+      reportsSshCommandTarget: json.containsKey('ssh_command_target'),
+      sshCommandTargets: targets == null
+          ? null
+          : (targets as List)
+              .map((v) => Map<String, dynamic>.from(v as Map))
+              .toList(),
+      sshCommandTarget: json['ssh_command_target'] is Map
+          ? freezeJson(
+              Map<String, dynamic>.from(json['ssh_command_target'] as Map),
+            )
+          : null,
+      selectedProfile: json['selected_profile'] as String,
+      activeProfile: json['active_profile'] as String?,
+      running: json['running'] == true,
+      contextCompactionEnabled: json['context_compaction_enabled'] == true,
+      availableProfiles: json['available_profiles'] == null
+          ? null
+          : List<String>.from(json['available_profiles'] as List),
+      messages: List.unmodifiable(messages),
+      events: List.unmodifiable(events),
+      engine: json['engine'] is Map
+          ? EngineInfo.fromJson(
+              Map<String, dynamic>.from(json['engine'] as Map),
+            )
+          : null,
+      handoffsAvailable: json['handoffs_available'] != false,
+      pending: List<Json>.unmodifiable([
+        ...(json['pending_approvals'] as List? ?? []).map(
+          (e) => Map<String, dynamic>.from(e),
+        ),
+        ...(json['pending_questions'] as List? ?? []).map(
+          (e) => Map<String, dynamic>.from(e),
+        ),
+      ]),
+    );
   }
 }
 
@@ -151,10 +175,11 @@ class SessionEvent {
   final String type;
   final Json data;
   factory SessionEvent.fromJson(Json value) => SessionEvent(
-      value['id'] as int,
-      value['type'] as String,
-      Map<String, dynamic>.from(value['data'] as Map? ?? {}),
-      occurredAt: _eventTime(value['time']));
+        value['id'] as int,
+        value['type'] as String,
+        Map<String, dynamic>.from(value['data'] as Map? ?? {}),
+        occurredAt: _eventTime(value['time']),
+      );
 }
 
 /// Which backend runs a session, and what it can actually do (prompt 12).
@@ -163,12 +188,12 @@ class SessionEvent {
 /// an explicit choice, and `capabilities` is the engine's own report for this session —
 /// not a promise. An older service sends no `engine` block at all.
 class EngineInfo {
-  EngineInfo(
-      {required this.name,
-      this.source = '',
-      Map<String, dynamic>? identity,
-      Map<String, dynamic>? capabilities})
-      : identity = Map.unmodifiable(identity ?? const {}),
+  EngineInfo({
+    required this.name,
+    this.source = '',
+    Map<String, dynamic>? identity,
+    Map<String, dynamic>? capabilities,
+  })  : identity = Map.unmodifiable(identity ?? const {}),
         capabilities = Map.unmodifiable(capabilities ?? const {});
   final String name;
   final String source;
@@ -176,14 +201,15 @@ class EngineInfo {
   final Map<String, dynamic> capabilities;
 
   factory EngineInfo.fromJson(Json json) => EngineInfo(
-      name: json['name'] as String? ?? '',
-      source: json['source'] as String? ?? '',
-      identity: json['identity'] is Map
-          ? Map<String, dynamic>.from(json['identity'] as Map)
-          : null,
-      capabilities: json['capabilities'] is Map
-          ? Map<String, dynamic>.from(json['capabilities'] as Map)
-          : null);
+        name: json['name'] as String? ?? '',
+        source: json['source'] as String? ?? '',
+        identity: json['identity'] is Map
+            ? Map<String, dynamic>.from(json['identity'] as Map)
+            : null,
+        capabilities: json['capabilities'] is Map
+            ? Map<String, dynamic>.from(json['capabilities'] as Map)
+            : null,
+      );
 
   /// Capability names this engine reports as unavailable, in stable order.
   List<String> get unsupported => capabilities.entries
@@ -195,7 +221,8 @@ class EngineInfo {
 }
 
 Json freezeJson(Json value) => Map<String, dynamic>.unmodifiable(
-    value.map((key, value) => MapEntry(key, _freeze(value))));
+      value.map((key, value) => MapEntry(key, _freeze(value))),
+    );
 dynamic _freeze(dynamic value) => value is Map
     ? freezeJson(Map<String, dynamic>.from(value))
     : value is List
@@ -225,21 +252,24 @@ Session reduceSessionSnapshot(Session? current, Session incoming) {
   final seen = <int>{};
   final events = incoming.events.where((e) => seen.add(e.id)).toList()
     ..sort((a, b) => a.id.compareTo(b.id));
-  return Session(incoming.id,
-      conversationId: incoming.conversationId,
-      chatDevices: incoming.chatDevices,
-      reportsSshCommandTarget: incoming.reportsSshCommandTarget,
-      sshCommandTarget: incoming.sshCommandTarget,
-      sshCommandTargets: incoming.sshCommandTargets,
-      selectedProfile: incoming.selectedProfile,
-      activeProfile: incoming.activeProfile,
-      running: incoming.running,
-      availableProfiles: incoming.availableProfiles,
-      messages: incoming.messages,
-      pending: incoming.pending,
-      engine: incoming.engine,
-      handoffsAvailable: incoming.handoffsAvailable,
-      events: events);
+  return Session(
+    incoming.id,
+    conversationId: incoming.conversationId,
+    chatDevices: incoming.chatDevices,
+    reportsSshCommandTarget: incoming.reportsSshCommandTarget,
+    sshCommandTarget: incoming.sshCommandTarget,
+    sshCommandTargets: incoming.sshCommandTargets,
+    selectedProfile: incoming.selectedProfile,
+    activeProfile: incoming.activeProfile,
+    running: incoming.running,
+    contextCompactionEnabled: incoming.contextCompactionEnabled,
+    availableProfiles: incoming.availableProfiles,
+    messages: incoming.messages,
+    pending: incoming.pending,
+    engine: incoming.engine,
+    handoffsAvailable: incoming.handoffsAvailable,
+    events: events,
+  );
 }
 
 // The service uses Unix seconds. Missing or malformed legacy metadata must not
@@ -247,6 +277,8 @@ Session reduceSessionSnapshot(Session? current, Session incoming) {
 DateTime? _eventTime(Object? value) {
   if (value is! num || !value.isFinite || value <= 0 || value > 253402300799)
     return null;
-  return DateTime.fromMillisecondsSinceEpoch((value * 1000).round(),
-      isUtc: true);
+  return DateTime.fromMillisecondsSinceEpoch(
+    (value * 1000).round(),
+    isUtc: true,
+  );
 }
