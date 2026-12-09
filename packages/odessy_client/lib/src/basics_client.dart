@@ -363,7 +363,8 @@ class Citation {
           'end_line',
           'source_hash',
           'text',
-          'score'
+          'score',
+          if (data.containsKey('symbol_name')) 'symbol_name',
         },
         version: false);
     _id(data, 'document_id');
@@ -373,6 +374,7 @@ class Citation {
       _invalid('citation range');
     _text(data, 'source_hash', max: 64);
     _text(data, 'text', max: 24000, empty: true);
+    if (data['symbol_name'] != null) _text(data, 'symbol_name', max: 24000);
     if (data['score'] is! num || !(data['score'] as num).isFinite)
       _invalid('score');
   }
@@ -674,7 +676,23 @@ class AgentBasicsClient {
   Future<Json> retrieve(String pid, String sid, String query) async {
     final v = await _get(_query('${_project(pid)}/retrieve',
         {'session_id': sid, 'query': query, 'limit': '5'}));
-    _shape(v, {'version', 'citations', 'stale_document_ids'});
+    _shape(v, {
+      'version',
+      'citations',
+      'stale_document_ids',
+      if (v.containsKey('search_status')) 'search_status',
+    });
+    if (v.containsKey('search_status') &&
+        !const {
+          'keyword',
+          'hybrid',
+          'model_missing',
+          'model_failed',
+          'refresh_required',
+          'vector_limit',
+        }.contains(v['search_status'])) {
+      _invalid('search_status');
+    }
     _list(v, 'citations', Citation.fromJson, max: 10);
     if (v['stale_document_ids'] is! List) _invalid('stale documents');
     for (final id in v['stale_document_ids'] as List) {

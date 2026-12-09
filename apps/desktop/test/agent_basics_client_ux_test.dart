@@ -96,6 +96,14 @@ class WireFixture {
     requests.add((path: path, method: method, body: body));
     final uri = Uri.parse(path), p = Uri.parse(path).path;
     if (p.endsWith('capabilities')) return capabilities();
+    if (p.endsWith('/retrieve')) {
+      return {
+        'version': 1,
+        'search_status': 'model_missing',
+        'citations': [],
+        'stale_document_ids': []
+      };
+    }
     if (p.endsWith('access-mode')) {
       if (method == 'PUT') {
         if (failMode) throw const ApiFailure(409);
@@ -294,6 +302,33 @@ Future<void> ready(BasicsController c) async {
 }
 
 void main() {
+  testWidgets('Documents shows keyword fallback when the model is missing',
+      (tester) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final f = setup(advanced: true);
+    await tester.runAsync(() async {
+      await ready(f.controller);
+      await f.controller.open(cid);
+      await f.controller.retrieve('authorize_batch');
+    });
+    expect(f.controller.retrieval, isNotNull);
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: BasicsPage(
+                controller: f.controller,
+                initialTab: 'Documents',
+                onResume: () async {}))));
+    await tester.pumpAndSettle();
+    expect(find.text('Keyword search. Local model files are missing.'),
+        findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    f.controller.dispose();
+    f.session.dispose();
+  });
+
   testWidgets('disabled restore remains readable and sends no restore request',
       (tester) async {
     tester.view.physicalSize = const Size(1200, 1000);
