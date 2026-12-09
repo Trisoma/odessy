@@ -585,8 +585,10 @@ class _BasicsPageState extends State<BasicsPage> {
           if (c.retrieval!['search_status'] case final String status)
             Text(switch (status) {
               'hybrid' => 'Keyword and local semantic search',
-              'model_missing' => 'Keyword search. Local model files are missing.',
-              'model_failed' => 'Keyword search. The local model could not run.',
+              'model_missing' =>
+                'Keyword search. Local model files are missing.',
+              'model_failed' =>
+                'Keyword search. The local model could not run.',
               'refresh_required' =>
                 'Keyword search. Refresh indexed files to add semantic search.',
               'vector_limit' =>
