@@ -579,9 +579,10 @@ class SshConnectionController extends ChangeNotifier {
     }
   }
 
-  Future<void> remove() async {
+  Future<void> remove({String? expectedHostId}) async {
     final client = api;
     if (client == null || busy || _disposed) return;
+    if (expectedHostId != null && client is! SshDeviceTargetApi) return;
     final epoch = _epoch;
     busy = true;
     busyAction = 'remove';
@@ -591,14 +592,20 @@ class SshConnectionController extends ChangeNotifier {
     statusError = '';
     _notify();
     try {
-      final result = await client.removeSshTarget();
+      if (expectedHostId != null) beforeExecutionChange?.call(false);
+      final result = expectedHostId == null
+          ? await client.removeSshTarget()
+          : await (client as SshDeviceTargetApi)
+              .removeSshDeviceTarget(expectedHostId);
       if (_disposed || epoch != _epoch) return;
       target = null;
       await _loadHardware(client, epoch);
       if (_disposed || epoch != _epoch) return;
       final hadExecution = execution != null;
       execution = null;
-      if (hadExecution) await onExecutionChanged?.call();
+      if (hadExecution && expectedHostId == null) {
+        await onExecutionChanged?.call();
+      }
       test = null;
       status = null;
       ++_statusEpoch;
@@ -607,7 +614,18 @@ class SshConnectionController extends ChangeNotifier {
       message = '${result['message'] ?? 'Removed from Odessy.'}';
     } catch (failure) {
       if (_disposed || epoch != _epoch) return;
-      _fail(failure);
+      if (expectedHostId != null && failure is SshConnectionFailure) {
+        error = message = switch (failure.status) {
+          404 =>
+            'Use Connect a device to disconnect with this service version.',
+          409 =>
+            'Refresh Devices and finish any active chat turn before trying again.',
+          _ =>
+            'Could not confirm the disconnect. Refresh Devices and check the connection.',
+        };
+      } else {
+        _fail(failure);
+      }
     } finally {
       if (!_disposed && epoch == _epoch) {
         busy = false;

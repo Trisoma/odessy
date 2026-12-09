@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odessy_client/odessy_client.dart';
 import 'package:odessy_desktop/app/session_controller.dart';
@@ -9,6 +12,22 @@ import 'package:odessy_desktop/features/monitoring/controllers/monitor_controlle
 import 'device_monitoring_controller_test.dart' show FakeMonitoring;
 import 'saved_chat_navigation_test.dart'
     show capture, captureKey, loadCaptureFonts;
+
+bool _deviceFontsLoaded = false;
+
+Future<void> _loadDeviceFonts() async {
+  if (_deviceFontsLoaded ||
+      Platform.environment['ODESSY_FIX_CAPTURE_DIR'] == null) {
+    return;
+  }
+  for (final (family, asset) in const [
+    ('OdessyJakarta', 'assets/fonts/plus-jakarta-sans.ttf'),
+    ('OdessyCormorant', 'assets/fonts/cormorant-garamond.ttf'),
+  ]) {
+    await (FontLoader(family)..addFont(rootBundle.load(asset))).load();
+  }
+  _deviceFontsLoaded = true;
+}
 
 void main() {
   for (final narrow in [false, true]) {
@@ -21,6 +40,7 @@ void main() {
       addTearDown(t.view.resetPhysicalSize);
       addTearDown(t.view.resetDevicePixelRatio);
       await loadCaptureFonts();
+      await _loadDeviceFonts();
       final api =
           LocalApi(Uri.parse('http://127.0.0.1:1'), 'unused-fixture-token');
       final session = DesktopSession(api);
@@ -29,7 +49,13 @@ void main() {
       final now = DateTime.now().toUtc().toIso8601String();
       final sample = <String, dynamic>{
         'observed_at': now,
-        'cpu': {'status': 'ok', 'load_1': .08, 'load_5': .05, 'load_15': .07},
+        'cpu': {
+          'status': 'ok',
+          'utilization_percent': 28,
+          'load_1': .08,
+          'load_5': .05,
+          'load_15': .07,
+        },
         'memory': {'status': 'unsupported'},
         'disks': {
           'status': 'ok',
@@ -54,6 +80,19 @@ void main() {
           'monitoring_access': 'allowed',
           'connection': {'method': 'ssh', 'alias': 'jaimef@10.1.1.2'},
           'sample': sample,
+          'stale_groups': [],
+        }),
+        MonitoringHost.fromJson({
+          'host_id': 'host_pair_fixture',
+          'display_name': 'Lab computer',
+          'trust': {'state': 'paired'},
+          'connectivity': {'state': 'offline'},
+          'monitoring_access': 'allowed',
+          'connection': {'method': 'odessy-link'},
+          'sample': {
+            'cpu': {'status': 'ok', 'utilization_percent': 93},
+          },
+          'stale_groups': [],
         })
       ];
       fake.metricReply = (id) async => {
@@ -86,12 +125,39 @@ void main() {
       expect(find.text('ubuntu-jetson'), findsOneWidget);
       expect(find.text('jaimef@10.1.1.2'), findsOneWidget);
       expect(find.text('SSH · read-only monitoring'), findsOneWidget);
-      expect(find.text('Connection: online'), findsOneWidget);
+      expect(find.text('Online'), findsOneWidget);
+      expect(find.text('Offline'), findsOneWidget);
+      expect(find.text('28%'), findsOneWidget);
+      expect(find.text('93%'), findsNothing);
+      expect(find.text('1 of 2 reporting'), findsOneWidget);
+      final sshCard = find.byKey(const ValueKey('host-card-host_ssh_fixture'));
+      final pairedCard =
+          find.byKey(const ValueKey('host-card-host_pair_fixture'));
+      final sshRect = t.getRect(sshCard);
+      final pairedRect = t.getRect(pairedCard);
+      if (narrow) {
+        expect(pairedRect.top, greaterThan(sshRect.bottom));
+      } else {
+        expect(pairedRect.top, sshRect.top);
+        expect(pairedRect.left, greaterThan(sshRect.right));
+      }
       expect(
           find.textContaining('no verified connection method'), findsNothing);
       await capture(
           t, narrow ? '10-devices-overview-narrow' : '08-devices-overview');
-      await t.tap(find.text('View details'));
+      final detailsButton = find.descendant(
+          of: sshCard,
+          matching: find.widgetWithText(TextButton, 'View details'));
+      bool detailsFocused() =>
+          FocusManager.instance.primaryFocus?.context
+              ?.findAncestorWidgetOfExactType<TextButton>() ==
+          t.widget<TextButton>(detailsButton);
+      for (var i = 0; i < 12 && !detailsFocused(); i++) {
+        await t.sendKeyEvent(LogicalKeyboardKey.tab);
+        await t.pumpAndSettle();
+      }
+      expect(detailsFocused(), isTrue);
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
       await t.pumpAndSettle();
       expect(find.text('ubuntu-jetson'), findsWidgets);
       expect(find.text('SSH · read-only monitoring'), findsWidgets);

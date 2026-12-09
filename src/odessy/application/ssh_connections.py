@@ -396,8 +396,10 @@ class SshConnections:
         return {'schema_version': 1, 'connected': True, 'target': self.target()['target'],
                 'identity': result['identity'], 'test': result['test']}
 
-    async def remove(self) -> dict[str, object]:
+    async def remove(self, expected_host_id: str | None = None) -> dict[str, object]:
         async with self._lock:
+            if expected_host_id is not None and self._settings().ssh_host_id != expected_host_id:
+                raise SshConnectionError('The SSH device changed. Refresh Devices and try again.', status=409)
             return await self._coordinated(self._remove())
 
     async def _remove(self) -> dict[str, object]:
@@ -675,3 +677,13 @@ def register(app, monitor, hardware=None):
             failure(error)
         finally:
             publish_devices()
+
+    @app.delete('/v1/ssh/target/{host_id}')
+    async def ssh_remove_device(host_id: str):
+        idle()
+        try:
+            result = await manager.remove(expected_host_id=host_id)
+        except SshConnectionError as error:
+            failure(error)
+        publish_devices()
+        return result

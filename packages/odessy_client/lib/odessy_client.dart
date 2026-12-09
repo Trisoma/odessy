@@ -294,6 +294,11 @@ abstract interface class SshConnectionApi {
   Future<Json> sshComputer();
 }
 
+/// Disconnect the specific monitored SSH device shown to the user.
+abstract interface class SshDeviceTargetApi {
+  Future<Json> removeSshDeviceTarget(String hostId);
+}
+
 /// Optional password actions. Credentials are sent only to the authenticated local service.
 abstract interface class SshPasswordConnectionApi {
   Future<Json> testSshPassword(String target, String password);
@@ -390,6 +395,7 @@ class LocalApi
         LiveVoiceConfigurationApi,
         ExecutionHostsApi,
         SshConnectionApi,
+        SshDeviceTargetApi,
         SshPasswordConnectionApi,
         TemporarySshConnectionApi,
         SshHardwareApi,
@@ -785,6 +791,10 @@ class LocalApi
           const Duration(seconds: 25));
   @override
   Future<Json> removeSshTarget() => _sshJson('/v1/ssh/target', 'DELETE');
+
+  @override
+  Future<Json> removeSshDeviceTarget(String hostId) =>
+      _sshJson('/v1/ssh/target/${Uri.encodeComponent(hostId)}', 'DELETE');
   @override
   Future<Json> sshComputer() => _sshJson('/v1/ssh/computer');
   @override

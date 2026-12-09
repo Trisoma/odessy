@@ -1225,6 +1225,7 @@ class _OdessyAppState extends State<OdessyApp> {
                                   session: controller,
                                   monitoring: monitoring,
                                   devices: deviceInventory,
+                                  ssh: _sshConnectionController(),
                                   onManagePairing: () =>
                                       _navigate('Local pairing'),
                                   initialPerformance: page == 'Monitor',

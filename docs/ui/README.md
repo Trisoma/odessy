@@ -35,8 +35,15 @@ and [terminal/checkpoint limits](terminal-checkpoints.md) before enabling effect
 Above the composer, a read-only indicator shows the number of connected devices,
 for example **2 devices connected**. It uses the service inventory, excludes
 disconnected devices and has no dropdown or management controls. The workspace
-picker remains beside it. A dedicated device control page is deferred while its
-interface is designed; the existing Devices page is unchanged.
+picker remains beside it.
+
+Open **Devices → Overview** to see the device monitor and its inventory cards.
+The CPU and memory bars show only current readings reported by the collector.
+Choose **Connect a device** in the monitor header to open SSH setup. Select
+**View details** to inspect a device. Select **Disconnect** on an SSH card to
+remove that connection and its camera, mount, and command access from Odessy.
+The card leaves the inventory when the service removes the connection. The
+standalone simulated layout has fixture Connect and Disconnect buttons.
 
 Name the device in your message, for example “Check the Pi”. Typed messages and
 transcribed speech use the same targeting path. Odessy asks which device when the
