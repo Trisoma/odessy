@@ -131,11 +131,10 @@ def discover_voice_assets(selection):
     from .voice_install import WHEEL_DIR, default_root
     voice_root = default_root()
     piper_root = voice_root / 'piper'
-    if voice.get('tts_provider') == 'piper':
-        add('tts_executable', shutil.which('piper'))
-        add('tts_executable', piper_root/'runtime/python.exe')
-        add('tts_executable', piper_root/'runtime/Scripts/python.exe')
-        add('tts_executable', piper_root/'runtime/bin/python')
+    add('tts_executable', shutil.which('piper'))
+    add('tts_executable', piper_root/'runtime/python.exe')
+    add('tts_executable', piper_root/'runtime/Scripts/python.exe')
+    add('tts_executable', piper_root/'runtime/bin/python')
     shared_root = home / '.local' / 'share' / 'odessy'
     # Scan managed assets first so unrelated model folders cannot use their budget.
     roots = dict.fromkeys([
@@ -186,4 +185,28 @@ def discover_voice_assets(selection):
     if voice.get('tts_provider') == 'piper':
         required = [name for name in required if not name.startswith('kokoro_')] + ['tts_executable', 'tts_model']
     return {'candidates': candidates, 'missing': [name for name in required if not candidates[name]],
+            'recommended': recommended_voice(candidates),
             'partial': truncated, 'reason': 'Existing files only; no inference, downloads or audio capture performed.'}
+
+
+def recommended_voice(candidates):
+    """Suggest existing paths for the installer review."""
+    selected = {}
+    for name, values in candidates.items():
+        for value in values:
+            if _inspect(name, value) is not None:
+                continue
+            if name == 'tts_model' and not Path(value + '.json').is_file():
+                continue
+            selected[name] = value
+            break
+
+    piper = ('tts_executable', 'tts_model')
+    kokoro = ('kokoro_model', 'kokoro_voices')
+    if all(name in selected for name in piper):
+        selected['tts_provider'] = 'piper'
+    elif all(name in selected for name in kokoro) or (
+        any(name in selected for name in kokoro) and not any(name in selected for name in piper)
+    ):
+        selected['tts_provider'] = 'kokoro'
+    return selected

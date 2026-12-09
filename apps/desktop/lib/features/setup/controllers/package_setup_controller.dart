@@ -114,6 +114,18 @@ class PackageSetupController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<Json> discoverVoice() async {
+    final reply = await _execute(SetupRequest(
+        id: 'setup-voice-discover-${DateTime.now().microsecondsSinceEpoch}',
+        operation: 'voice-discover',
+        selection: const {
+          'voice': {'tts_provider': 'piper'}
+        },
+        parameters: const {}));
+    if (!reply.ok) throw StateError(reply.reason);
+    return reply.result;
+  }
+
   Future<Json> call(String action,
       {String? confirm, Json parameters = const {}}) async {
     final reply = await _execute(SetupRequest(

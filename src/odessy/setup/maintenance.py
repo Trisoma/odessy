@@ -371,7 +371,7 @@ class ManagedInstallation:
                 if selection.model:
                     from .configuration import environment_text
                     from .planning import build_plan
-                    (target/'runtime.env').write_text(environment_text(build_plan(selection)),encoding='utf-8')
+                    (target/'runtime.env').write_text(environment_text(build_plan(selection), allow_partial_voice=True),encoding='utf-8')
                 (target/'selection.json').write_text(json.dumps({'schema_version':1,'selection':public(selection)},indent=2),encoding='utf-8')
                 if cancelled(): raise Cancelled('operation cancelled')
                 files={p.relative_to(target).as_posix():digest(guard(p)) for p in target.rglob('*') if p.is_file()}

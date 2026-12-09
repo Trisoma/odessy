@@ -283,7 +283,7 @@ def test_deadline_stops_the_scan_and_reports_partial(tmp_path, monkeypatch):
     result = voice_assets.discover_voice_assets({})
     assert result['partial'] is True
     assert isinstance(result['candidates'], dict)
-    assert set(result) == {'candidates', 'missing', 'partial', 'reason'}
+    assert set(result) == {'candidates', 'missing', 'partial', 'reason', 'recommended'}
 
 
 @pytest.mark.parametrize('provider', ['kokoro', 'piper'])
@@ -323,3 +323,28 @@ def test_detects_managed_assets_before_fallback_scan_budget(tmp_path, monkeypatc
     assert found['missing'] == []
     for field, path in expected.items():
         assert found['candidates'][field] == [str(path.resolve())]
+
+
+def test_recommended_voice_reuses_partial_speech_and_prefers_a_complete_provider(tmp_path):
+    from odessy.setup.voice_assets import recommended_voice
+
+    def local(name):
+        path = tmp_path / name
+        path.touch()
+        path.chmod(0o700)
+        return str(path)
+
+    whisper = local('whisper-cli.exe')
+    wake = local('hey_odessy.onnx')
+    piper_model = local('en.onnx')
+    candidates = {'whisper_bin': [whisper], 'wake_model': [wake],
+                  'tts_model': [piper_model], 'tts_executable': [local('piper.exe')],
+                  'kokoro_model': [local('kokoro.onnx')], 'kokoro_voices': [local('voices.bin')]}
+    selection = recommended_voice(candidates)
+    assert selection['whisper_bin'] == whisper
+    assert selection['wake_model'] == wake
+    assert 'whisper_model' not in selection
+    assert 'tts_model' not in selection
+    assert selection['tts_provider'] == 'kokoro'
+    local('en.onnx.json')
+    assert recommended_voice(candidates)['tts_provider'] == 'piper'

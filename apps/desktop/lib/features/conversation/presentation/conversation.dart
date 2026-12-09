@@ -723,7 +723,9 @@ class _ConversationPageState extends State<ConversationPage> {
                             visualDensity: VisualDensity.compact,
                             tooltip: voice.recording
                                 ? 'Finish recording and submit speech'
-                                : 'Record on the coordinator computer',
+                                : !voice.supported && voice.message.isNotEmpty
+                                    ? voice.message
+                                    : 'Record on the coordinator computer',
                             onPressed: voice.canFinishCapture
                                 ? () => voice.command('finish_capture')
                                 : voice.canStartCapture

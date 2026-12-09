@@ -44,7 +44,8 @@ class DesktopVoice:
         own=self.owner==controller.id
         return {'supported':self.enabled,'approval_voice_supported':self.inline_approval_enabled,'output_active':self.enabled,'state':self.state if own or self.owner is None else 'busy',
                 'capture_id':self.capture_id if own else None,'recorder_host':self.host,
-                'message':self.error if own or not self.owner else '', 'mode':'wake' if own and self.wake is not None else 'push_to_talk'}
+                'message':('Voice is off in Settings.' if not self.enabled else
+                           self.error if own or not self.owner else ''), 'mode':'wake' if own and self.wake is not None else 'push_to_talk'}
     def _emit(self,c):c.emit('voice_state',self.snapshot(c))
     async def typed(self,c,active):
         if self.wake is not None and self.owner==c.id:await self.wake.set_typed_turn(active)

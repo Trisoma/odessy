@@ -567,8 +567,10 @@ class HybridAudioAdapter:
                 else:
                     from .native_audio import prepare_wake_dependency
                     prepare_wake_dependency('openwakeword.vad')
-                    self._vad = await self._run_blocking(SileroSpeechDetector,
-                        model_path=Path(self.config.wake_model).parent / 'silero_vad.onnx')
+                    vad_path = Path(self.config.wake_model).parent / 'silero_vad.onnx'
+                    self._vad = await self._run_blocking(
+                        SileroSpeechDetector, model_path=vad_path if vad_path.is_file() else None,
+                    )
             except Exception as error:  # noqa: BLE001 - optional dependency
                 self._fail_input(CAPTURE, f"speech detection could not start: {error}")
                 return False
