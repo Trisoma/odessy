@@ -363,7 +363,8 @@ class Citation {
           'end_line',
           'source_hash',
           'text',
-          'score'
+          'score',
+          if (data.containsKey('symbol_name')) 'symbol_name',
         },
         version: false);
     _id(data, 'document_id');
@@ -373,6 +374,7 @@ class Citation {
       _invalid('citation range');
     _text(data, 'source_hash', max: 64);
     _text(data, 'text', max: 24000, empty: true);
+    if (data['symbol_name'] != null) _text(data, 'symbol_name', max: 24000);
     if (data['score'] is! num || !(data['score'] as num).isFinite)
       _invalid('score');
   }

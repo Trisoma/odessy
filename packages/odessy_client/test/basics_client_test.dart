@@ -60,7 +60,17 @@ void main() {
     () async {
       final response = <String, dynamic>{
         'version': 1,
-        'citations': [],
+        'citations': <Json>[
+          {
+            'document_id': cid,
+            'path': 'guards.py',
+            'start_line': 1,
+            'end_line': 3,
+            'source_hash': 'f' * 64,
+            'text': 'def authorize_batch(): ...',
+            'score': 0.0164,
+          },
+        ],
         'stale_document_ids': [],
       };
       final client = AgentBasicsClient((path, method, body) async => response);
@@ -68,6 +78,20 @@ void main() {
         (await client.retrieve(pid, 's1', 'symbol'))['search_status'],
         isNull,
       );
+      final citation = (response['citations'] as List<Json>).single;
+      citation['symbol_name'] = 'authorize_batch';
+      response['search_status'] = 'hybrid';
+      final result = await client.retrieve(pid, 's1', 'symbol');
+      expect((result['citations'] as List).single['symbol_name'],
+          'authorize_batch');
+      citation['symbol_name'] = null;
+      await client.retrieve(pid, 's1', 'symbol');
+      citation['symbol_name'] = 1;
+      await expectLater(
+        client.retrieve(pid, 's1', 'symbol'),
+        throwsFormatException,
+      );
+      citation.remove('symbol_name');
       response['search_status'] = 'model_missing';
       expect(
         (await client.retrieve(pid, 's1', 'symbol'))['search_status'],
