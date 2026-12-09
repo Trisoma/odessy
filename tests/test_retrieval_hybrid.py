@@ -213,7 +213,7 @@ def test_same_model_with_different_width_keeps_keyword_behavior(tmp_path):
     expected = service.retrieve(project['id'], 'credential')
     service.embeddings = EmbeddingBackend(model_id=BACKEND.model_id, dims=2,
                                          embed=lambda texts: [[1.0, 0.0] for _ in texts])
-    assert service.retrieve(project['id'], 'credential') == expected
+    assert service.retrieve(project['id'], 'credential') == {**expected, 'search_status': 'refresh_required'}
     store.close()
 
 
@@ -226,5 +226,5 @@ def test_vector_ceiling_falls_back_to_keywords_without_embedding_query(tmp_path,
         raise AssertionError('over-limit query must not call the backend')
     service.embeddings = EmbeddingBackend(model_id=BACKEND.model_id, dims=DIMS, embed=forbidden)
     monkeypatch.setattr('odessy.application.retrieval.service.MAX_VECTORS', 1)
-    assert service.retrieve(project['id'], 'credential') == expected
+    assert service.retrieve(project['id'], 'credential') == {**expected, 'search_status': 'vector_limit'}
     store.close()
