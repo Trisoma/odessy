@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'src/device_jobs.dart';
 export 'src/device_jobs.dart';
 
@@ -244,6 +245,10 @@ abstract interface class CollaborationEnabledApi {
   Future<Json> saveCollaborationEnabled(Json update);
 }
 
+abstract interface class ContextCompactionApi {
+  Future<String> compactContext(String sid);
+}
+
 abstract interface class ModelProfilesApi {
   Future<Json> modelProfiles();
   Future<Json> updateModelProfile(String name, Json update);
@@ -366,6 +371,7 @@ class LocalApi
         RoundLimitApi,
         CollaborationEnabledApi,
         ModelProfilesApi,
+        ContextCompactionApi,
         ModelProfileManagementApi,
         ModelProviderSwitchApi,
         ModelProfilePricingApi,
@@ -402,7 +408,8 @@ class LocalApi
       _json('/v1/plugins/catalog?q=${Uri.encodeQueryComponent(query)}');
   @override
   Future<Json> pluginDetails(String name, String version) => _json(
-      '/v1/plugins/details?name=${Uri.encodeQueryComponent(name)}&version=${Uri.encodeQueryComponent(version)}');
+        '/v1/plugins/details?name=${Uri.encodeQueryComponent(name)}&version=${Uri.encodeQueryComponent(version)}',
+      );
   @override
   Future<Json> pluginInventory() => _json('/v1/plugins');
   @override
@@ -410,7 +417,11 @@ class LocalApi
       _json(
           '/v1/plugins',
           'POST',
-          {'name': name, 'version': version, 'action': action},
+          {
+            'name': name,
+            'version': version,
+            'action': action,
+          },
           const Duration(seconds: 90));
 
   final Uri base;
@@ -422,14 +433,16 @@ class LocalApi
 
   @override
   late final AgentBasicsClient agentBasics = AgentBasicsClient(
-      (path, method, body) => _json(
-          path,
-          method,
-          body,
-          method != 'GET' &&
-                  RegExp(r'/(terminals|checkpoints|restore)$').hasMatch(path)
-              ? const Duration(minutes: 5)
-              : const Duration(seconds: 12)));
+    (path, method, body) => _json(
+      path,
+      method,
+      body,
+      method != 'GET' &&
+              RegExp(r'/(terminals|checkpoints|restore)$').hasMatch(path)
+          ? const Duration(minutes: 5)
+          : const Duration(seconds: 12),
+    ),
+  );
 
   /// Read-only monitoring bound to this immutable origin and in-memory bearer.
   MonitoringClient createMonitoringClient() {
@@ -475,8 +488,9 @@ class LocalApi
 
   @override
   Future<List<DeviceJob>> deviceJobs(String sessionId) async {
-    final response =
-        await _json('/v1/sessions/${devicePathId(sessionId)}/device-jobs');
+    final response = await _json(
+      '/v1/sessions/${devicePathId(sessionId)}/device-jobs',
+    );
     final rows = response['jobs'];
     if (rows is! List || rows.length > 1000)
       throw const FormatException('Invalid device job list');
@@ -491,7 +505,8 @@ class LocalApi
   @override
   Future<List<DeviceJob>> conversationDeviceJobs(String conversationId) async {
     final response = await _json(
-        '/v1/conversations/${devicePathId(conversationId)}/device-jobs');
+      '/v1/conversations/${devicePathId(conversationId)}/device-jobs',
+    );
     final rows = response['jobs'];
     if (rows is! List || rows.length > 1000)
       throw const FormatException('Invalid device job list');
@@ -505,11 +520,15 @@ class LocalApi
 
   @override
   Future<Uint8List> conversationDeviceArtifact(
-      String conversationId, DeviceJob job) {
+    String conversationId,
+    DeviceJob job,
+  ) {
     if (job.conversationId != conversationId)
       throw const FormatException('Device conversation mismatch');
-    return _deviceArtifact(job,
-        '/v1/conversations/${devicePathId(conversationId)}/device-jobs/${devicePathId(job.id)}');
+    return _deviceArtifact(
+      job,
+      '/v1/conversations/${devicePathId(conversationId)}/device-jobs/${devicePathId(job.id)}',
+    );
   }
 
   @override
@@ -526,8 +545,10 @@ class LocalApi
   }
 
   @override
-  Future<Uint8List> deviceArtifact(DeviceJob job) => _deviceArtifact(job,
-      '/v1/sessions/${devicePathId(job.sessionId)}/device-jobs/${devicePathId(job.id)}');
+  Future<Uint8List> deviceArtifact(DeviceJob job) => _deviceArtifact(
+        job,
+        '/v1/sessions/${devicePathId(job.sessionId)}/device-jobs/${devicePathId(job.id)}',
+      );
 
   Future<Uint8List> _deviceArtifact(DeviceJob job, String jobPath) async {
     final artifact = job.artifact;
@@ -593,8 +614,9 @@ class LocalApi
     if (response.statusCode >= 300) {
       if (path.startsWith('/v1/ssh/')) {
         final bytes = <int>[];
-        await for (final chunk
-            in response.timeout(const Duration(seconds: 12))) {
+        await for (final chunk in response.timeout(
+          const Duration(seconds: 12),
+        )) {
           if (bytes.length + chunk.length > 8192) {
             throw SshConnectionFailure(response.statusCode);
           }
@@ -612,11 +634,14 @@ class LocalApi
       }
       if (path.endsWith('/voice') || path == '/v1/voice/configuration') {
         final bytes = <int>[];
-        await for (final chunk
-            in response.timeout(const Duration(seconds: 12))) {
+        await for (final chunk in response.timeout(
+          const Duration(seconds: 12),
+        )) {
           if (bytes.length + chunk.length > 8192) {
-            throw VoiceActionFailure(response.statusCode,
-                'Audio request failed (HTTP ${response.statusCode}).');
+            throw VoiceActionFailure(
+              response.statusCode,
+              'Audio request failed (HTTP ${response.statusCode}).',
+            );
           }
           bytes.addAll(chunk);
         }
@@ -628,10 +653,11 @@ class LocalApi
           }
         } catch (_) {}
         throw VoiceActionFailure(
-            response.statusCode,
-            detail != null && detail.isNotEmpty && detail.length <= 512
-                ? detail
-                : 'Audio request failed (HTTP ${response.statusCode}).');
+          response.statusCode,
+          detail != null && detail.isNotEmpty && detail.length <= 512
+              ? detail
+              : 'Audio request failed (HTTP ${response.statusCode}).',
+        );
       }
       await response.drain<void>().timeout(const Duration(seconds: 12));
       throw ApiFailure(response.statusCode);
@@ -694,10 +720,12 @@ class LocalApi
   @override
   Future<Json> executionHostStatus() => _json('/v1/execution-hosts/status');
 
-  Future<Json> _sshJson(String path,
-      [String method = 'GET',
-      Json? data,
-      Duration timeout = const Duration(seconds: 12)]) async {
+  Future<Json> _sshJson(
+    String path, [
+    String method = 'GET',
+    Json? data,
+    Duration timeout = const Duration(seconds: 12),
+  ]) async {
     try {
       return await _json(path, method, data, timeout);
     } on ApiFailure catch (error) {
@@ -718,20 +746,33 @@ class LocalApi
   Future<Json> disableSshExecution() => _sshJson('/v1/ssh/execution', 'DELETE');
   @override
   Future<Json> disconnectSshDevice(String connectionId) => _sshJson(
-      '/v1/ssh/execution?connection_id=${Uri.encodeQueryComponent(connectionId)}',
-      'DELETE');
+        '/v1/ssh/execution?connection_id=${Uri.encodeQueryComponent(connectionId)}',
+        'DELETE',
+      );
   @override
   Future<Json> inspectSshAlias(String alias) => _sshJson(
-      '/v1/ssh/inspect', 'POST', {'alias': alias}, const Duration(seconds: 25));
+        '/v1/ssh/inspect',
+        'POST',
+        {'alias': alias},
+        const Duration(seconds: 25),
+      );
   @override
   Future<Json> testSshAlias(String alias) => _sshJson(
-      '/v1/ssh/test', 'POST', {'alias': alias}, const Duration(seconds: 25));
+      '/v1/ssh/test',
+      'POST',
+      {
+        'alias': alias,
+      },
+      const Duration(seconds: 25));
   @override
   Future<Json> saveSshTarget(String alias, {String displayName = ''}) =>
       _sshJson(
           '/v1/ssh/target',
           'POST',
-          {'alias': alias, 'display_name': displayName},
+          {
+            'alias': alias,
+            'display_name': displayName,
+          },
           const Duration(seconds: 25));
   @override
   Future<Json> removeSshTarget() => _sshJson('/v1/ssh/target', 'DELETE');
@@ -750,16 +791,18 @@ class LocalApi
           const Duration(seconds: 60));
   @override
   Future<Json> testSshPassword(String target, String password) => _sshJson(
-      '/v1/ssh/test',
-      'POST',
-      {'alias': target, 'password': password},
-      const Duration(seconds: 25));
+        '/v1/ssh/test',
+        'POST',
+        {'alias': target, 'password': password},
+        const Duration(seconds: 25),
+      );
   @override
   Future<Json> saveSshPassword(String target, String password) => _sshJson(
-      '/v1/ssh/target',
-      'POST',
-      {'alias': target, 'password': password},
-      const Duration(seconds: 25));
+        '/v1/ssh/target',
+        'POST',
+        {'alias': target, 'password': password},
+        const Duration(seconds: 25),
+      );
   @override
   Future<void> disconnectExecutionHost() async {
     await _json('/v1/execution-hosts/disconnect', 'POST');
@@ -1042,6 +1085,21 @@ class LocalApi
   @override
   Future<Session> snapshot(String sid) async =>
       Session.fromJson(await _json(_session(sid)));
+
+  @override
+  Future<String> compactContext(String sid) async {
+    final result = await _json(
+      '${_session(sid)}/compact',
+      'POST',
+      null,
+      const Duration(seconds: 20),
+    );
+    final method = result['method'];
+    if (method is! String)
+      throw const FormatException('Missing compaction result');
+    return method;
+  }
+
   @override
   Stream<SessionEvent> events(String sid, int after) {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
@@ -1104,7 +1162,10 @@ class LocalApi
 
   @override
   Future<void> sendWithAttachments(
-      String sid, String text, List<WorkspaceTextFile> attachments) async {
+    String sid,
+    String text,
+    List<WorkspaceTextFile> attachments,
+  ) async {
     if (attachments.isEmpty || attachments.length > 16) {
       throw ArgumentError('Select 1 to 16 reviewed workspace files');
     }
@@ -1120,7 +1181,7 @@ class LocalApi
             'sha256': file.sha256,
             'service_instance_id': file.serviceInstanceId,
             'workspace_id': file.workspaceId,
-          }
+          },
       ],
     });
   }
@@ -1692,8 +1753,9 @@ class DemoApi implements OdessyApi, RuntimeSelectionApi {
   }
 
   void _finish(String text) {
-    _messages
-        .add(ChatMessage('assistant', text, sentAt: DateTime.now().toUtc()));
+    _messages.add(
+      ChatMessage('assistant', text, sentAt: DateTime.now().toUtc()),
+    );
     _emit('transcript', {'role': 'assistant', 'text': text});
     _running = false;
     _active = null;

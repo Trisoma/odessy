@@ -10,6 +10,7 @@ from odessy.application.context.render import history, stable_text
 from odessy.application.context.schema import migrate_extensions
 from odessy.application.context.service import (
     ContextService,
+    METHOD,
     SEMANTIC_METHOD,
     build_model_summarizer,
     estimate_tokens,
@@ -78,7 +79,7 @@ def test_cjk_token_budget_tightens_effective_char_cap(tmp_path):
 async def test_semantic_summary_method_recorded_and_timeout_safe(tmp_path):
     class _FakeModel:
         def complete(self, prompt):
-            return '- Active goal\nShip PR 6\n- Verified facts\nCache stable\n- Decisions\nUse canonical order\n- Open questions\nNone'
+            return '## Active goal\nShip PR 6\n## Verified facts\nCache stable\n## Decisions\nUse canonical order\n## Open questions\nNone'
 
     store, _, cid, _, context = _make_context(
         tmp_path, summarizer=build_model_summarizer(_FakeModel())
@@ -87,7 +88,7 @@ async def test_semantic_summary_method_recorded_and_timeout_safe(tmp_path):
         store.append(cid, event_id=f't{i}:user', kind='user', payload={'text': f'User {i}'})
         store.append(cid, event_id=f't{i}:assistant', kind='assistant', payload={'text': f'Assistant {i}'})
 
-    row = await context.schedule_summary_refresh(cid, timeout_seconds=5.0)
+    row = await context.refresh_summary(cid, timeout_seconds=5.0)
     assert row is not None and row['method'] == SEMANTIC_METHOD
 
     context.prepare(cid, query='follow up')
@@ -103,9 +104,10 @@ async def test_semantic_summary_method_recorded_and_timeout_safe(tmp_path):
         retrieval=_EmptyRetrieval(),
         summarizer=lambda prompt: (time.sleep(0.5), 'late')[1],
     )
-    assert await slow_context.schedule_summary_refresh(cid, timeout_seconds=0.1) is None
+    fallback = await slow_context.refresh_summary(cid, timeout_seconds=0.1)
+    assert fallback['method'] == METHOD
     await asyncio.sleep(0.6)
-    assert slow_context.summarize(cid)['method'] != SEMANTIC_METHOD
+    assert slow_context.summarize(cid) == fallback
     # Ensure build_model_summarizer returns None when model lacks complete()
     assert build_model_summarizer(object()) is None
 

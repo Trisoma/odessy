@@ -306,8 +306,9 @@ def test_storage_failure_refuses_model_and_context_seam_is_real(tmp_path):
                     if not self.allowed:
                         raise PermissionError('source revoked')
                     self.validated = True
-                def prepare(self,cid,*,query,max_chars=24000):
+                def prepare(self, cid, *, query, max_chars=24000, allow_semantic=True):
                     assert self.validated
+                    assert allow_semantic is False
                     return PreparedContext(cid,0,turns=(ConversationTurn('earlier','answer'),),
                         summary='old summary',facts=({'id':'m','text':'boat preference','revision':1},),
                         citations=())
