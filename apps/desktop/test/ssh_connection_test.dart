@@ -298,7 +298,8 @@ void main() {
     });
   }
   for (final engine in ['custom', 'legacy', 'harness']) {
-    testWidgets('SSH command selection with service default $engine',
+    testWidgets(
+        'Connect hides SSH command settings with service default $engine',
         (tester) async {
       tester.view.physicalSize = const Size(1200, 1500);
       tester.view.devicePixelRatio = 1;
@@ -311,16 +312,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Connect a device'));
       await tester.pumpAndSettle();
-      final button = find.byKey(const Key('ssh-execution'));
-      await tester.tap(button.hitTestable());
-      await tester.pump();
-      expect(api.enables, engine == 'harness' ? 0 : 1);
-      if (engine == 'harness') {
-        expect(
-            find.textContaining('Select Custom for new chats'), findsOneWidget);
-      } else {
-        expect(find.text('SSH command target: jetson'), findsOneWidget);
-      }
+      expect(find.byKey(const Key('ssh-execution')), findsNothing);
+      expect(api.enables, 0);
       await tester.pumpWidget(const SizedBox());
     });
   }

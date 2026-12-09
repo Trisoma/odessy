@@ -1,9 +1,8 @@
-import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:odessy_client/odessy_client.dart';
 
-/// The assistant explains the result; this view keeps its evidence nearby.
+/// Shows device progress, unresolved outcomes, and captured images.
 class DeviceResultCard extends StatelessWidget {
   const DeviceResultCard({super.key, required this.job, this.image});
   final DeviceJob job;
@@ -12,6 +11,9 @@ class DeviceResultCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pending = job.state == 'queued' || job.state == 'running';
+    if (!pending && job.state != 'unconfirmed' && image == null) {
+      return const SizedBox.shrink();
+    }
     final simulatedImage = image != null && job.result?['simulated'] == true;
     return Padding(
         padding: const EdgeInsets.only(bottom: 16),
@@ -51,31 +53,6 @@ class DeviceResultCard extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 8),
                 child: Text('Simulated test image',
                     style: Theme.of(context).textTheme.bodySmall)),
-          ExpansionTile(
-            key: ValueKey('device-details-${job.id}'),
-            tilePadding: EdgeInsets.zero,
-            childrenPadding: const EdgeInsets.only(bottom: 12),
-            title: Text('Details · ${job.alias}',
-                style: Theme.of(context).textTheme.bodySmall),
-            children: [
-              Align(
-                  alignment: Alignment.centerLeft,
-                  child: SelectableText(
-                      const JsonEncoder.withIndent('  ').convert({
-                    'device': job.deviceId,
-                    'operation': job.operation,
-                    'state': job.state,
-                    'job': job.id,
-                    'session': job.sessionId,
-                    'generation': job.generation,
-                    'dispatched': job.dispatched,
-                    'cancel_requested': job.cancelRequested,
-                    if (job.reason != null) 'reason': job.reason,
-                    if (job.result != null) 'result': job.result,
-                    if (job.artifact != null) 'artifact': job.artifact!.id,
-                  })))
-            ],
-          ),
         ]));
   }
 }

@@ -423,6 +423,7 @@ class CloudModel:
         for observation in observations:
             content = _cap_result(redact_text(json.dumps(observation.result, ensure_ascii=False, default=str)), self.max_result_chars)
             self._append_result(observation.call_id, content, is_error=observation.result.get("status") in {"rejected", "error", "denied", "skipped", "unknown"})
+        self._append_observation_photo(observations)
         self._pending_batch = ()
 
     def respond_to_observations(self, user_text, observations) -> ModelAction:
@@ -460,6 +461,7 @@ class CloudModel:
         else:
             self._append_result(self._pending_call_id, content, is_error=failed)
             self._pending_call_id = None
+        self._append_observation_photo((observation,))
         reply = self._exchange("final_generation_ms")
         if reply.calls:
             try:
@@ -515,6 +517,28 @@ class CloudModel:
             self._append_result(extra.call_id, _EXTRA_CALL_MESSAGE, is_error=True)
         self._pending_call_id = call.call_id
         return action
+
+    def _append_observation_photo(self, observations) -> None:
+        from base64 import b64encode
+        from odessy.devices.photos import observation_photo
+
+        photo = next((image for observation in observations
+                      if (image := observation_photo(observation)) is not None), None)
+        if photo is None:
+            return
+        data = b64encode(photo.image).decode('ascii')
+        if self.protocol == 'anthropic':
+            block = {'type': 'image', 'source': {'type': 'base64',
+                     'media_type': photo.media_type, 'data': data}}
+            last = self._messages[-1]
+            if last['role'] == 'user' and isinstance(last['content'], list):
+                last['content'].append(block)
+            else:
+                self._messages.append({'role': 'user', 'content': [block]})
+        else:
+            self._messages.append({'role': 'user', 'content': [
+                {'type': 'image_url', 'image_url': {'url': f'data:{photo.media_type};base64,{data}'}},
+            ]})
 
     def _append_tool_results(self, reply: _ParsedReply, message: str, *, is_error: bool) -> None:
         if not reply.calls:

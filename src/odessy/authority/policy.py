@@ -225,6 +225,8 @@ class OdessyPolicy:
             except ValueError as error:
                 return PolicyDecision('deny', str(error), 'low', rule='tool_arguments')
             return PolicyDecision('allow', 'Look up enabled device names without dispatch', 'low', rule='device_lookup')
+        if request.name == 'device.photo':
+            return PolicyDecision('allow', 'Read a photo already captured in this chat', 'low', rule='device_photo_read')
         if request.name == 'device.image':
             if (set(request.arguments) != {'device_id'} or
                     not isinstance(request.arguments.get('device_id'), str) or

@@ -25,7 +25,7 @@ En la Pi, comprueba que `pigs pigpv` devuelve la versión. Si no se puede conect
 
 ## Pide, revisa y aprueba
 
-1. Abre **Devices → Connect a computer**. Introduce la dirección SSH y el puerto. Usa **Desk Camera** en **Device name** (o cualquier nombre único que vayas a decir) y conéctate. En **Camera and mount**, selecciona **Enable camera and mount**. Confirma y comprueba **Status**, **Photo** y **Calibrated motion**. Deja **Use for agent commands** desactivado: no hace falta acceso a la consola remota. Si falta una función, corrige la configuración y selecciona **Recheck capabilities**.
+1. Abre **Devices → Connect a device**. Introduce la dirección SSH y el puerto. Usa **Desk Camera** en **Device name** (o cualquier nombre único que vayas a decir) y conéctate. Abre el nuevo dispositivo en **Devices** y selecciona **Enable camera and mount**. Confirma y comprueba **Status**, **Photo** y **Calibrated motion**. Deja **Use for agent commands** desactivado: no hace falta acceso a la consola remota. Si falta una función, corrige la configuración y selecciona **Recheck capabilities**.
 2. Abre un chat **Custom** y activa la escucha. Di la frase de activación configurada antes de cada petición. Cuando empiece la grabación, usa una de estas peticiones. Comprueba el dispositivo y la acción antes de pulsar **Allow once**. El consentimiento por voz no autoriza una foto ni un movimiento.
 
    | Di después de la frase de activación | Comprueba después de aprobar |
@@ -36,6 +36,8 @@ En la Pi, comprueba que `pigs pigpv` devuelve la versión. Si no se puede conect
 
 3. Si la salida de voz está habilitada, escucha el resultado de cada acción. Abre el chat desde **Recent** y comprueba que los resultados siguen ahí sin repetir las acciones. En **Devices**, cambia **Desk Camera** a **Shelf Camera** y prueba el nombre nuevo. El anterior ya no debe encontrarse. Si dos dispositivos comparten nombre, cambia uno antes de volver a probar.
 4. Para comprobar el rechazo, pide otra acción y elige **Reject**. Si aparece **Unconfirmed**, comprueba el equipo en persona; Odessy no repite la acción ni cambia de dispositivo. Elige **Disable camera and mount** para revocar el acceso sin conceder ni cambiar permisos de consola SSH. La habilitación y el nombre solo duran durante la sesión del servicio. Los resultados permanecen en el chat.
+
+Con un modelo compatible con imágenes, pregunta **«¿Qué hay en esa foto?»** en el mismo chat de Custom. Odessy usa la última foto guardada que corresponda a la solicitud. Si el modelo se ejecuta en la nube, el proveedor recibe la foto para esa solicitud.
 
 ## Verifica sin la Pi
 

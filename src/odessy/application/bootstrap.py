@@ -368,7 +368,9 @@ class ScopedAgent:
         signature = inspect.signature(self.agent.run_turn)
         if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values()):
             kwargs = {key: value for key, value in kwargs.items() if key in signature.parameters}
-        with collaboration_scope(self.service), model_tool_scope(self.names), external_tool_scope(self.externals), audit_scope(self.audit):
+        from odessy.devices.photos import device_photo_scope
+        with (collaboration_scope(self.service), model_tool_scope(self.names),
+              external_tool_scope(self.externals), audit_scope(self.audit), device_photo_scope()):
             return await self.agent.run_turn(*args, **kwargs)
 
 

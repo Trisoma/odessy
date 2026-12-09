@@ -11,6 +11,7 @@ import 'device_monitor_inventory.dart';
 import 'devices.dart';
 import 'monitoring_details.dart';
 import 'monitoring_history.dart';
+import 'ssh_device_controls.dart';
 
 /// Groups existing device inspection, monitoring and native connection tools.
 ///
@@ -144,16 +145,19 @@ class _DevicesHubState extends State<DevicesHub> {
 
   Widget _overview(DeviceMonitoringController devices) {
     final ssh = widget.ssh;
-    return DeviceMonitorInventory.desktop(
-      monitor: devices,
-      onInspect: _select,
-      onConnect: widget.onConnect,
-      connectionBusy: disconnecting,
-      actionMessage: connectionMessage,
-      onDisconnect: ssh != null && ssh.api is SshDeviceTargetApi
-          ? (host) => unawaited(_disconnect(devices, ssh, host))
-          : null,
-    );
+    Widget inventory() => DeviceMonitorInventory.desktop(
+          monitor: devices,
+          onInspect: _select,
+          onConnect: widget.onConnect,
+          connectionBusy: disconnecting || ssh?.busy == true,
+          actionMessage: connectionMessage,
+          onDisconnect: ssh != null && ssh.api is SshDeviceTargetApi
+              ? (host) => unawaited(_disconnect(devices, ssh, host))
+              : null,
+        );
+    return ssh == null
+        ? inventory()
+        : ListenableBuilder(listenable: ssh, builder: (_, __) => inventory());
   }
 
   Future<void> _disconnect(DeviceMonitoringController devices,
@@ -203,6 +207,11 @@ class _DevicesHubState extends State<DevicesHub> {
           host: c.inspectedHost,
           controller: widget.session,
           onManagePairing: widget.onManagePairing,
+          deviceControls: switch ((c.inspectedHost, widget.ssh)) {
+            (final host?, final ssh?) when host.connectionMethod == 'ssh' =>
+              SshDeviceControls(controller: ssh, host: host),
+            _ => null,
+          },
           monitoringOverview: MonitoringDetails(
               showHeader: true,
               host: c.inspectedHost,

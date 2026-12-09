@@ -128,15 +128,23 @@ def discover_voice_assets(selection):
         add(name, os.environ.get('ODESSY_' + name.upper()))
     add('whisper_bin', shutil.which('whisper-cli'))
     add('whisper_bin', home/'whisper.cpp/build/bin/whisper-cli')
-    from .voice_install import default_root
+    from .voice_install import WHEEL_DIR, default_root
     voice_root = default_root()
+    piper_root = voice_root / 'piper'
     if voice.get('tts_provider') == 'piper':
         add('tts_executable', shutil.which('piper'))
-        add('tts_executable', voice_root/'piper/runtime/python.exe')
-        add('tts_executable', voice_root/'piper/runtime/Scripts/python.exe')
-        add('tts_executable', voice_root/'piper/runtime/bin/python')
-    roots = [home/'models', home/'odessy-voice-test', home/'whisper.cpp/models', home/'odessy/models', home/'odessy/voice', home/'.local/share/odessy',
-             voice_root/'piper', wake_root, home/'openwakeword', home/'openWakeWord']
+        add('tts_executable', piper_root/'runtime/python.exe')
+        add('tts_executable', piper_root/'runtime/Scripts/python.exe')
+        add('tts_executable', piper_root/'runtime/bin/python')
+    shared_root = home / '.local' / 'share' / 'odessy'
+    # Scan managed assets first so unrelated model folders cannot use their budget.
+    roots = dict.fromkeys([
+        wake_root, voice_root, piper_root,
+        home/'models', home/'odessy-voice-test', home/'whisper.cpp/models',
+        home/'odessy/models', home/'odessy/voice', shared_root,
+        home/'openwakeword', home/'openWakeWord',
+    ])
+    managed = {wake_root, voice_root, piper_root}
     seen = 0
     deadline = time.monotonic() + SEARCH_SECONDS
     truncated = False
@@ -144,13 +152,23 @@ def discover_voice_assets(selection):
         if time.monotonic() >= deadline:
             truncated = True; break
         for directory, dirs, files in os.walk(root, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if not d.startswith('.') and d not in ('node_modules', 'build', 'cache'))
-            if len(Path(directory).relative_to(root).parts) >= MAX_DEPTH: dirs[:] = []
+            folder = Path(directory)
+            excluded = {'node_modules', 'build', 'cache'}
+            if folder == voice_root:
+                excluded.add(WHEEL_DIR)
+            if folder == piper_root:
+                excluded.add('runtime')
+            dirs[:] = sorted(d for d in dirs if not d.startswith('.')
+                             and d not in excluded and folder / d not in managed)
+            if len(folder.relative_to(root).parts) >= MAX_DEPTH:
+                dirs[:] = []
             for file in sorted(files):
                 seen += 1
                 if seen > MAX_ENTRIES or time.monotonic() >= deadline:
                     truncated = True; break
-                path = Path(directory)/file
+                path = folder / file
+                if file in ('whisper-cli', 'whisper-cli.exe'):
+                    add('whisper_bin', path)
                 if file.startswith('ggml-') and file.endswith('.bin'): add('whisper_model', path)
                 if file.startswith('kokoro') and file.endswith('.onnx'): add('kokoro_model', path)
                 if file.startswith('voices') and file.endswith('.bin'): add('kokoro_voices', path)

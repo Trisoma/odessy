@@ -10,7 +10,8 @@ import 'package:odessy_desktop/features/conversation/controllers/device_results_
 import 'package:odessy_desktop/features/conversation/presentation/chat_device_status.dart';
 import 'package:odessy_desktop/features/conversation/presentation/composer_context_bar.dart';
 
-DeviceJob recordedJob(String sid, {String? cid}) => DeviceJob.fromJson({
+DeviceJob recordedJob(String sid, {String? cid, String state = 'completed'}) =>
+    DeviceJob.fromJson({
       'id': 'job-a',
       'session_id': sid,
       'conversation_id': cid,
@@ -20,7 +21,7 @@ DeviceJob recordedJob(String sid, {String? cid}) => DeviceJob.fromJson({
       'generation': 1,
       'dispatched': true,
       'cancel_requested': false,
-      'state': 'completed',
+      'state': state,
     });
 
 class ResultsApi extends DemoApi implements DeviceJobsApi {
@@ -159,11 +160,11 @@ void main() {
     Widget page(DesktopSession c) =>
         MaterialApp(home: Scaffold(body: ConversationPage(controller: c)));
     await tester.pumpWidget(page(first));
-    firstApi.pending.single.complete([recordedJob('a')]);
+    firstApi.pending.single.complete([recordedJob('a', state: 'unconfirmed')]);
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('device-details-job-a')), findsOneWidget);
+    expect(find.text('Outcome unknown · atlas'), findsOneWidget);
     await tester.pumpWidget(page(second));
-    expect(find.byKey(const ValueKey('device-details-job-a')), findsNothing);
+    expect(find.text('Outcome unknown · atlas'), findsNothing);
     expect(secondApi.requests, ['b']);
     secondApi.pending.single.complete([]);
     await tester.pumpAndSettle();

@@ -129,9 +129,11 @@ class SshConnectionController extends ChangeNotifier {
   bool hardwareAvailable = false;
   String hardwareError = '';
 
-  Json? get selectedHardware {
+  Json? get selectedHardware => hardwareForHost(targetHostId);
+
+  Json? hardwareForHost(String? hostId) {
     for (final device in hardwareDevices) {
-      if (device['host_id'] == targetHostId) return device;
+      if (device['host_id'] == hostId) return device;
     }
     return null;
   }
@@ -341,7 +343,7 @@ class SshConnectionController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> connect(
+  Future<bool> connect(
     String address, {
     int? port,
     String password = '',
@@ -349,17 +351,17 @@ class SshConnectionController extends ChangeNotifier {
     bool reloadSession = true,
   }) async {
     final client = api;
-    if (client == null || busy || _disposed) return;
+    if (client == null || busy || _disposed) return false;
     if (address.trim().isEmpty) {
       error = message = 'Enter user@hostname.';
       _notify();
-      return;
+      return false;
     }
     if (client is! TemporarySshConnectionApi) {
       error = message =
           'Temporary SSH connections require an updated local service.';
       _notify();
-      return;
+      return false;
     }
     final epoch = _epoch;
     selected = address.trim();
@@ -369,6 +371,7 @@ class SshConnectionController extends ChangeNotifier {
     error = '';
     message = 'Connecting to ${selected!}${port == null ? '' : ':$port'}…';
     _notify();
+    var connected = false;
     try {
       final result = client is SshHardwareApi && displayName.trim().isNotEmpty
           ? await (client as SshHardwareApi).connectNamedSsh(
@@ -382,7 +385,7 @@ class SshConnectionController extends ChangeNotifier {
               port: port,
               password: password,
             );
-      if (_disposed || epoch != _epoch) return;
+      if (_disposed || epoch != _epoch) return false;
       identity = result['identity'] is Map
           ? Map<String, dynamic>.from(result['identity'] as Map)
           : null;
@@ -393,15 +396,15 @@ class SshConnectionController extends ChangeNotifier {
         message =
             '${test?['message'] ?? 'Connection failed. Check the address and credentials.'}';
         error = message;
-        return;
+        return false;
       }
       target = result;
+      connected = true;
       // Reconcile execution in finally for every reconnect outcome.
       status = null;
       ++_statusEpoch;
       statusError = '';
-      message =
-          'Login verified for this session. Select Use for agent commands below to enable remote operations.';
+      message = 'SSH connection verified.';
       await refreshStatus();
       if (!_disposed && epoch == _epoch) _startPolling();
     } catch (failure) {
@@ -439,6 +442,7 @@ class SshConnectionController extends ChangeNotifier {
         _notify();
       }
     }
+    return connected && !_disposed && epoch == _epoch;
   }
 
   Future<void> select(String alias) async {

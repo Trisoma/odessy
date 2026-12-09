@@ -43,30 +43,23 @@ void main() {
     expect(find.textContaining('chat-a'), findsOneWidget);
   });
 
-  testWidgets('device evidence hides raw IDs until Details is opened',
-      (tester) async {
+  testWidgets('a completed nod adds no details row or spacing', (tester) async {
     final job = DeviceJob.fromJson({
       'id': 'job-a',
       'session_id': 'chat-a',
       'device_id': 'sim-atlas-001',
       'alias': 'atlas',
-      'operation': 'device.status',
+      'operation': 'servo.gesture',
       'state': 'completed',
       'generation': 1,
       'dispatched': true,
       'cancel_requested': false,
-      'result': {'health': 'ok', 'simulated': true},
+      'result': {'completed_repeats': 1, 'pwm_off_confirmed': true},
     });
-    await tester.pumpWidget(
-        MaterialApp(home: Scaffold(body: DeviceResultCard(job: job))));
-    expect(find.text('Simulated device jobs'), findsNothing);
-    expect(find.textContaining('sim-atlas-001'), findsNothing);
-    expect(find.text('atlas is connected and healthy.'), findsNothing);
-    await tester.tap(find.text('Details · atlas'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('sim-atlas-001'), findsOneWidget);
-    expect(find.textContaining('job-a'), findsOneWidget);
-    expect(find.textContaining('chat-a'), findsOneWidget);
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: Align(child: DeviceResultCard(job: job)))));
+    expect(find.byType(ExpansionTile), findsNothing);
+    expect(tester.getSize(find.byType(DeviceResultCard)).height, 0);
   });
 
   for (final simulated in [true, false, null]) {
@@ -91,6 +84,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
           find.byKey(const ValueKey('device-image-job-image')), findsOneWidget);
+      expect(find.byType(ExpansionTile), findsNothing);
       expect(find.text('Simulated test image'),
           simulated == true ? findsOneWidget : findsNothing);
       expect(find.bySemanticsLabel('Simulated test image from nova'),

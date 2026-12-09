@@ -25,7 +25,7 @@ scp -P $port -o StrictHostKeyChecking=yes src/odessy/devices/servo_plan.py src/o
 
 ## 说出请求，检查并批准
 
-1. 打开 **Devices → Connect a computer**，输入 SSH 地址和端口，把 **Device name** 设为 **Desk Camera**（也可以用其他唯一名称），然后连接。在 **Camera and mount** 选择 **Enable camera and mount**。确认后检查 **Status**、**Photo** 和 **Calibrated motion**。保持 **Use for agent commands** 关闭，无需授予远程命令权限。设备未准备好时，修正配置再选 **Recheck capabilities**。
+1. 打开 **Devices → Connect a device**，输入 SSH 地址和端口，把 **Device name** 设为 **Desk Camera**（也可以用其他唯一名称），然后连接。在 **Devices** 中打开新设备，然后选择 **Enable camera and mount**。确认后检查 **Status**、**Photo** 和 **Calibrated motion**。保持 **Use for agent commands** 关闭，无需授予远程命令权限。设备未准备好时，修正配置再选 **Recheck capabilities**。
 2. 打开 **Custom** 聊天并启用唤醒监听。每次先说配置好的唤醒词，等录音开始后再说下列请求之一。检查卡片上的设备和动作，然后点击 **Allow once**。说“允许”不能批准拍照或移动。
 
    | 唤醒后说 | 批准后检查 |
@@ -36,6 +36,8 @@ scp -P $port -o StrictHostKeyChecking=yes src/odessy/devices/servo_plan.py src/o
 
 3. 启用语音输出后，听每次操作结束后的结果。从 **Recent** 重新打开聊天，确认原照片和动作结果仍在，且没有再次执行。在 **Devices** 把 **Desk Camera** 改为 **Shelf Camera**，用新名字再试。旧名应不再匹配。若两台设备同名，先改名再试。
 4. 要验证拒绝，发出请求后选择 **Reject**。若结果是 **Unconfirmed**，到设备旁确认，Odessy 不会重试或切换设备。选择 **Disable camera and mount** 撤销硬件访问；这不会授予或更改远程命令权限。启用状态和名称仅在当前服务会话有效，已保存的结果仍保留在聊天中。
+
+选择支持图像的模型后，在同一个 Custom 聊天中问 **“那张照片里有什么？”**。Odessy 会使用符合请求的最新已保存照片。如果模型在云端运行，服务提供商会收到这张照片来处理该请求。
 
 ## 不连接树莓派验证
 

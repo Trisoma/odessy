@@ -25,7 +25,7 @@ On the Pi, check that `pigs pigpv` reports a version. If it cannot connect, rest
 
 ## Ask, review and approve
 
-1. Open **Devices → Connect a computer**. Enter the SSH address and port. Set **Device name** to **Desk Camera** (or any unique name you will say), and connect. Open **Camera and mount** and choose **Enable camera and mount**. Confirm and check **Status**, **Photo** and **Calibrated motion**. Leave **Use for agent commands** off; no shell permission is needed. If a capability is unavailable, correct the Pi setup and select **Recheck capabilities**.
+1. Open **Devices → Connect a device**. Enter the SSH address and port. Set **Device name** to **Desk Camera** (or any unique name you will say), and connect. Open the new device in **Devices** and choose **Enable camera and mount**. Confirm and check **Status**, **Photo** and **Calibrated motion**. Leave **Use for agent commands** off; no shell permission is needed. If a capability is unavailable, correct the Pi setup and select **Recheck capabilities**.
 2. Open a **Custom** chat. Enable wake listening. Say your configured wake phrase, wait for recording, then ask one of the requests below. Use that same wake phrase again for each request. Verify the displayed device name and action before clicking **Allow once**; speaking consent does not approve photos or motion.
 
    | Say after the wake phrase | Check after approval |
@@ -36,6 +36,8 @@ On the Pi, check that `pigs pigpv` reports a version. If it cannot connect, rest
 
 3. If speech output is enabled, listen for the result after each action. Reopen the chat from **Recent**; the original photo and movement results should remain without repeating an action. In **Devices**, rename **Desk Camera** to **Shelf Camera**, then ask using the new name. The old name should no longer resolve. If two devices have the same alias, rename one before asking again.
 4. For a rejection check, make one more request and select **Reject**. For an **Unconfirmed** job, check the device yourself; Odessy does not retry or switch devices. Select **Disable camera and mount** to revoke hardware access without granting or changing SSH shell access. Enablement and its display alias are session-only. Saved results stay in chat.
+
+With an image-capable model selected, ask **“What’s in that photo?”** in the same Custom chat. Odessy uses the latest matching saved photo. A cloud model provider receives the photo for that request.
 
 ## Verify without a Pi
 

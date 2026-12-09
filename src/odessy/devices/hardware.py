@@ -13,6 +13,7 @@ from odessy.application.artifacts import ArtifactStore
 from odessy.tools.tool_contracts import DEVICE_SCHEMAS, tool_description
 
 from .jobs import DeviceJobService
+from .photos import ModelPhoto, expose_photo
 from .raspfan import HybridTransport, RaspFanServer, Response, SERVO_OPERATIONS, SshControllerClient, WIRE_OPERATION
 from .servo_plan import validate_motion_arguments
 
@@ -235,7 +236,7 @@ class HardwareServer(RaspFanServer):
 
     async def list_tools(self):
         return [SimpleNamespace(name=name, description=tool_description(name), inputSchema=DEVICE_SCHEMAS[name])
-                for name in ('device.lookup', *WIRE_OPERATION)]
+                for name in ('device.lookup', 'device.photo', *WIRE_OPERATION)]
 
     def execution_identity(self, arguments):
         entry = self._resolved_entry(arguments)
@@ -270,6 +271,9 @@ class HardwareServer(RaspFanServer):
         return entry.device
 
     async def call_tool(self, name, arguments, *, before_dispatch=None):
+        if name == 'device.photo':
+            self._check_turn()
+            return self._read_photo(arguments)
         if name == 'device.lookup':
             self._check_turn()
             self._resolved = None
@@ -301,6 +305,35 @@ class HardwareServer(RaspFanServer):
         if result.structured_content['state'] == 'unconfirmed':
             self._uncertain = True
         return result
+
+    def _read_photo(self, arguments):
+        if arguments.keys() - {'alias'}:
+            raise ValueError('Provide only the device name, if known.')
+        alias = _alias_key(display_alias(arguments['alias'])) if 'alias' in arguments else None
+        cid = self.conversation_id()
+        sid = self.session_id()
+        service = self.fleet.service
+        candidates = (
+            job for job in reversed(service.list_jobs())
+            if job.operation == 'device.image' and job.state == 'completed' and job.artifact is not None
+            and (job.conversation_id == cid if cid else job.session_id == sid)
+            and (alias is None or _alias_key(job.alias) == alias)
+        )
+        job = next(candidates, None)
+        if job is None:
+            result = {'status': 'not_found', 'message': 'This chat has no saved photo matching that device.'}
+        else:
+            try:
+                image = service.read_artifact(job.session_id, job.id, job.artifact)
+            except (KeyError, ValueError):
+                result = {'status': 'unavailable', 'message': 'The saved photo could not be read.'}
+            else:
+                if expose_photo(ModelPhoto(job.id, image, job.artifact.media_type)):
+                    result = {'status': 'ok', 'photo_job_id': job.id, 'alias': job.alias,
+                              'instruction': 'Use the attached image. If you cannot see it, say so.'}
+                else:
+                    result = {'status': 'unavailable', 'message': 'Inspect one saved photo per request.'}
+        return SimpleNamespace(structured_content=result, is_error=False)
 
     def _progress(self, job):
         self.emit('progress', {'message': f'{job.operation} {job.state} on {job.alias}',

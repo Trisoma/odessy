@@ -67,6 +67,7 @@ class ConversationPage extends StatefulWidget {
       this.voice,
       this.draftController,
       this.onOpenModels,
+      this.onOpenVoiceSettings,
       this.commandTarget,
       this.onOpenInspector,
       this.accessMode,
@@ -83,6 +84,7 @@ class ConversationPage extends StatefulWidget {
   final VoiceController? voice;
   final TextEditingController? draftController;
   final VoidCallback? onOpenModels;
+  final VoidCallback? onOpenVoiceSettings;
   final Widget? commandTarget;
   final void Function([InspectorPanel panel])? onOpenInspector;
   @override
@@ -664,7 +666,9 @@ class _ConversationPageState extends State<ConversationPage> {
                                 minWidth: 32, minHeight: 32),
                             tooltip: 'Voice options',
                             onSelected: (action) {
-                              if (action == 'refresh') {
+                              if (action == 'settings') {
+                                widget.onOpenVoiceSettings?.call();
+                              } else if (action == 'refresh') {
                                 unawaited(voice.refresh());
                               } else {
                                 unawaited(voice.command(action));
@@ -674,6 +678,10 @@ class _ConversationPageState extends State<ConversationPage> {
                                   const PopupMenuItem(
                                       value: 'refresh',
                                       child: Text('Check voice availability')),
+                                  if (widget.onOpenVoiceSettings != null)
+                                    const PopupMenuItem(
+                                        value: 'settings',
+                                        child: Text('Open Voice settings')),
                                   if (voice.snapshot?.message.isNotEmpty ==
                                       true)
                                     PopupMenuItem(

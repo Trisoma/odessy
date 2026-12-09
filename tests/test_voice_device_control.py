@@ -20,6 +20,8 @@ from odessy.ssh.identity import SshHost, SshIdentity
 from test_ssh_connections_api import FakeMonitor, identity
 from test_wake_session import Harness, SILENCE, SPEECH, WAKE
 
+PHOTO_QUESTION = 'What is in that photo?'
+
 PHOTO = 'Take a photo with Desk Camera.'
 LEFT = 'Turn Desk Camera left one small step.'
 NOD = 'Desk Camera, nod twice.'
@@ -37,8 +39,11 @@ class DeviceModel:
         self.lookups = []
         self.attempt_retry = False
         self.resolved = None
+        self.photo_reads = []
 
     def propose(self, text, **_):
+        if text == PHOTO_QUESTION:
+            return ToolRequest('device.photo', {})
         alias = next((name for name in ('Shelf Camera', 'Other Camera', 'Missing Camera')
                       if name in text), 'Desk Camera')
         self.lookups.append(alias)
@@ -46,6 +51,11 @@ class DeviceModel:
 
     def respond_to_observation(self, text, observation):
         result = observation.result
+        if observation.request.name == 'device.photo':
+            from odessy.devices.photos import observation_photo
+            photo = observation_photo(observation)
+            self.photo_reads.append((result, photo.image if photo else None))
+            return FinalResponse('Answered the saved photo question.')
         if observation.request.name == 'device.lookup':
             if result.get('status') == 'ok':
                 self.resolved = result['device_id']
@@ -350,7 +360,8 @@ def test_voice_devices(tmp_path, monkeypatch, case):
                 await request(client, 'DELETE', route)
                 conversation = '/v1/conversations/' + cid
                 saved = await request(client, 'GET', conversation)
-                await request(client, 'POST', conversation + '/resume', json={'expected_revision': saved['revision']})
+                reopened = await request(client, 'POST', conversation + '/resume',
+                                         json={'expected_revision': saved['revision']})
                 jobs = (await request(client, 'GET', conversation + '/device-jobs'))['jobs']
                 assert len(fixture.sent) == len(jobs) == 3
                 records = {job['operation']: job for job in jobs}
@@ -359,6 +370,22 @@ def test_voice_devices(tmp_path, monkeypatch, case):
                 assert image.content == fixture_png()
                 assert records['servo.gesture']['result']['completed_repeats'] == 2
                 assert records['servo.move']['result']['pwm_off_confirmed']
+                resumed_route = '/v1/sessions/' + reopened['session_id']
+                await request(client, 'POST', resumed_route + '/turns', json={'text': PHOTO_QUESTION})
+                await finish_turn()
+                assert len(model.photo_reads) == 1
+                result, pixels = model.photo_reads[0]
+                assert result['photo_job_id'] == photo['id'] and pixels == fixture_png()
+                assert len(fixture.sent) == 3
+
+                await request(client, 'DELETE', resumed_route)
+                foreign = await request(client, 'POST', '/v1/sessions', json={'runtime': 'legacy'})
+                foreign_route = '/v1/sessions/' + foreign['id']
+                await request(client, 'POST', foreign_route + '/turns', json={'text': PHOTO_QUESTION})
+                await finish_turn()
+                assert model.photo_reads[1][0]['status'] == 'not_found'
+                assert model.photo_reads[1][1] is None
+                assert len(fixture.sent) == 3
         finally:
             await voice.close()
             fleet.close()

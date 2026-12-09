@@ -4,7 +4,9 @@ import '../../../app/execution_hosts_controller.dart';
 import '../../../app/ssh_connection_controller.dart';
 
 class ExecutionHostsPage extends StatefulWidget {
-  const ExecutionHostsPage({super.key, required this.controller, this.ssh});
+  const ExecutionHostsPage(
+      {super.key, required this.controller, this.ssh, this.onSshConnected});
+  final VoidCallback? onSshConnected;
   final ExecutionHostsController controller;
   final SshConnectionController? ssh;
   @override
@@ -39,8 +41,9 @@ class _ExecutionHostsPageState extends State<ExecutionHostsPage> {
           Text('Connect a computer',
               style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: 8),
-          const Text(
-              'Connect with SSH, then explicitly select it for agent commands. OdessyExecutor LAN remains experimental.'),
+          Text(widget.onSshConnected == null
+              ? 'Connect with SSH, then explicitly select it for agent commands. OdessyExecutor LAN remains experimental.'
+              : 'Enter the SSH address. Choose a name you can use in Chat.'),
           const SizedBox(height: 12),
           if (widget.ssh == null)
             const Card(
@@ -49,7 +52,8 @@ class _ExecutionHostsPageState extends State<ExecutionHostsPage> {
                     child: Text(
                         'SSH setup needs the local Odessy service. Connect the service to inspect your aliases.')))
           else
-            _SshSection(controller: widget.ssh!),
+            _SshSection(
+                controller: widget.ssh!, onConnected: widget.onSshConnected),
           const SizedBox(height: 24),
           const Divider(),
           const SizedBox(height: 12),
@@ -108,7 +112,8 @@ class _ExecutionHostsPageState extends State<ExecutionHostsPage> {
 }
 
 class _SshSection extends StatefulWidget {
-  const _SshSection({required this.controller});
+  const _SshSection({required this.controller, this.onConnected});
+  final VoidCallback? onConnected;
   final SshConnectionController controller;
   @override
   State<_SshSection> createState() => _SshSectionState();
@@ -123,6 +128,8 @@ class _SshSectionState extends State<_SshSection> {
   bool initialized = false;
   SshConnectionApi? inputService;
   String validation = '';
+  bool attempted = false;
+  bool get connectOnly => widget.onConnected != null;
   SshConnectionController get controller => widget.controller;
 
   @override
@@ -146,14 +153,23 @@ class _SshSectionState extends State<_SshSection> {
           : 'Port must be a number between 1 and 65535.');
       return;
     }
-    setState(() => validation = '');
+    setState(() {
+      validation = '';
+      attempted = true;
+    });
     var password = passwordInput.text;
     passwordInput.clear();
     try {
-      await controller.connect(address,
+      final ok = await controller.connect(address,
           port: port,
           password: password,
           displayName: displayNameInput.text.trim());
+      if (mounted && ok && connectOnly) {
+        targetInput.clear();
+        displayNameInput.clear();
+        portInput.clear();
+        widget.onConnected!();
+      }
     } finally {
       password = '';
     }
@@ -177,6 +193,7 @@ class _SshSectionState extends State<_SshSection> {
           portInput.clear();
           passwordInput.clear();
           initialized = false;
+          attempted = false;
           validation = '';
         }
         if (c.api == null) {
@@ -185,7 +202,7 @@ class _SshSectionState extends State<_SshSection> {
                   padding: EdgeInsets.all(16),
                   child: Text('Connect the local Odessy service to use SSH.')));
         }
-        if (!initialized && c.hasTarget) {
+        if (!connectOnly && !initialized && c.hasTarget) {
           initialized = true;
           targetInput.text = '${c.target?['target']?['alias'] ?? ''}';
           final port = c.target?['target']?['port'];
@@ -217,7 +234,7 @@ class _SshSectionState extends State<_SshSection> {
                                 helperText: 'Example: jaimef@10.1.1.2'),
                             onChanged: (_) => _edited(),
                             onSubmitted: (_) => _connect()),
-                        if (c.hardwareAvailable) ...[
+                        if (connectOnly || c.hardwareAvailable) ...[
                           const SizedBox(height: 12),
                           TextField(
                               key: const Key('ssh-display-name'),
@@ -276,9 +293,10 @@ class _SshSectionState extends State<_SshSection> {
                                   key: const Key('ssh-connect'),
                                   onPressed: c.busy ? null : _connect,
                                   icon: const Icon(Icons.link),
-                                  label: Text(
-                                      c.hasTarget ? 'Reconnect' : 'Connect')),
-                              if (c.hasTarget)
+                                  label: Text(!connectOnly && c.hasTarget
+                                      ? 'Reconnect'
+                                      : 'Connect')),
+                              if (!connectOnly && c.hasTarget)
                                 OutlinedButton(
                                     onPressed: c.busy ? null : c.remove,
                                     child: const Text('Disconnect')),
@@ -294,7 +312,9 @@ class _SshSectionState extends State<_SshSection> {
                           const Padding(
                               padding: EdgeInsets.only(top: 12),
                               child: LinearProgressIndicator()),
-                        if (validation.isNotEmpty || c.message.isNotEmpty)
+                        if (validation.isNotEmpty ||
+                            ((!connectOnly || attempted) &&
+                                c.message.isNotEmpty))
                           Padding(
                               padding: const EdgeInsets.only(top: 12),
                               child: Semantics(
@@ -311,14 +331,16 @@ class _SshSectionState extends State<_SshSection> {
                                                   .error
                                               : null)))),
                       ]))),
-          if (c.test != null) _testCard(context, c.test!),
-          if (c.hasTarget) _targetCard(context, c, c.status),
-          if (c.hardwareAvailable &&
+          if ((!connectOnly || attempted) && c.test != null)
+            _testCard(context, c.test!),
+          if (!connectOnly && c.hasTarget) _targetCard(context, c, c.status),
+          if (!connectOnly &&
+              c.hardwareAvailable &&
               (c.hasTarget ||
                   c.hardwareDevices.isNotEmpty ||
                   c.hardwareError.isNotEmpty))
             _hardwareCard(context, c),
-          if (c.hasTarget && c.api is SshExecutionApi)
+          if (!connectOnly && c.hasTarget && c.api is SshExecutionApi)
             Card(
                 child: Padding(
                     padding: const EdgeInsets.all(16),
@@ -358,7 +380,8 @@ class _SshSectionState extends State<_SshSection> {
                           if (c.aliases.isNotEmpty)
                             DropdownButtonFormField<String>(
                                 key: ValueKey('ssh-alias-${c.selected}'),
-                                initialValue: c.aliases.contains(c.selected)
+                                initialValue: (!connectOnly || initialized) &&
+                                        c.aliases.contains(c.selected)
                                     ? c.selected
                                     : null,
                                 decoration: const InputDecoration(
@@ -383,9 +406,9 @@ class _SshSectionState extends State<_SshSection> {
                               onPressed: c.busy ? null : c.refreshAliases,
                               icon: const Icon(Icons.refresh),
                               label: const Text('Refresh aliases')),
-                          if (c.identity != null)
+                          if ((!connectOnly || attempted) && c.identity != null)
                             _identityCard(context, c, c.identity!),
-                          if (c.identity != null)
+                          if ((!connectOnly || attempted) && c.identity != null)
                             SelectableText(
                                 'Connection target: ${c.identity!['alias']}\n'
                                 'Resolved: ${c.identity!['user']}@${c.identity!['endpoint']}\n'
