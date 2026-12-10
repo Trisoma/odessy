@@ -268,12 +268,23 @@ def test_voice_devices(tmp_path, monkeypatch, case):
                 async def approve(approval, yes=True):
                     await request(client, 'POST', route + '/approvals/' + approval['id'], json={'approved': yes})
 
+                async def typed_approval(text):
+                    await typed(text)
+                    turn = app.state.turn_tasks[sid]
+                    try:
+                        # A typed turn prepares context before it can propose the device action.
+                        await until(lambda: c.interactions.pending or turn.done(), timeout=30)
+                    except TimeoutError:
+                        pytest.fail(f'Typed turn stalled before approval: {c.public_snapshot()["events"][-15:]}')
+                    assert c.interactions.pending, c.public_snapshot()['events'][-15:]
+                    approval, = c.interactions.pending
+                    return approval
+
                 if case == 'names':
                     second = await connect(client, 'tester@two.test', 'Other Camera')
                     devices = await enable(client, second)
                     other = next(device for device in devices if device['id'] != desk['id'])
-                    await typed('Take a photo with Other Camera.')
-                    approval, = await until(lambda: c.interactions.pending)
+                    approval = await typed_approval('Take a photo with Other Camera.')
                     assert approval['arguments']['device_id'] == other['id']
                     await approve(approval, False)
                     await finish_turn()
@@ -288,8 +299,7 @@ def test_voice_devices(tmp_path, monkeypatch, case):
                     devices = (await request(client, 'PATCH', alias_route,
                                              json={'alias': 'Shelf Camera'}))['devices']
                     assert next(d for d in devices if d['alias'] == 'Shelf Camera')['id'] == other['id']
-                    await typed('Take a photo with Shelf Camera.')
-                    approval, = await until(lambda: c.interactions.pending)
+                    approval = await typed_approval('Take a photo with Shelf Camera.')
                     assert approval['target_identity']['alias'] == 'Shelf Camera'
                     await approve(approval)
                     await finish_turn()
