@@ -3,7 +3,7 @@
 Nothing here runs unless a caller hands ``RetrievalService`` a backend. With no
 backend, a project keeps exactly its keyword behaviour: no vector row is written and
 ``retrieve`` never touches this module. That is the default because a backend means
-either a model download or a network call, and neither may happen implicitly.
+an explicit choice to enable semantic retrieval.
 
 A backend is a name, a width and a function, so a local model, an embedding endpoint
 and a test double are the same object. The width and the name are both stored with
@@ -27,6 +27,10 @@ except ImportError:  # pragma: no cover - exercised by the fallback test
 RRF_K = 60
 
 
+class EmbeddingUnavailable(Exception):
+    """A desktop-safe fallback reason for an unavailable local encoder."""
+
+
 @dataclass(frozen=True)
 class EmbeddingBackend:
     """A named embedding function that returns unit vectors.
@@ -39,9 +43,16 @@ class EmbeddingBackend:
     dims: int
     embed: Callable[[Sequence[str]], Sequence[Sequence[float]]]
 
-    def __call__(self, texts: Sequence[str]) -> list[list[float]]:
+    embed_query: Callable[[Sequence[str]], Sequence[Sequence[float]]] | None = None
+    check_assets: Callable[[], None] | None = None
+    check_ready: Callable[[], None] | None = None
+
+    def __call__(self, texts: Sequence[str], *, query=False) -> list[list[float]]:
         texts = list(texts)
-        raw_vectors = list(self.embed(texts))
+        if self.check_assets is not None:
+            self.check_assets()
+        encode = self.embed_query if query and self.embed_query is not None else self.embed
+        raw_vectors = list(encode(texts))
         if len(raw_vectors) != len(texts):
             raise ValueError(f'{self.model_id} returned a vector count of {len(raw_vectors)}, '
                              f'expected {len(texts)}')

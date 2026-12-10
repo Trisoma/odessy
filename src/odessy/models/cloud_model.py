@@ -359,8 +359,12 @@ class CloudModel:
 
     def test_connection(self) -> str:
         """One text-only diagnostic exchange; no tools, repair or failover."""
+        return self.complete_text("Say hello briefly.")
+
+    def complete_text(self, prompt: str) -> str:
+        """Submit one plain-text prompt on a dedicated adapter instance."""
         self._diagnostics = ModelTurnDiagnostics()
-        self._messages = [{"role": "user", "content": "Say hello briefly."}]
+        self._messages = [{"role": "user", "content": prompt}]
         self._cache_anchor = None
         self._final_call = True
         self._diagnostic_only = True

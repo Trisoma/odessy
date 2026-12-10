@@ -6,13 +6,16 @@ is trusted on its own.
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
+from pathlib import Path
 
 from .routes import create_registrar as context_registrar
 from .schema import migrate_extensions
 from .service import ContextService
 from ..memory.routes import create_registrar as memory_registrar
 from ..memory.service import MemoryService
+from ..retrieval.local_e5 import LocalE5
 from ..retrieval.routes import create_registrar as retrieval_registrar
 from ..retrieval.service import RetrievalService
 
@@ -38,9 +41,11 @@ def build_wave2_services(*, store, resolve_conversation_owner, resolve_context_w
     with store.connection() as db:
         migrate_extensions(db)
     memory = MemoryService(store)
+    model_directory = os.environ.get('ODESSY_LOCAL_RETRIEVAL_MODEL_DIR', '').strip()
+    embeddings = LocalE5(Path(model_directory)).backend() if model_directory else None
     retrieval = RetrievalService(store, project_workspace=resolve_project_workspace,
                                  read_file=read_context_file,
-                                 session_conversation=session_conversation)
+                                 session_conversation=session_conversation, embeddings=embeddings)
     context = ContextService(store, memory=memory, retrieval=retrieval,
                              resolve_owner=resolve_conversation_owner,
                              resolve_workspace=resolve_context_workspace,

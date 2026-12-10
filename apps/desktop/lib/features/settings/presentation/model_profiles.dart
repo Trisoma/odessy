@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../../app/session_controller.dart';
 import '../controllers/model_profiles_controller.dart';
 
@@ -38,7 +39,10 @@ class _ModelProfilesState extends State<ModelProfiles> {
     widget.onDialogChange?.call(true);
     try {
       await showDialog<void>(
-          context: context, barrierDismissible: false, builder: (_) => dialog);
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => dialog,
+      );
     } finally {
       widget.onDialogChange?.call(false);
     }
@@ -58,75 +62,98 @@ class _ModelProfilesState extends State<ModelProfiles> {
         !identical(version, original.document)) {
       return;
     }
-    await _open(_CreateProfileDialog(
-        controller: controller, providers: providers, version: version));
+    await _open(
+      _CreateProfileDialog(
+        controller: controller,
+        providers: providers,
+        version: version,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-      listenable: controller,
-      builder: (context, _) {
-        final c = controller;
-        final profiles = c.document?['profiles'] as List? ?? const [];
-        return Card(
+        listenable: controller,
+        builder: (context, _) {
+          final c = controller;
+          final profiles = c.document?['profiles'] as List? ?? const [];
+          return Card(
             child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text('Saved model profiles',
-                          style: Theme.of(context).textTheme.titleMedium),
-                      const Text(
-                          'Manage cloud or Ollama model profiles. Changes apply to new sessions; credentials are configured outside this screen.'),
-                      if (!c.available)
-                        const Text(
-                            'Model profile editing is unavailable for this connection.'),
-                      if (c.loading || c.saving)
-                        const LinearProgressIndicator(
-                            semanticsLabel: 'Loading model profiles'),
-                      if (c.error != null) Text(c.error!),
-                      Align(
-                          alignment: Alignment.centerLeft,
-                          child: OutlinedButton.icon(
-                              onPressed: c.available && !c.loading && !c.saving
-                                  ? c.refresh
-                                  : null,
-                              icon: const Icon(Icons.refresh),
-                              label: const Text('Refresh profiles'))),
-                      Align(
-                          alignment: Alignment.centerLeft,
-                          child: OutlinedButton.icon(
-                              onPressed: c.canManage &&
-                                      c.document != null &&
-                                      !c.loading &&
-                                      !c.saving &&
-                                      !catalogLoading
-                                  ? _create
-                                  : null,
-                              icon: const Icon(Icons.add),
-                              label: const Text('Add model profile'))),
-                      if (c.document != null && profiles.isEmpty)
-                        const Text(
-                            'No editable model profiles are configured.'),
-                      for (final value in profiles)
-                        ListTile(
-                            title: Text(value['name'] as String),
-                            subtitle:
-                                Text('${value['adapter']} · ${value['model']}'),
-                            trailing: const Icon(Icons.edit_outlined),
-                            onTap: c.saving || c.loading
-                                ? null
-                                : () => _open(_ProfileDialog(
-                                    controller: c,
-                                    profile: value as Map,
-                                    version: c.document!))),
-                    ])));
-      });
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Saved model profiles',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const Text(
+                    'Manage cloud or Ollama model profiles. Changes apply to new sessions; credentials are configured outside this screen.',
+                  ),
+                  if (!c.available)
+                    const Text(
+                      'Model profile editing is unavailable for this connection.',
+                    ),
+                  if (c.loading || c.saving)
+                    const LinearProgressIndicator(
+                      semanticsLabel: 'Loading model profiles',
+                    ),
+                  if (c.error != null) Text(c.error!),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: c.available && !c.loading && !c.saving
+                          ? c.refresh
+                          : null,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Refresh profiles'),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: c.canManage &&
+                              c.document != null &&
+                              !c.loading &&
+                              !c.saving &&
+                              !catalogLoading
+                          ? _create
+                          : null,
+                      icon: const Icon(Icons.add),
+                      label: const Text('Add model profile'),
+                    ),
+                  ),
+                  if (c.document != null && profiles.isEmpty)
+                    const Text('No editable model profiles are configured.'),
+                  for (final value in profiles)
+                    ListTile(
+                      title: Text(value['name'] as String),
+                      subtitle: Text('${value['adapter']} · ${value['model']}'),
+                      trailing: const Icon(Icons.edit_outlined),
+                      onTap: c.saving || c.loading
+                          ? null
+                          : () => _open(
+                                _ProfileDialog(
+                                  controller: c,
+                                  profile: value as Map,
+                                  version: c.document!,
+                                ),
+                              ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
 }
 
 class _ProfileDialog extends StatefulWidget {
-  const _ProfileDialog(
-      {required this.controller, required this.profile, required this.version});
+  const _ProfileDialog({
+    required this.controller,
+    required this.profile,
+    required this.version,
+  });
   final ModelProfilesController controller;
   final Map profile;
   final Map<String, dynamic> version;
@@ -136,14 +163,17 @@ class _ProfileDialog extends StatefulWidget {
 
 class _ProfileDialogState extends State<_ProfileDialog> {
   late final TextEditingController model, endpoint;
+  late bool modelWrittenCompaction;
   bool pending = false;
   String? error;
   @override
   void initState() {
     super.initState();
+    modelWrittenCompaction = widget.profile['model_written_compaction'] == true;
     model = TextEditingController(text: widget.profile['model'] as String);
-    endpoint =
-        TextEditingController(text: widget.profile['endpoint'] as String);
+    endpoint = TextEditingController(
+      text: widget.profile['endpoint'] as String,
+    );
   }
 
   @override
@@ -158,8 +188,16 @@ class _ProfileDialogState extends State<_ProfileDialog> {
       pending = true;
       error = null;
     });
-    final ok = await widget.controller.save(widget.profile['name'] as String,
-        model.text, endpoint.text, widget.version);
+    final ok = await widget.controller.save(
+      widget.profile['name'] as String,
+      model.text,
+      endpoint.text,
+      widget.version,
+      modelWrittenCompaction:
+          widget.profile.containsKey('model_written_compaction')
+              ? modelWrittenCompaction
+              : null,
+    );
     if (!mounted) return;
     if (ok) {
       Navigator.of(context).pop();
@@ -174,26 +212,33 @@ class _ProfileDialogState extends State<_ProfileDialog> {
 
   Future<void> remove() async {
     final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-                title: const Text('Delete model profile?'),
-                content: Text(
-                    'Delete ${widget.profile['name']} from saved configuration? Existing sessions keep their current configuration.'),
-                actions: [
-                  TextButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      child: const Text('Cancel')),
-                  FilledButton(
-                      onPressed: () => Navigator.pop(context, true),
-                      child: const Text('Delete profile'))
-                ]));
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete model profile?'),
+        content: Text(
+          'Delete ${widget.profile['name']} from saved configuration? Existing sessions keep their current configuration.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete profile'),
+          ),
+        ],
+      ),
+    );
     if (!mounted || confirmed != true) return;
     setState(() {
       pending = true;
       error = null;
     });
-    final ok = await widget.controller
-        .remove(widget.profile['name'] as String, widget.version);
+    final ok = await widget.controller.remove(
+      widget.profile['name'] as String,
+      widget.version,
+    );
     if (!mounted) return;
     if (ok) {
       Navigator.of(context).pop();
@@ -224,13 +269,15 @@ class _ProfileDialogState extends State<_ProfileDialog> {
       return;
     }
     final result = await showDialog<bool>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => _ProviderSwitchDialog(
-            controller: widget.controller,
-            profile: widget.profile,
-            version: widget.version,
-            providers: providers));
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _ProviderSwitchDialog(
+        controller: widget.controller,
+        profile: widget.profile,
+        version: widget.version,
+        providers: providers,
+      ),
+    );
     if (!mounted) return;
     if (result == true) {
       Navigator.of(context).pop();
@@ -248,8 +295,10 @@ class _ProfileDialogState extends State<_ProfileDialog> {
     setState(() {
       pending = true;
     });
-    final pricing = await widget.controller
-        .pricing(widget.profile['name'] as String, widget.version);
+    final pricing = await widget.controller.pricing(
+      widget.profile['name'] as String,
+      widget.version,
+    );
     if (!mounted) return;
     setState(() {
       pending = false;
@@ -262,13 +311,15 @@ class _ProfileDialogState extends State<_ProfileDialog> {
       return;
     }
     final result = await showDialog<bool>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => _PricingDialog(
-            controller: widget.controller,
-            profile: widget.profile,
-            version: widget.version,
-            pricing: pricing['pricing'] as Map?));
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _PricingDialog(
+        controller: widget.controller,
+        profile: widget.profile,
+        version: widget.version,
+        pricing: pricing['pricing'] as Map?,
+      ),
+    );
     if (!mounted) return;
     if (result == true) {
       Navigator.of(context).pop();
@@ -284,28 +335,36 @@ class _ProfileDialogState extends State<_ProfileDialog> {
 
   Future<void> editLimits() async {
     setState(() => pending = true);
-    final limits = await widget.controller
-        .limits(widget.profile['name'] as String, widget.version);
+    final limits = await widget.controller.limits(
+      widget.profile['name'] as String,
+      widget.version,
+    );
     if (!mounted) return;
     setState(() => pending = false);
     if (limits == null) {
-      setState(() => error =
-          'Model limits are unavailable or changed. Close and refresh before retrying.');
+      setState(
+        () => error =
+            'Model limits are unavailable or changed. Close and refresh before retrying.',
+      );
       return;
     }
     final result = await showDialog<bool>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => _LimitsDialog(
-            controller: widget.controller,
-            profile: widget.profile,
-            version: widget.version,
-            limits: limits));
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _LimitsDialog(
+        controller: widget.controller,
+        profile: widget.profile,
+        version: widget.version,
+        limits: limits,
+      ),
+    );
     if (!mounted) return;
     if (result == true) Navigator.of(context).pop();
     if (result == false) {
-      setState(() =>
-          error = 'Save was not confirmed. Close and refresh before retrying.');
+      setState(
+        () => error =
+            'Save was not confirmed. Close and refresh before retrying.',
+      );
     }
   }
 
@@ -313,8 +372,10 @@ class _ProfileDialogState extends State<_ProfileDialog> {
     setState(() {
       pending = true;
     });
-    final reference = await widget.controller
-        .credentialReference(widget.profile['name'] as String, widget.version);
+    final reference = await widget.controller.credentialReference(
+      widget.profile['name'] as String,
+      widget.version,
+    );
     if (!mounted) return;
     setState(() {
       pending = false;
@@ -327,13 +388,15 @@ class _ProfileDialogState extends State<_ProfileDialog> {
       return;
     }
     final result = await showDialog<bool>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => _CredentialReferenceDialog(
-            controller: widget.controller,
-            profile: widget.profile,
-            version: widget.version,
-            reference: reference));
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _CredentialReferenceDialog(
+        controller: widget.controller,
+        profile: widget.profile,
+        version: widget.version,
+        reference: reference,
+      ),
+    );
     if (!mounted) return;
     if (result == true) {
       Navigator.of(context).pop();
@@ -349,66 +412,97 @@ class _ProfileDialogState extends State<_ProfileDialog> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-      canPop: !pending,
-      child: AlertDialog(
+        canPop: !pending,
+        child: AlertDialog(
           title: Text('Edit ${widget.profile['name']}'),
           content: SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Text(
-                'Leave a field empty to use its configured default. The endpoint must be an HTTP or HTTPS URL without credentials or query parameters.'),
-            TextField(
-                controller: model,
-                enabled: !pending && error == null,
-                maxLength: 4096,
-                decoration: const InputDecoration(labelText: 'Model name')),
-            TextField(
-                controller: endpoint,
-                enabled: !pending && error == null,
-                maxLength: 4096,
-                decoration:
-                    const InputDecoration(labelText: 'Service endpoint')),
-            if (error != null) Text(error!),
-          ])),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Leave a field empty to use its configured default. The endpoint must be an HTTP or HTTPS URL without credentials or query parameters.',
+                ),
+                TextField(
+                  controller: model,
+                  enabled: !pending && error == null,
+                  maxLength: 4096,
+                  decoration: const InputDecoration(labelText: 'Model name'),
+                ),
+                TextField(
+                  controller: endpoint,
+                  enabled: !pending && error == null,
+                  maxLength: 4096,
+                  decoration:
+                      const InputDecoration(labelText: 'Service endpoint'),
+                ),
+                if (widget.profile.containsKey('model_written_compaction'))
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: modelWrittenCompaction,
+                    onChanged: pending || error != null
+                        ? null
+                        : (value) {
+                            setState(() => modelWrittenCompaction = value);
+                          },
+                    title: const Text('Model-written compaction'),
+                    subtitle: const Text(
+                      'In Custom chats, Odessy may send older chat text to this model’s provider to summarize it. Changing the model or endpoint resets this option.',
+                    ),
+                  ),
+                if (error != null) Text(error!),
+              ],
+            ),
+          ),
           actions: [
             if (widget.controller.canSetLimits)
               TextButton(
-                  onPressed: pending || error != null ? null : editLimits,
-                  child: const Text('Request limits…')),
+                onPressed: pending || error != null ? null : editLimits,
+                child: const Text('Request limits…'),
+              ),
             if (widget.profile['adapter'] == 'cloud' &&
                 widget.controller.canReferenceCredentials)
               TextButton(
-                  onPressed:
-                      pending || error != null ? null : editCredentialReference,
-                  child: const Text('Credential reference…')),
+                onPressed:
+                    pending || error != null ? null : editCredentialReference,
+                child: const Text('Credential reference…'),
+              ),
             if (widget.profile['adapter'] == 'cloud' &&
                 widget.controller.canPrice)
               TextButton(
-                  onPressed: pending || error != null ? null : editPricing,
-                  child: const Text('Pricing…')),
+                onPressed: pending || error != null ? null : editPricing,
+                child: const Text('Pricing…'),
+              ),
             if (widget.profile['adapter'] == 'cloud' &&
                 widget.controller.canSwitch)
               TextButton(
-                  onPressed: pending || error != null ? null : switchProvider,
-                  child: const Text('Change provider…')),
+                onPressed: pending || error != null ? null : switchProvider,
+                child: const Text('Change provider…'),
+              ),
             if (widget.controller.canManage)
               TextButton(
-                  onPressed: pending || error != null ? null : remove,
-                  child: const Text('Delete…')),
+                onPressed: pending || error != null ? null : remove,
+                child: const Text('Delete…'),
+              ),
             TextButton(
-                onPressed: pending ? null : () => Navigator.of(context).pop(),
-                child: const Text('Cancel')),
+              onPressed: pending ? null : () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
             FilledButton(
-                onPressed: pending || error != null ? null : save,
-                child: Text(pending ? 'Saving…' : 'Save'))
-          ]));
+              onPressed: pending || error != null ? null : save,
+              child: Text(pending ? 'Saving…' : 'Save'),
+            ),
+          ],
+        ),
+      );
 }
 
 class _LimitsDialog extends StatefulWidget {
-  const _LimitsDialog(
-      {required this.controller,
-      required this.profile,
-      required this.version,
-      required this.limits});
+  const _LimitsDialog({
+    required this.controller,
+    required this.profile,
+    required this.version,
+    required this.limits,
+  });
   final ModelProfilesController controller;
   final Map profile;
   final Map<String, dynamic> version, limits;
@@ -443,8 +537,10 @@ class _LimitsDialogState extends State<_LimitsDialog> {
         maximum == null ||
         maximum < 1 ||
         maximum > 1000000) {
-      setState(() => error =
-          'Enter a timeout from 1 to 3600 seconds and an output limit from 1 to 1000000 tokens.');
+      setState(
+        () => error =
+            'Enter a timeout from 1 to 3600 seconds and an output limit from 1 to 1000000 tokens.',
+      );
       return;
     }
     setState(() {
@@ -452,50 +548,66 @@ class _LimitsDialogState extends State<_LimitsDialog> {
       error = null;
     });
     final result = await widget.controller.saveLimits(
-        widget.profile['name'] as String, seconds, maximum, widget.version);
+      widget.profile['name'] as String,
+      seconds,
+      maximum,
+      widget.version,
+    );
     if (mounted) Navigator.of(context).pop(result);
   }
 
   @override
   Widget build(BuildContext context) => PopScope(
-      canPop: !pending,
-      child: AlertDialog(
-        title: const Text('Model request limits'),
-        content: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Text(
-              'Changes apply to new sessions. Saving closes the profile editor and discards its other unsaved edits.'),
-          TextField(
-              controller: timeout,
-              enabled: !pending,
-              keyboardType: TextInputType.number,
-              decoration:
-                  const InputDecoration(labelText: 'Timeout (seconds)')),
-          TextField(
-              controller: tokens,
-              enabled: !pending,
-              keyboardType: TextInputType.number,
-              decoration:
-                  const InputDecoration(labelText: 'Maximum output tokens')),
-          if (error != null) Text(error!),
-        ])),
-        actions: [
-          TextButton(
+        canPop: !pending,
+        child: AlertDialog(
+          title: const Text('Model request limits'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Changes apply to new sessions. Saving closes the profile editor and discards its other unsaved edits.',
+                ),
+                TextField(
+                  controller: timeout,
+                  enabled: !pending,
+                  keyboardType: TextInputType.number,
+                  decoration:
+                      const InputDecoration(labelText: 'Timeout (seconds)'),
+                ),
+                TextField(
+                  controller: tokens,
+                  enabled: !pending,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Maximum output tokens',
+                  ),
+                ),
+                if (error != null) Text(error!),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
               onPressed: pending ? null : () => Navigator.pop(context),
-              child: const Text('Cancel')),
-          FilledButton(
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
               onPressed: pending ? null : save,
-              child: const Text('Save limits'))
-        ],
-      ));
+              child: const Text('Save limits'),
+            ),
+          ],
+        ),
+      );
 }
 
 class _CredentialReferenceDialog extends StatefulWidget {
-  const _CredentialReferenceDialog(
-      {required this.controller,
-      required this.profile,
-      required this.version,
-      required this.reference});
+  const _CredentialReferenceDialog({
+    required this.controller,
+    required this.profile,
+    required this.version,
+    required this.reference,
+  });
   final ModelProfilesController controller;
   final Map profile;
   final Map<String, dynamic> version, reference;
@@ -513,7 +625,8 @@ class _CredentialReferenceDialogState
   void initState() {
     super.initState();
     name = TextEditingController(
-        text: widget.reference['credential_env'] as String);
+      text: widget.reference['credential_env'] as String,
+    );
   }
 
   @override
@@ -528,8 +641,10 @@ class _CredentialReferenceDialogState
         (!RegExp(r'^[A-Z][A-Z0-9_]{0,110}_(API_KEY|ACCESS_TOKEN)$')
                 .hasMatch(value) ||
             (value.startsWith('ODESSY_') && value != 'ODESSY_CLOUD_API_KEY'))) {
-      setState(() => error =
-          'Enter an uppercase variable ending in _API_KEY or _ACCESS_TOKEN. Internal ODESSY names are reserved.');
+      setState(
+        () => error =
+            'Enter an uppercase variable ending in _API_KEY or _ACCESS_TOKEN. Internal ODESSY names are reserved.',
+      );
       return;
     }
     setState(() {
@@ -537,7 +652,10 @@ class _CredentialReferenceDialogState
       error = null;
     });
     final ok = await widget.controller.saveCredentialReference(
-        widget.profile['name'] as String, value, widget.version);
+      widget.profile['name'] as String,
+      value,
+      widget.version,
+    );
     if (!mounted) return;
     if (ok) {
       Navigator.of(context).pop(true);
@@ -553,43 +671,57 @@ class _CredentialReferenceDialogState
 
   @override
   Widget build(BuildContext context) => PopScope(
-      canPop: !pending,
-      child: AlertDialog(
+        canPop: !pending,
+        child: AlertDialog(
           title: const Text('Credential reference'),
           content: SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Text(
-                'Enter an environment variable name only. Do not paste the credential value. The service does not display or store the secret here.'),
-            Text(
-                'Provider default: ${widget.reference['default_credential_env']}'),
-            const Text(
-                'Leave empty to use the provider default. Set the actual credential separately in the service environment; a service restart may be needed. Changes apply to new sessions.'),
-            TextField(
-                controller: name,
-                enabled: !pending && !failed,
-                maxLength: 128,
-                decoration: const InputDecoration(
-                    labelText: 'Credential environment variable')),
-            if (error != null) Text(error!),
-          ])),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Enter an environment variable name only. Do not paste the credential value. The service does not display or store the secret here.',
+                ),
+                Text(
+                  'Provider default: ${widget.reference['default_credential_env']}',
+                ),
+                const Text(
+                  'Leave empty to use the provider default. Set the actual credential separately in the service environment; a service restart may be needed. Changes apply to new sessions.',
+                ),
+                TextField(
+                  controller: name,
+                  enabled: !pending && !failed,
+                  maxLength: 128,
+                  decoration: const InputDecoration(
+                    labelText: 'Credential environment variable',
+                  ),
+                ),
+                if (error != null) Text(error!),
+              ],
+            ),
+          ),
           actions: [
             TextButton(
-                onPressed: pending
-                    ? null
-                    : () => Navigator.of(context).pop(failed ? false : null),
-                child: const Text('Cancel')),
+              onPressed: pending
+                  ? null
+                  : () => Navigator.of(context).pop(failed ? false : null),
+              child: const Text('Cancel'),
+            ),
             FilledButton(
-                onPressed: pending || failed ? null : save,
-                child: Text(pending ? 'Saving…' : 'Save reference'))
-          ]));
+              onPressed: pending || failed ? null : save,
+              child: Text(pending ? 'Saving…' : 'Save reference'),
+            ),
+          ],
+        ),
+      );
 }
 
 class _PricingDialog extends StatefulWidget {
-  const _PricingDialog(
-      {required this.controller,
-      required this.profile,
-      required this.version,
-      required this.pricing});
+  const _PricingDialog({
+    required this.controller,
+    required this.profile,
+    required this.version,
+    required this.pricing,
+  });
   final ModelProfilesController controller;
   final Map profile;
   final Map<String, dynamic> version;
@@ -627,26 +759,33 @@ class _PricingDialogState extends State<_PricingDialog> {
       final i = double.tryParse(input.text.trim()),
           c = double.tryParse(cached.text.trim()),
           o = double.tryParse(output.text.trim());
-      if ([i, c, o].any((value) =>
-              value == null || !value.isFinite || value < 0 || value > 1e12) ||
+      if ([i, c, o].any(
+            (value) =>
+                value == null || !value.isFinite || value < 0 || value > 1e12,
+          ) ||
           !RegExp(r'^[A-Z]{3,8}$').hasMatch(currency.text.trim())) {
-        setState(() => error =
-            'Enter nonnegative finite prices and a 3–8 letter uppercase currency.');
+        setState(
+          () => error =
+              'Enter nonnegative finite prices and a 3–8 letter uppercase currency.',
+        );
         return;
       }
       pricing = {
         'input': i,
         'cached_input': c,
         'output': o,
-        'currency': currency.text.trim()
+        'currency': currency.text.trim(),
       };
     }
     setState(() {
       pending = true;
       error = null;
     });
-    final ok = await widget.controller
-        .savePricing(widget.profile['name'] as String, pricing, widget.version);
+    final ok = await widget.controller.savePricing(
+      widget.profile['name'] as String,
+      pricing,
+      widget.version,
+    );
     if (!mounted) return;
     if (ok) {
       Navigator.of(context).pop(true);
@@ -662,69 +801,87 @@ class _PricingDialogState extends State<_PricingDialog> {
 
   Future<void> clear() async {
     final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-                title: const Text('Clear profile pricing?'),
-                content: const Text(
-                    'Future estimates for this profile will be unknown until prices are configured. A cost budget may prevent calls when prices are unknown.'),
-                actions: [
-                  TextButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      child: const Text('Cancel')),
-                  FilledButton(
-                      onPressed: () => Navigator.pop(context, true),
-                      child: const Text('Clear pricing'))
-                ]));
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Clear profile pricing?'),
+        content: const Text(
+          'Future estimates for this profile will be unknown until prices are configured. A cost budget may prevent calls when prices are unknown.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Clear pricing'),
+          ),
+        ],
+      ),
+    );
     if (mounted && confirmed == true) await save(clear: true);
   }
 
   @override
   Widget build(BuildContext context) => PopScope(
-      canPop: !pending,
-      child: AlertDialog(
+        canPop: !pending,
+        child: AlertDialog(
           title: const Text('Profile pricing'),
           content: SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Text(
-                'Enter your own prices per million tokens. Estimates are not bills. Restart the local service before using changed prices; existing sessions retain their configuration.'),
-            const Text(
-                'All configured prices in the service must use the same currency.'),
-            if (widget.pricing == null)
-              const Text('No profile prices are configured.'),
-            for (final field in [
-              (input, 'Input price'),
-              (cached, 'Cached input price'),
-              (output, 'Output price'),
-              (currency, 'Currency')
-            ])
-              TextField(
-                  controller: field.$1,
-                  enabled: !pending && !failed,
-                  decoration: InputDecoration(labelText: field.$2)),
-            if (error != null) Text(error!),
-          ])),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Enter your own prices per million tokens. Estimates are not bills. Restart the local service before using changed prices; existing sessions retain their configuration.',
+                ),
+                const Text(
+                  'All configured prices in the service must use the same currency.',
+                ),
+                if (widget.pricing == null)
+                  const Text('No profile prices are configured.'),
+                for (final field in [
+                  (input, 'Input price'),
+                  (cached, 'Cached input price'),
+                  (output, 'Output price'),
+                  (currency, 'Currency'),
+                ])
+                  TextField(
+                    controller: field.$1,
+                    enabled: !pending && !failed,
+                    decoration: InputDecoration(labelText: field.$2),
+                  ),
+                if (error != null) Text(error!),
+              ],
+            ),
+          ),
           actions: [
             if (widget.pricing != null)
               TextButton(
-                  onPressed: pending || failed ? null : clear,
-                  child: const Text('Clear…')),
+                onPressed: pending || failed ? null : clear,
+                child: const Text('Clear…'),
+              ),
             TextButton(
-                onPressed: pending
-                    ? null
-                    : () => Navigator.of(context).pop(failed ? false : null),
-                child: const Text('Cancel')),
+              onPressed: pending
+                  ? null
+                  : () => Navigator.of(context).pop(failed ? false : null),
+              child: const Text('Cancel'),
+            ),
             FilledButton(
-                onPressed: pending || failed ? null : save,
-                child: Text(pending ? 'Saving…' : 'Save prices'))
-          ]));
+              onPressed: pending || failed ? null : save,
+              child: Text(pending ? 'Saving…' : 'Save prices'),
+            ),
+          ],
+        ),
+      );
 }
 
 class _ProviderSwitchDialog extends StatefulWidget {
-  const _ProviderSwitchDialog(
-      {required this.controller,
-      required this.profile,
-      required this.version,
-      required this.providers});
+  const _ProviderSwitchDialog({
+    required this.controller,
+    required this.profile,
+    required this.version,
+    required this.providers,
+  });
   final ModelProfilesController controller;
   final Map profile;
   final Map<String, dynamic> version;
@@ -759,11 +916,12 @@ class _ProviderSwitchDialogState extends State<_ProviderSwitchDialog> {
       error = null;
     });
     final ok = await widget.controller.switchProvider(
-        widget.profile['name'] as String,
-        provider!,
-        model.text,
-        endpoint.text,
-        widget.version);
+      widget.profile['name'] as String,
+      provider!,
+      model.text,
+      endpoint.text,
+      widget.version,
+    );
     if (!mounted) return;
     if (ok) {
       Navigator.of(context).pop(true);
@@ -787,65 +945,83 @@ class _ProviderSwitchDialogState extends State<_ProviderSwitchDialog> {
     final selected =
         choices.where((item) => item['name'] == provider).firstOrNull;
     return PopScope(
-        canPop: !pending,
-        child: AlertDialog(
-            title: const Text('Change cloud provider'),
-            content: SingleChildScrollView(
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
+      canPop: !pending,
+      child: AlertDialog(
+        title: const Text('Change cloud provider'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
               const Text(
-                  'Changing provider replaces the old model and endpoint and clears its price settings. Unsaved edits in the previous form are discarded. Changes apply to new sessions.'),
+                'Changing provider replaces the old model and endpoint and clears its price settings. Unsaved edits in the previous form are discarded. Changes apply to new sessions.',
+              ),
               const Text(
-                  'The service uses the new provider credential environment variable. Profiles with custom credential references cannot be switched here.'),
+                'The service uses the new provider credential environment variable. Profiles with custom credential references cannot be switched here.',
+              ),
               DropdownButtonFormField<String>(
-                  initialValue: provider,
-                  decoration: const InputDecoration(labelText: 'New provider'),
-                  items: [
-                    for (final item in choices)
-                      DropdownMenuItem(
-                          value: item['name'] as String,
-                          child: Text(item['name'] as String))
-                  ],
-                  onChanged: pending || failed
-                      ? null
-                      : (value) => setState(() {
-                            provider = value;
-                            error = null;
-                          })),
+                initialValue: provider,
+                decoration: const InputDecoration(labelText: 'New provider'),
+                items: [
+                  for (final item in choices)
+                    DropdownMenuItem(
+                      value: item['name'] as String,
+                      child: Text(item['name'] as String),
+                    ),
+                ],
+                onChanged: pending || failed
+                    ? null
+                    : (value) => setState(() {
+                          provider = value;
+                          error = null;
+                        }),
+              ),
               if (selected != null)
                 Text(
-                    'Service credential environment variable: ${selected['credential_env']}'),
+                  'Service credential environment variable: ${selected['credential_env']}',
+                ),
               TextField(
-                  controller: model,
-                  enabled: !pending && !failed,
-                  maxLength: 4096,
-                  decoration: const InputDecoration(
-                      labelText: 'New model name (optional)')),
+                controller: model,
+                enabled: !pending && !failed,
+                maxLength: 4096,
+                decoration: const InputDecoration(
+                  labelText: 'New model name (optional)',
+                ),
+              ),
               TextField(
-                  controller: endpoint,
-                  enabled: !pending && !failed,
-                  maxLength: 4096,
-                  decoration: const InputDecoration(
-                      labelText: 'New service endpoint (optional)')),
+                controller: endpoint,
+                enabled: !pending && !failed,
+                maxLength: 4096,
+                decoration: const InputDecoration(
+                  labelText: 'New service endpoint (optional)',
+                ),
+              ),
               if (error != null) Text(error!),
-            ])),
-            actions: [
-              TextButton(
-                  onPressed: pending
-                      ? null
-                      : () => Navigator.of(context).pop(failed ? false : null),
-                  child: const Text('Cancel')),
-              FilledButton(
-                  onPressed: pending || failed ? null : save,
-                  child: Text(pending ? 'Changing…' : 'Change provider'))
-            ]));
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: pending
+                ? null
+                : () => Navigator.of(context).pop(failed ? false : null),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: pending || failed ? null : save,
+            child: Text(pending ? 'Changing…' : 'Change provider'),
+          ),
+        ],
+      ),
+    );
   }
 }
 
 class _CreateProfileDialog extends StatefulWidget {
-  const _CreateProfileDialog(
-      {required this.controller,
-      required this.providers,
-      required this.version});
+  const _CreateProfileDialog({
+    required this.controller,
+    required this.providers,
+    required this.version,
+  });
   final ModelProfilesController controller;
   final List<Map<String, dynamic>> providers;
   final Map<String, dynamic> version;
@@ -881,16 +1057,20 @@ class _CreateProfileDialogState extends State<_CreateProfileDialog> {
     final profileName = name.text.trim();
     if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$').hasMatch(profileName) ||
         const {'current', 'auto', 'local'}.contains(profileName)) {
-      setState(() => error =
-          'Use 1–64 letters, digits, dots, dashes or underscores; built-in names are reserved.');
+      setState(
+        () => error =
+            'Use 1–64 letters, digits, dots, dashes or underscores; built-in names are reserved.',
+      );
       return;
     }
     if (adapter == 'cloud' &&
         (provider == null ||
             (provider == 'custom' &&
                 (model.text.trim().isEmpty || endpoint.text.trim().isEmpty)))) {
-      setState(() => error =
-          'Select a provider. Custom providers require a model and endpoint.');
+      setState(
+        () => error =
+            'Select a provider. Custom providers require a model and endpoint.',
+      );
       return;
     }
     setState(() {
@@ -898,12 +1078,13 @@ class _CreateProfileDialogState extends State<_CreateProfileDialog> {
       error = null;
     });
     final ok = await widget.controller.create(
-        profileName,
-        adapter,
-        adapter == 'cloud' ? provider! : '',
-        model.text,
-        endpoint.text,
-        widget.version);
+      profileName,
+      adapter,
+      adapter == 'cloud' ? provider! : '',
+      model.text,
+      endpoint.text,
+      widget.version,
+    );
     if (!mounted) return;
     if (ok) {
       Navigator.of(context).pop();
@@ -920,76 +1101,93 @@ class _CreateProfileDialogState extends State<_CreateProfileDialog> {
     final providerInfo =
         widget.providers.where((item) => item['name'] == provider).firstOrNull;
     return PopScope(
-        canPop: !pending,
-        child: AlertDialog(
-            title: const Text('Add model profile'),
-            content: SingleChildScrollView(
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
+      canPop: !pending,
+      child: AlertDialog(
+        title: const Text('Add model profile'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
               const Text(
-                  'The profile is available to new sessions. Cloud credentials must already be available to the service.'),
+                'The profile is available to new sessions. Cloud credentials must already be available to the service.',
+              ),
               TextField(
-                  controller: name,
-                  enabled: !pending,
-                  maxLength: 64,
-                  decoration: const InputDecoration(labelText: 'Profile name')),
+                controller: name,
+                enabled: !pending,
+                maxLength: 64,
+                decoration: const InputDecoration(labelText: 'Profile name'),
+              ),
               DropdownButtonFormField<String>(
-                  initialValue: adapter,
-                  decoration: const InputDecoration(labelText: 'Adapter'),
-                  items: const [
-                    DropdownMenuItem(value: 'ollama', child: Text('Ollama')),
-                    DropdownMenuItem(value: 'cloud', child: Text('Cloud'))
+                initialValue: adapter,
+                decoration: const InputDecoration(labelText: 'Adapter'),
+                items: const [
+                  DropdownMenuItem(value: 'ollama', child: Text('Ollama')),
+                  DropdownMenuItem(value: 'cloud', child: Text('Cloud')),
+                ],
+                onChanged: pending
+                    ? null
+                    : (value) => setState(() {
+                          adapter = value!;
+                          error = null;
+                        }),
+              ),
+              if (adapter == 'cloud') ...[
+                DropdownButtonFormField<String>(
+                  initialValue: provider,
+                  decoration: const InputDecoration(labelText: 'Provider'),
+                  items: [
+                    for (final item in widget.providers)
+                      DropdownMenuItem(
+                        value: item['name'] as String,
+                        child: Text(item['name'] as String),
+                      ),
                   ],
                   onChanged: pending
                       ? null
                       : (value) => setState(() {
-                            adapter = value!;
+                            provider = value;
                             error = null;
-                          })),
-              if (adapter == 'cloud') ...[
-                DropdownButtonFormField<String>(
-                    initialValue: provider,
-                    decoration: const InputDecoration(labelText: 'Provider'),
-                    items: [
-                      for (final item in widget.providers)
-                        DropdownMenuItem(
-                            value: item['name'] as String,
-                            child: Text(item['name'] as String))
-                    ],
-                    onChanged: pending
-                        ? null
-                        : (value) => setState(() {
-                              provider = value;
-                              error = null;
-                            })),
+                          }),
+                ),
                 if (providerInfo != null)
                   Text(
-                      'Service credential environment variable: ${providerInfo['credential_env']}'),
+                    'Service credential environment variable: ${providerInfo['credential_env']}',
+                  ),
               ],
               TextField(
-                  controller: model,
-                  enabled: !pending,
-                  maxLength: 4096,
-                  decoration: const InputDecoration(
-                      labelText: 'Model name (optional)')),
+                controller: model,
+                enabled: !pending,
+                maxLength: 4096,
+                decoration: const InputDecoration(
+                  labelText: 'Model name (optional)',
+                ),
+              ),
               TextField(
-                  controller: endpoint,
-                  enabled: !pending,
-                  maxLength: 4096,
-                  decoration: const InputDecoration(
-                      labelText: 'Service endpoint (optional)')),
+                controller: endpoint,
+                enabled: !pending,
+                maxLength: 4096,
+                decoration: const InputDecoration(
+                  labelText: 'Service endpoint (optional)',
+                ),
+              ),
               if (error != null) Text(error!),
-            ])),
-            actions: [
-              TextButton(
-                  onPressed: pending ? null : () => Navigator.of(context).pop(),
-                  child: const Text('Cancel')),
-              FilledButton(
-                  onPressed: pending ||
-                          (error?.startsWith('Creation was not confirmed') ??
-                              false)
-                      ? null
-                      : save,
-                  child: Text(pending ? 'Creating…' : 'Create profile'))
-            ]));
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: pending ? null : () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: pending ||
+                    (error?.startsWith('Creation was not confirmed') ?? false)
+                ? null
+                : save,
+            child: Text(pending ? 'Creating…' : 'Create profile'),
+          ),
+        ],
+      ),
+    );
   }
 }

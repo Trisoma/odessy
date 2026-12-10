@@ -245,6 +245,10 @@ abstract interface class CollaborationEnabledApi {
   Future<Json> saveCollaborationEnabled(Json update);
 }
 
+abstract interface class ContextCompactionApi {
+  Future<String> compactContext(String sid);
+}
+
 abstract interface class ModelProfilesApi {
   Future<Json> modelProfiles();
   Future<Json> updateModelProfile(String name, Json update);
@@ -385,6 +389,7 @@ class LocalApi
         RoundLimitApi,
         CollaborationEnabledApi,
         ModelProfilesApi,
+        ContextCompactionApi,
         ModelProfileManagementApi,
         ModelProviderSwitchApi,
         ModelProfilePricingApi,
@@ -1132,6 +1137,21 @@ class LocalApi
   @override
   Future<Session> snapshot(String sid) async =>
       Session.fromJson(await _json(_session(sid)));
+
+  @override
+  Future<String> compactContext(String sid) async {
+    final result = await _json(
+      '${_session(sid)}/compact',
+      'POST',
+      null,
+      const Duration(seconds: 20),
+    );
+    final method = result['method'];
+    if (method is! String)
+      throw const FormatException('Missing compaction result');
+    return method;
+  }
+
   @override
   Stream<SessionEvent> events(String sid, int after) {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);

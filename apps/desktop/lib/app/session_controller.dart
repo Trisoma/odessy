@@ -240,6 +240,30 @@ class DesktopSession extends ChangeNotifier {
     });
   }
 
+  bool compacting = false;
+
+  bool get canCompact =>
+      connected &&
+      !busy &&
+      !compacting &&
+      session?.contextCompactionEnabled == true &&
+      api is ContextCompactionApi;
+
+  Future<String?> compactContext() async {
+    if (!canCompact) return null;
+    final epoch = _epoch, transport = api as ContextCompactionApi;
+    final sid = session!.id;
+    compacting = true;
+    _notify();
+    try {
+      final result = await transport.compactContext(sid);
+      return !_disposed && epoch == _epoch ? result : null;
+    } finally {
+      compacting = false;
+      if (!_disposed) _notify();
+    }
+  }
+
   Future<void> refresh({int? epoch, bool propagate = false}) async {
     final captured = epoch ?? _epoch;
     final sid = session?.id;
@@ -301,15 +325,21 @@ class DesktopSession extends ChangeNotifier {
   Future<bool> send(String text) =>
       command((sid) => api.send(sid, text.trim()), requireIdle: true);
   Future<bool> sendAttachments(
-          String text, List<WorkspaceTextFile> attachments) =>
+    String text,
+    List<WorkspaceTextFile> attachments,
+  ) =>
       command((sid) async {
         final transport = api;
         if (transport is! WorkspaceAttachmentApi) {
           throw StateError(
-              'This connection cannot admit reviewed file attachments.');
+            'This connection cannot admit reviewed file attachments.',
+          );
         }
-        await (transport as WorkspaceAttachmentApi)
-            .sendWithAttachments(sid, text.trim(), attachments);
+        await (transport as WorkspaceAttachmentApi).sendWithAttachments(
+          sid,
+          text.trim(),
+          attachments,
+        );
       }, requireIdle: true);
   Future<void> stop() async {
     if (stopping || !connected || session == null) return;

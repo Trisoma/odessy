@@ -521,7 +521,7 @@ class _BasicsPageState extends State<BasicsPage> {
       ];
   List<Widget> _documents() => [
         const Text(
-            'Local lexical retrieval is opt-in. Index only an allowed relative file in the current granted workspace. Source drift and permission revocation are checked by the service.'),
+            'Index an allowed relative file in the current workspace. Keyword search is the default. The source preview can also use a local semantic model.'),
         _heading('Project: ${c.effectiveProjectId ?? 'none'}'),
         _button('Refresh indexed documents',
             c.supports('retrieval') ? c.loadDocuments : null,
@@ -581,7 +581,20 @@ class _BasicsPageState extends State<BasicsPage> {
                 : null,
             icon: Icons.search),
         if (c.retrieval != null) ...[
-          _heading('Retrieved citations (not a model answer)'),
+          _heading('Retrieved citations'),
+          if (c.retrieval!['search_status'] case final String status)
+            Text(switch (status) {
+              'hybrid' => 'Keyword and local semantic search',
+              'model_missing' =>
+                'Keyword search. Local model files are missing.',
+              'model_failed' =>
+                'Keyword search. The local model could not run.',
+              'refresh_required' =>
+                'Keyword search. Refresh indexed files to add semantic search.',
+              'vector_limit' =>
+                'Keyword search. This index exceeds the semantic search limit.',
+              _ => 'Keyword search',
+            }),
           for (final item in c.retrieval!['citations'] as List)
             Card(
                 child: Padding(
