@@ -119,3 +119,91 @@ def test_temporary_connect_real_monitor_sample_disconnect_restart(tmp_path, monk
     asyncio.run(run())
     assert user_config.read_bytes() == original
     assert known.read_bytes() == trusted
+
+
+@pytest.mark.parametrize('order', [('pi', 'lab'), ('lab', 'pi')])
+def test_multiple_ssh_hosts_through_native_monitor_and_service_restart(tmp_path, monkeypatch, order):
+    binary = os.environ.get('ODESSY_TEST_MONITOR_BIN', '')
+    fixture = os.environ.get('ODESSY_TEST_SSH_BIN', '')
+    ssh, keygen = shutil.which('ssh'), shutil.which('ssh-keygen')
+    if not (binary and fixture and ssh and keygen):
+        pytest.skip('Needs source-built monitor and fakessh fixtures plus OpenSSH')
+    monkeypatch.setenv('ODESSY_TEST_REAL_SSH', ssh)
+    monkeypatch.delenv('ODESSY_TEST_SSH_PASSWORD', raising=False)
+    monkeypatch.setattr('odessy.ssh.identity.discovered_keys', lambda *a, **kw: ())
+    endpoints = {'pi': '192.0.2.10', 'lab': '192.0.2.20'}
+    names = {'pi': 'Pi Camera', 'lab': 'Lab Workstation'}
+    trusted = []
+    for label, endpoint in endpoints.items():
+        key = tmp_path / label
+        subprocess.run([keygen, '-q', '-t', 'ed25519', '-N', '', '-f', str(key)],
+                       check=True, capture_output=True, timeout=10)
+        trusted.append(f'{endpoint} {key.with_suffix(".pub").read_text().strip()}\n')
+    known = tmp_path / 'known_hosts'
+    known.write_text(''.join(trusted), encoding='utf-8')
+    ssh_config = tmp_path / 'ssh_config'
+    ssh_config.write_text(f'Host *\n UserKnownHostsFile "{known.as_posix()}"\n', encoding='utf-8')
+    settings = MonitoringSettings(binary=binary, ssh_binary=fixture, ssh_config=str(ssh_config),
+                                  state_dir=str(tmp_path / 'monitor-state'))
+
+    async def run():
+        async def request(client, method, path, **kwargs):
+            response = await client.request(method, path, **kwargs)
+            assert response.is_success, response.text
+            return response.json()
+
+        async def verify_inventory(client, expected):
+            for _ in range(40):
+                response = await request(client, 'GET', '/v1/monitoring/hosts')
+                hosts = {row['host_id']: row for row in response['hosts']}
+                if set(hosts) == set(expected):
+                    for host_id, (name, alias, fingerprint) in expected.items():
+                        assert hosts[host_id]['display_name'] == name
+                        assert hosts[host_id]['connection'] == {'method': 'ssh', 'alias': alias}
+                        assert hosts[host_id]['fingerprint_sha256'] == fingerprint
+                    return
+                await asyncio.sleep(.1)
+            pytest.fail(f'Inventory did not match: {hosts}')
+
+        def new_service():
+            app = create_app(lambda: None, token='test-token', monitoring=MonitoringSupervisor(settings))
+            client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                       headers={'Authorization': 'Bearer test-token'})
+            return app.router.lifespan_context(app), client
+
+        lifespan, client = new_service()
+        expected = {}
+        async with lifespan, client:
+            for label in order:
+                alias = f'tester@{endpoints[label]}'
+                target = (await request(client, 'POST', '/v1/ssh/connect', json={
+                    'target': alias, 'display_name': names[label],
+                }))['target']
+                expected[target['host_id']] = (names[label], alias, target['fingerprint'])
+            await verify_inventory(client, expected)
+            assert len(expected) == 2
+            first, other = expected
+            first_route = '/v1/ssh/target/' + first
+            await request(client, 'PATCH', first_route, json={'display_name': 'Renamed first device'})
+            _, alias, fingerprint = expected[first]
+            expected[first] = ('Renamed first device', alias, fingerprint)
+            await verify_inventory(client, expected)
+
+        lifespan, client = new_service()
+        async with lifespan, client:
+            await verify_inventory(client, expected)
+            inventory = await request(client, 'GET', '/v1/ssh/target')
+            assert {row['host_id'] for row in inventory['targets'] if row['connected']} == set(expected)
+            await request(client, 'DELETE', first_route)
+            del expected[first]
+            await verify_inventory(client, expected)
+            assert (await client.delete(first_route)).status_code == 409
+            for _ in range(80):
+                metrics = await request(client, 'GET', f'/v1/monitoring/hosts/{other}/metrics')
+                if (metrics.get('sample') or {}).get('cpu'):
+                    break
+                await asyncio.sleep(.1)
+            assert metrics['sample']['cpu']['load_1'] == .08
+
+    asyncio.run(run())
+    assert known.read_text(encoding='utf-8') == ''.join(trusted)

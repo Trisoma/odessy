@@ -36,6 +36,7 @@ class MonitoringSupervisor:
         self._stderr = None
         self.runtime_sink = None
         self.ssh_error = ''
+        self.ssh_failed_targets = set()
         self.link_error = ''
         self.ssh_password_lease = None
 
@@ -46,23 +47,36 @@ class MonitoringSupervisor:
         if not binary.is_absolute() or not binary.is_file():
             raise MonitorUnavailable('Configure an absolute monitoring binary path')
         self.ssh_error = ''
+        self.ssh_failed_targets = set()
         self.link_error = ''
         link = None
         ssh = None
+        ssh_targets = []
         if self.settings.link_binary:
             candidate = Path(self.settings.link_binary)
             if candidate.is_absolute() and candidate.is_file():
                 link = candidate
             else:
                 self.link_error = 'Configured link binary is unavailable'
-        if getattr(self.settings, 'ssh_alias', ''):
+        targets = getattr(self.settings, 'ssh_targets', ())
+        if getattr(self.settings, 'ssh_alias', '') and not self.settings.ssh_temporary:
             try:
                 ssh = await self._ssh_config()
             except MonitorUnavailable as error:
                 self.ssh_error = str(error)
-                if link is None:
+                if link is None and not targets:
                     raise
-        if link is None and ssh is None:
+        for target in targets:
+            if target.connected:
+                try:
+                    ssh_targets.append(await self._ssh_config(target))
+                except MonitorUnavailable as error:
+                    self.ssh_failed_targets.add(target.host_id)
+                    if not self.ssh_error:
+                        self.ssh_error = str(error)
+        if link is None and ssh is None and not ssh_targets:
+            if targets and not self.ssh_failed_targets:
+                return  # Remembered password targets stay visible without a poller.
             raise MonitorUnavailable(self.link_error or self.ssh_error or
                                      'Configure monitoring or an SSH computer')
         import httpx2
@@ -77,6 +91,8 @@ class MonitoringSupervisor:
                       'settings': self.settings.wire()}
             if ssh is not None:
                 config['ssh'] = ssh
+            if ssh_targets:
+                config['ssh_targets'] = ssh_targets
             self.process.stdin.write(json.dumps(config).encode() + b'\n')
             await self.process.stdin.drain()
             raw = await asyncio.wait_for(self.process.stdout.readline(), timeout=10)
@@ -107,47 +123,52 @@ class MonitoringSupervisor:
             self.runtime_sink = sink
         return self
 
-    async def _ssh_config(self):
-        """Verify the selected alias/known_hosts once, then let Go own polling."""
+    async def _ssh_config(self, target=None):
+        """Give Go only a pinned endpoint and this host's active credential."""
         from odessy.ssh.identity import SshError, read_identity, resolve_host
 
-        if self.settings.ssh_authentication == 'password' and (
-                self.ssh_password_lease is None or not self.ssh_password_lease.active):
+        lease = target.lease if target else self.ssh_password_lease
+        authentication = target.authentication if target else self.settings.ssh_authentication
+        alias = target.alias if target else self.settings.ssh_alias
+        port = target.port if target else self.settings.ssh_port
+        if authentication == 'password' and not getattr(lease, 'active', False):
             raise MonitorUnavailable('Enter the computer password again in SSH settings; passwords are never saved')
         binary = self.settings.ssh_binary or shutil.which('ssh')
         if not binary:
             raise MonitorUnavailable('OpenSSH client is not available')
         try:
             host = await asyncio.to_thread(
-                resolve_host, self.settings.ssh_alias, ssh=binary,
+                resolve_host, alias, ssh=binary,
                 config_path=self.settings.ssh_config or None,
-                **({'port': self.settings.ssh_port} if self.settings.ssh_port else {}))
+                **({'port': port} if port else {}))
             identity = await asyncio.to_thread(
                 read_identity, host, ssh=binary)
         except SshError as error:
             raise MonitorUnavailable(f'SSH identity unavailable: {error}') from None
         if not identity.known:
             raise MonitorUnavailable('SSH host key is not in known_hosts')
+        fingerprint = target.fingerprint if target else identity.primary_fingerprint
+        if target and (host.hostname.lower(), host.user, host.port) != (target.hostname, target.user, target.port):
+            raise MonitorUnavailable('SSH endpoint changed; reconnect the device')
         key = next((value for value in identity.public_keys
                     if 'SHA256:' + base64.b64encode(hashlib.sha256(
                         base64.b64decode(value[1])).digest()).decode().rstrip('=')
-                    == identity.primary_fingerprint), None)
+                    == fingerprint), None)
         if key is None:
             raise MonitorUnavailable('SSH trusted public key cannot be pinned; review the target again')
         result = {
             'hostname': host.hostname, 'user': host.user, 'port': host.port,
             'host_key': ' '.join(key),
             'binary': str(Path(binary).resolve()),
-            'alias': self.settings.ssh_alias,
-            'host_id': self.settings.ssh_host_id,
-            'display_name': self.settings.ssh_display_name or self.settings.ssh_alias,
-            'fingerprint_sha256': identity.primary_fingerprint,
-            'generation': 'ssh:' + identity.primary_fingerprint,
+            'alias': alias,
+            'host_id': target.host_id if target else self.settings.ssh_host_id,
+            'display_name': target.display_name if target else self.settings.ssh_display_name or alias,
+            'fingerprint_sha256': fingerprint,
+            'generation': target.generation if target else 'ssh:' + fingerprint,
             'config_path': self.settings.ssh_config,
-            'monitoring': bool(self.settings.ssh_monitoring),
+            'monitoring': target is not None or bool(self.settings.ssh_monitoring),
         }
 
-        lease = self.ssh_password_lease
         if lease is not None:
             if host.proxy_jump:
                 raise MonitorUnavailable('Password login through a jump host is unsupported')

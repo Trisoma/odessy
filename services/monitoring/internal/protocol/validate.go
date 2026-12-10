@@ -551,8 +551,20 @@ func ValidateBootstrap(f BootstrapFrame) (Settings, error) {
 	if len(f.Token) < 32 {
 		return Settings{}, invalid("internal token must be at least 32 characters")
 	}
+	targets := f.SSHTargets
 	if f.SSH != nil {
-		if err := ValidateSSHConfig(*f.SSH); err != nil {
+		targets = append(targets, *f.SSH)
+	}
+	if len(targets) > MaxConfiguredHosts {
+		return Settings{}, invalid("too many SSH monitoring targets")
+	}
+	seen := make(map[string]bool, len(targets))
+	for _, target := range targets {
+		if seen[target.HostID] {
+			return Settings{}, invalid("duplicate SSH monitoring target")
+		}
+		seen[target.HostID] = true
+		if err := ValidateSSHConfig(target); err != nil {
 			return Settings{}, err
 		}
 	}
@@ -561,7 +573,7 @@ func ValidateBootstrap(f BootstrapFrame) (Settings, error) {
 			return Settings{}, err
 		}
 	}
-	if f.SSH == nil && f.LinkBinary == "" {
+	if len(targets) == 0 && f.LinkBinary == "" {
 		return Settings{}, invalid("one monitoring provider is required")
 	}
 	return f.Settings.Normalized()

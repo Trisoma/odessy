@@ -310,6 +310,21 @@ def test_voice_devices(tmp_path, monkeypatch, case):
                     await approve(approval)
                     await finish_turn()
                     assert [host for host, _ in fixture.sent] == ['tester@two.test']
+                    approval = await typed_approval(PHOTO)
+                    assert approval['arguments']['device_id'] == desk['id']
+                    await approve(approval)
+                    await finish_turn()
+                    assert [host for host, _ in fixture.sent] == ['tester@two.test', 'tester@one.test']
+                    removed = await request(client, 'DELETE', '/v1/ssh/target/' + second)
+                    assert [row['host_id'] for row in removed['targets']] == [host_id]
+                    await typed('Take a photo with Shelf Camera.')
+                    await finish_turn()
+                    assert not c.interactions.pending and len(fixture.sent) == 2
+                    approval = await typed_approval(PHOTO)
+                    await approve(approval)
+                    await finish_turn()
+                    assert [host for host, _ in fixture.sent] == [
+                        'tester@two.test', 'tester@one.test', 'tester@one.test']
                     return
 
                 voice_inputs = (PHOTO, LEFT_ZH, NOD_ES) if case == 'happy' else (PHOTO,)

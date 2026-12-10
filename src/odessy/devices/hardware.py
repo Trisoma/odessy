@@ -159,6 +159,11 @@ class HardwareFleet:
         self._enabled[device_id] = updated
         return self.public(updated)
 
+    def rename_host(self, host_id, alias):
+        for key in self.matching_ids(host_id=host_id):
+            entry = self._enabled[key]
+            self._enabled[key] = replace(entry, device=replace(entry.device, alias=alias))
+
     def entry(self, device_id):
         entry = self._enabled.get(device_id) if isinstance(device_id, str) else None
         if entry is None:

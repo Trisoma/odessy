@@ -53,31 +53,58 @@ class SshConnectionController extends ChangeNotifier {
     }
   }
 
-  Json? get selectedExecution {
-    if (!multiHost) return execution;
-    final selectedTarget = target?['target'] as Map?;
+  Json? targetForHost(String? hostId) {
+    if (hostId == null) return null;
+    final rows = target?['targets'];
+    if (rows is List) {
+      for (final row in rows.whereType<Map>()) {
+        if (row['host_id'] == hostId) return Map<String, dynamic>.from(row);
+      }
+    }
+    final selected = target?['target'];
+    return selected is Map && selected['host_id'] == hostId
+        ? Map<String, dynamic>.from(selected)
+        : null;
+  }
+
+  Json? get selectedExecution => executionForHost(targetHostId);
+
+  Json? executionForHost(String? hostId) {
+    if (!multiHost) return hostId == targetHostId ? execution : null;
+    final selectedTarget = targetForHost(hostId);
     final alias = selectedTarget?['alias'];
     for (final connection in connections) {
-      if ((connection['alias'] ?? connection['target']) == alias &&
-          (selectedTarget?['port'] == null ||
-              connection['port'] == target?['target']['port'])) {
+      final boundId = connection['host_id'];
+      if (boundId is String && boundId.isNotEmpty
+          ? boundId == hostId
+          : selectedTarget != null &&
+              (connection['alias'] ?? connection['target']) == alias &&
+              (selectedTarget['port'] == null ||
+                  connection['port'] == selectedTarget['port'])) {
         return connection;
       }
     }
     return null;
   }
 
-  Future<void> setSelectedExecution(bool enabled) async {
-    if (!enabled && multiHost && selectedExecution != null) {
-      await disconnectDevice(selectedExecution!['connection_id'] as String);
-    } else {
-      await setExecution(enabled);
+  Future<void> setSelectedExecution(bool enabled) =>
+      setExecutionForHost(targetHostId, enabled);
+
+  Future<void> setExecutionForHost(String? hostId, bool enabled) async {
+    final connection = executionForHost(hostId);
+    if (!enabled && multiHost) {
+      final id = connection?['connection_id'];
+      if (id is String) await disconnectDevice(id);
+    } else if (hostId == targetHostId ||
+        (enabled && api is SshManagedDeviceApi)) {
+      await setExecution(enabled, hostId: hostId);
     }
   }
 
   bool executionNeedsReconciliation = false;
 
-  Future<void> setExecution(bool enabled, {bool reloadSession = true}) async {
+  Future<void> setExecution(bool enabled,
+      {bool reloadSession = true, String? hostId}) async {
     final client = api;
     if (client is! SshExecutionApi ||
         busy ||
@@ -93,7 +120,10 @@ class SshConnectionController extends ChangeNotifier {
     try {
       beforeExecutionChange?.call(enabled);
       final result = enabled
-          ? await (client as SshExecutionApi).enableSshExecution()
+          ? hostId != null && client is SshManagedDeviceApi
+              ? await (client as SshManagedDeviceApi)
+                  .enableSshExecutionForHost(hostId)
+              : await (client as SshExecutionApi).enableSshExecution()
           : await (client as SshExecutionApi).disableSshExecution();
       if (_disposed || epoch != _epoch) return;
       _readConnections(result);
@@ -167,6 +197,29 @@ class SshConnectionController extends ChangeNotifier {
 
   Future<void> enableHardware(String hostId) =>
       _changeHardware((client) => client.enableSshHardware(hostId));
+
+  Future<void> renameTarget(String hostId, String displayName) async {
+    final client = api;
+    if (client is! SshManagedDeviceApi || busy || _disposed) return;
+    final epoch = _epoch;
+    busy = true;
+    error = '';
+    _notify();
+    try {
+      final result = await (client as SshManagedDeviceApi)
+          .renameSshDeviceTarget(hostId, displayName);
+      if (_disposed || epoch != _epoch) return;
+      target = result;
+      await _loadHardware(api!, epoch);
+    } catch (failure) {
+      if (!_disposed && epoch == _epoch) _fail(failure);
+    } finally {
+      if (!_disposed && epoch == _epoch) {
+        busy = false;
+        _notify();
+      }
+    }
+  }
 
   Future<void> renameHardware(String id, String alias) =>
       _changeHardware((client) => client.renameSshHardware(id, alias));
@@ -602,11 +655,23 @@ class SshConnectionController extends ChangeNotifier {
           : await (client as SshDeviceTargetApi)
               .removeSshDeviceTarget(expectedHostId);
       if (_disposed || epoch != _epoch) return;
-      target = null;
+      target = result.containsKey('targets')
+          ? result
+          : expectedHostId == null
+              ? null
+              : await client.sshTarget();
+      if (_disposed || epoch != _epoch) return;
       await _loadHardware(client, epoch);
       if (_disposed || epoch != _epoch) return;
       final hadExecution = execution != null;
-      execution = null;
+      if (client is SshExecutionApi) {
+        final current = await (client as SshExecutionApi).sshExecutionStatus();
+        if (_disposed || epoch != _epoch) return;
+        _readConnections(current);
+        execution = current['execution'] is Map
+            ? Map<String, dynamic>.from(current['execution'] as Map)
+            : null;
+      }
       if (hadExecution && expectedHostId == null) {
         await onExecutionChanged?.call();
       }
@@ -615,6 +680,7 @@ class SshConnectionController extends ChangeNotifier {
       ++_statusEpoch;
       _poll?.cancel();
       _poll = null;
+      if (hasTarget) _startPolling();
       message = '${result['message'] ?? 'Removed from Odessy.'}';
     } catch (failure) {
       if (_disposed || epoch != _epoch) return;
@@ -642,7 +708,9 @@ class SshConnectionController extends ChangeNotifier {
 
   Future<void> refreshStatus() async {
     final client = api;
-    if (client == null || _disposed || !hasTarget || statusRefreshing) return;
+    if (client == null || _disposed || !hasTarget || statusRefreshing) {
+      return;
+    }
     final epoch = _epoch;
     final statusEpoch = _statusEpoch;
     final hostId = targetHostId;

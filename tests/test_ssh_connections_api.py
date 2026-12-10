@@ -78,6 +78,9 @@ def test_target_actions_save_and_remove(tmp_path, env):
 def test_remote_name_only_replaces_unlabelled_direct_target(env, monkeypatch):
     monkeypatch.setattr('odessy.application.ssh_connections.probe_connection',
         lambda *a, **kw: {'ok': True, 'hostname': 'ubuntu-jetson'})
+    monkeypatch.setattr('odessy.application.ssh_connections.inspect_alias',
+        lambda alias, **kw: {**identity(), 'alias': alias,
+                            'hostname': 'other.example.test' if alias == 'my-server' else '192.0.2.10'})
     async def run():
         manager = SshConnections(FakeMonitor())
         direct = await manager.connect('user@192.0.2.10')
@@ -415,6 +418,8 @@ def test_temporary_connect_uses_port_without_touching_configuration(env, monkeyp
         assert monitor.settings.ssh_host_id != first_id
         assert 'host_paired' in monitor.settings.host_ids
         await manager.remove()
+        assert monitor.settings.host_ids == ('host_paired', first_id)
+        await manager.remove(expected_host_id=first_id)
         assert monitor.settings.host_ids == ('host_paired',)
         assert not monitor.settings.ssh_alias
         assert SshConnections(FakeMonitor()).target()['target'] is None
@@ -581,3 +586,92 @@ def test_legacy_save_does_not_reuse_nondefault_port_password(env, monkeypatch):
     manager._save = save
     asyncio.run(manager.save('jetson'))
     assert captured == [None]
+
+
+@pytest.mark.parametrize('targets', [('rpi', 'lab'), ('lab', 'rpi')])
+def test_connect_retains_both_verified_targets_and_removes_only_requested(env, monkeypatch, targets):
+    def inspect(alias, **kwargs):
+        return {**identity(), 'alias': alias, 'hostname': f'{alias}.example.test',
+                'known_fingerprints': [f'SHA256:{alias}']}
+
+    monkeypatch.setattr('odessy.application.ssh_connections.inspect_alias', inspect)
+    monitor = FakeMonitor()
+
+    async def run():
+        manager = SshConnections(monitor)
+        first, second = [await manager.connect(alias, display_name=alias.upper()) for alias in targets]
+        ids = [result['target']['host_id'] for result in (first, second)]
+        assert set(monitor.settings.host_ids) == set(ids)
+        assert {row['host_id']: row['display_name'] for row in manager.target()['targets']} == dict(
+            zip(ids, (alias.upper() for alias in targets)))
+        duplicate = await manager.connect(targets[0], display_name=targets[0].upper())
+        assert duplicate['target']['host_id'] == ids[0]
+        assert len(duplicate['targets']) == 2
+        await manager.remove(expected_host_id=ids[0])
+        assert monitor.settings.host_ids == (ids[1],)
+        assert [row['host_id'] for row in manager.target()['targets']] == [ids[1]]
+
+    asyncio.run(run())
+
+
+def test_reconnect_updates_only_one_credential_generation_and_fingerprint(env, tmp_path, monkeypatch):
+    from dataclasses import replace
+    from odessy.ssh.identity import SshHost, SshIdentity
+
+    fingerprints = {'camera': 'SHA256:camera-key', 'lab': 'SHA256:lab-key'}
+
+    def host(alias, **kwargs):
+        return SshHost(alias, alias + '.example.test', 'tester', kwargs.get('port') or 22)
+
+    def trust(host, **kwargs):
+        return SshIdentity(host, (('ssh-ed25519', fingerprints[host.alias]),),
+                           public_keys=(('ssh-ed25519', 'fixture'),))
+
+    def inspect(alias, **kwargs):
+        resolved = host(alias, **kwargs)
+        return {**identity(), 'alias': alias, 'hostname': resolved.hostname, 'port': resolved.port,
+                'known_fingerprints': [fingerprints[alias]]}
+
+    monkeypatch.setattr('odessy.application.ssh_connections.inspect_alias', inspect)
+    monkeypatch.setattr('odessy.application.ssh_connections.resolve_host', host)
+    monkeypatch.setattr('odessy.ssh.identity.read_identity', trust)
+    monitor = FakeMonitor()
+    helper = tmp_path / 'helper.exe'
+    helper.write_bytes(b'fixture')
+    monitor.settings = replace(monitor.settings, binary=str(helper), state_dir=str(tmp_path / 'state'))
+
+    async def run():
+        manager = SshConnections(monitor)
+        try:
+            camera = (await manager.connect('camera', display_name='Shelf', password='never-persist-this'))['target']
+            lab = (await manager.connect('lab', display_name='Lab'))['target']
+            await manager.enable_execution(camera['host_id'])
+            await manager.enable_execution(lab['host_id'])
+            _, lab_grant = manager.execution_status()['connections']
+            old_lease = manager._targets()[camera['host_id']].lease
+            assert old_lease.active
+            fingerprints['camera'] = 'SHA256:rotated'
+            refreshed = (await manager.connect('camera', password='different-secret'))['target']
+            assert refreshed['host_id'] == camera['host_id']
+            assert refreshed['display_name'] == 'Shelf'
+            assert refreshed['fingerprint'] == fingerprints['camera']
+            assert refreshed['generation'] != camera['generation']
+            assert not old_lease.active
+            assert manager.execution_status()['connections'] == [lab_grant]
+            assert next(row for row in manager.target()['targets'] if row['host_id'] == lab['host_id']) == lab
+            metadata = (tmp_path / 'state' / 'ssh-devices.json').read_text()
+            assert not any(value in metadata for value in ('never-persist-this', 'different-secret', 'lease', 'token'))
+        finally:
+            manager.close()
+        restarted = FakeMonitor()
+        restarted.settings = replace(restarted.settings, state_dir=str(tmp_path / 'state'))
+        restored = SshConnections(restarted)
+        await restored.restore()
+        result = {row['host_id']: row for row in restored.target()['targets']}
+        assert result[lab['host_id']]['connected']
+        assert not result[camera['host_id']]['connected'] and result[camera['host_id']]['password_required']
+        with pytest.raises(SshConnectionError, match='disconnected'):
+            await restored.enable_execution(camera['host_id'])
+        assert not restored.execution_status()['connections']
+
+    asyncio.run(run())

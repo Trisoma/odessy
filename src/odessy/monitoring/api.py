@@ -19,6 +19,10 @@ def register(app, monitor):
 
     def current_ssh():
         settings = getattr(monitor, 'settings', None)
+        selected = getattr(settings, 'ssh_selected_id', '')
+        for row in getattr(settings, 'ssh_targets', ()):
+            if row.host_id == selected:
+                return row.host_id, row.alias
         return (getattr(settings, 'ssh_host_id', '') or '',
                 getattr(settings, 'ssh_alias', '') or '')
 
@@ -33,6 +37,11 @@ def register(app, monitor):
             return host
         host = dict(host)
         ssh_host_id, ssh_alias = current_ssh()
+        target = next((row for row in getattr(getattr(monitor, 'settings', None), 'ssh_targets', ())
+                       if row.host_id == host.get('host_id')), None)
+        if target is not None:
+            ssh_host_id, ssh_alias = target.host_id, target.alias
+            host['display_name'] = target.display_name
         trust = host.get('trust')
         trust_state = trust if isinstance(trust, str) else (trust or {}).get('state')
         if isinstance(trust, str):
@@ -52,7 +61,7 @@ def register(app, monitor):
                 else 'odessy-link' if trust_state == 'paired' else 'unknown'
             }
             if host['connection']['method'] == 'ssh':
-                host['connection']['alias'] = ssh_alias
+                host['connection']['alias'] = ssh_alias if host.get('host_id') == ssh_host_id else None
         return host
 
     async def serve(request):
