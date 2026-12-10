@@ -238,11 +238,33 @@ async def test_hook_output_is_bounded_while_reading(tmp_path, stream):
 
 
 @pytest.mark.anyio
-async def test_cancellation_stops_hook_descendants(tmp_path):
+@pytest.mark.parametrize("during_launch", [False, True], ids=["running", "launching"])
+async def test_cancellation_stops_hook_descendants(tmp_path, monkeypatch, during_launch):
+    from odessy.runtime.hooks import _kill
+
+    release_launch = asyncio.Event()
+    launched = []
+    spawn = asyncio.create_subprocess_exec
+
+    async def pause_launch(*args, **kwargs):
+        process = await spawn(*args, **kwargs)
+        launched.append(process)
+        await release_launch.wait()
+        return process
+
+    if during_launch:
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", pause_launch)
     marker = tmp_path / "child-started"
     survived = tmp_path / "child-survived"
-    child = (f'import pathlib,time;pathlib.Path({str(marker)!r}).touch();'
-             f'time.sleep(1);pathlib.Path({str(survived)!r}).touch()')
+    release_child = tmp_path / "release-child"
+    child = (
+        f'import pathlib,time\npathlib.Path({str(marker)!r}).touch()\n'
+        'deadline = time.monotonic() + 10\n'
+        f'while not pathlib.Path({str(release_child)!r}).exists():\n'
+        '    if time.monotonic() >= deadline: raise SystemExit\n'
+        '    time.sleep(.01)\n'
+        f'pathlib.Path({str(survived)!r}).touch()'
+    )
     parent = (f'import subprocess,sys,time;'
               f'subprocess.Popen([sys.executable,"-c",{child!r}]);time.sleep(30)')
     task = asyncio.create_task(run_hook(
@@ -250,17 +272,27 @@ async def test_cancellation_stops_hook_descendants(tmp_path):
         {}, cwd=tmp_path,
     ))
     try:
-        for _ in range(200):
-            if marker.exists():
-                break
-            await asyncio.sleep(.01)
-        assert marker.exists(), "hook child did not start"
+        try:
+            deadline = time.monotonic() + 10
+            while not (marker.exists() and (launched or not during_launch)) and time.monotonic() < deadline:
+                await asyncio.sleep(.01)
+            assert marker.exists(), "hook child did not start"
+            assert not during_launch or launched, "hook launch did not reach the barrier"
+        finally:
+            task.cancel()
+            await asyncio.sleep(0)
+            release_launch.set()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 3)
+        if during_launch:
+            assert launched[0].returncode is not None, "hook was not reaped after a cancelled launch"
+        release_child.touch()
+        await asyncio.sleep(1.1)
+        assert not survived.exists()
     finally:
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, 1)
-    await asyncio.sleep(1.1)
-    assert not survived.exists()
+        for process in launched:
+            if process.returncode is None:
+                await _kill(process)
 
 
 @pytest.mark.anyio

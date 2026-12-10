@@ -544,17 +544,23 @@ async def run_hook(
     if os.name == "nt":
         # The supervisor joins a kill-on-close job before spawning the hook.
         command = (sys.executable, "-I", str(Path(__file__).with_name("_hook_host.py")), *command)
+    launch = asyncio.create_task(asyncio.create_subprocess_exec(
+        *command,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        cwd=str(cwd),
+        env=env,
+        limit=8192,
+        **({"creationflags": 0x08000000} if os.name == "nt" else {"start_new_session": True}),
+    ))
     try:
-        process = await asyncio.create_subprocess_exec(
-            *command,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=str(cwd),
-            env=env,
-            limit=8192,
-            **({"creationflags": 0x08000000} if os.name == "nt" else {"start_new_session": True}),
-        )
+        # Keep ownership of the process if cancellation arrives while asyncio attaches its pipes.
+        process = await asyncio.shield(launch)
+    except asyncio.CancelledError:
+        # Keep cleanup alive if the caller cancels again before launch has settled.
+        await asyncio.shield(_cancel_launch(launch))
+        raise
     except (OSError, ValueError) as error:
         return HookRun(error=f"cannot start {hook.command[0]!r}: {error}")
     async def feed() -> None:
@@ -608,6 +614,14 @@ async def _read_output(reader: asyncio.StreamReader) -> bytes:
     return bytes(output)
 
 
+async def _cancel_launch(launch: asyncio.Task[asyncio.subprocess.Process]) -> None:
+    try:
+        process = await launch
+    except (OSError, ValueError):
+        return
+    await _kill(process)
+
+
 async def _kill(process: asyncio.subprocess.Process) -> None:
     try:
         if os.name != "nt":
@@ -616,12 +630,13 @@ async def _kill(process: asyncio.subprocess.Process) -> None:
             process.kill()
     except ProcessLookupError:
         pass
+    # Close the pipes even if the direct child already exited. An escaped descendant
+    # may still hold them open, and Process.wait() can return before they close.
+    process._transport.close()
     try:
         await asyncio.wait_for(process.wait(), 0.5)
     except asyncio.TimeoutError:
-        # An escaped descendant must not hold pipe cleanup open indefinitely.
-        # asyncio has no public Process.close(); close its owned pipe transport.
-        process._transport.close()
+        pass
 
 
 def _short(text: str, limit: int) -> str:
