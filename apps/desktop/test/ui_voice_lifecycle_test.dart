@@ -3,10 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odessy_client/odessy_client.dart';
+import 'package:odessy_desktop/app/app.dart';
 import 'package:odessy_desktop/app/session_controller.dart';
 import 'package:odessy_desktop/app/theme.dart';
 import 'package:odessy_desktop/features/conversation/controllers/voice_controller.dart';
 import 'package:odessy_desktop/features/conversation/presentation/conversation_voice_controls.dart';
+
+import 'component_settings_test.dart' show SavedComponents;
 
 /// Records the wire-level voice actions. Nothing here touches a microphone.
 class VoiceApi extends DemoApi implements DesktopVoiceApi {
@@ -97,6 +100,37 @@ Future<DesktopSession> bound(VoiceApi api) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('Devices keeps wake listening enabled in the same chat',
+      (tester) async {
+    tester.view.physicalSize = const Size(1400, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api = VoiceApi('s1');
+    await tester
+        .pumpWidget(OdessyApp(api: api, setupBackend: SavedComponents()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('nav-Assistant')).hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Voice options').hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Enable wake listening on coordinator'));
+    await tester.pumpAndSettle();
+    expect(api.commands.map((c) => c.action), ['enable_wake']);
+
+    await tester.tap(find.byKey(const ValueKey('nav-Devices')).hitTestable());
+    await tester.pumpAndSettle();
+    expect(api.mode, 'wake');
+    await tester.tap(find.byKey(const ValueKey('nav-Assistant')).hitTestable());
+    await tester.pumpAndSettle();
+    expect(api.creates, 1);
+    expect(api.commands.map((c) => c.action), ['enable_wake']);
+    expect(find.byTooltip('Stop wake listening'), findsOneWidget);
+    await tester.tap(find.byTooltip('Stop wake listening'));
+    await tester.pumpAndSettle();
+    expect(api.commands.map((c) => c.action), ['enable_wake', 'disable_wake']);
+  });
 
   test('construction reads state but never starts capture or playback',
       () async {

@@ -150,12 +150,16 @@ def build_action_approval(request, decision, policy, *, call_id: str, execution_
         prompt += f' Exact command: {_display(args["command"])}.'
     if request.name == 'agent.run_continue' and isinstance(target, dict):
         prompt += f' Hands {_display(target.get("artifact_kind"))} {_display(target.get("artifact_sha256"))} to {_display(target.get("to_participant"))}.'
-    if request.name == 'servo.move':
+    device_label = _display(target.get('alias') or host) if isinstance(target, dict) else _display(host)
+    if request.name == 'device.image':
+        prompt = f'Take one photo with {device_label}. Risk: {decision.risk}.'
+    elif request.name == 'device.status':
+        prompt = f'Read device status for {device_label}. Risk: {decision.risk}.'
+    elif request.name == 'servo.move':
         from odessy.devices.servo_plan import sequence_label
-        prompt += ' Exact sequence: ' + sequence_label(args['moves']) + '.'
+        prompt = f'{device_label} · {sequence_label(args["moves"])}. Risk: {decision.risk}.'
     elif request.name == 'servo.gesture':
-        label = _display(target.get('alias') or host) if isinstance(target, dict) else _display(host)
-        prompt = f'{label} · {args["gesture"].title()} × {args["repeats"]}. Risk: {decision.risk}.'
+        prompt = f'{device_label} · {args["gesture"].title()} × {args["repeats"]}. Risk: {decision.risk}.'
     display_paths = paths or {key: value for key, value in args.items() if key in PATH_ARGUMENTS and isinstance(value, str)}
     for key, value in sorted(display_paths.items()):
         prompt += f' {key}: {_display(value)}.'

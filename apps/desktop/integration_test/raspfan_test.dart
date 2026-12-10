@@ -155,12 +155,7 @@ void main() {
         expect(job.result!['hostname'], 'RaspFan');
       }
       completed.add(job.id);
-      await until(
-          () => find
-              .byKey(ValueKey('device-details-${job.id}'))
-              .evaluate()
-              .isNotEmpty,
-          'inline evidence');
+      expect(find.byKey(ValueKey('device-details-${job.id}')), findsNothing);
       return job;
     }
 

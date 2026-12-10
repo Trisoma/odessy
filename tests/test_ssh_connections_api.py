@@ -136,8 +136,16 @@ def test_api_requires_auth_and_exposes_target(env):
             assert target.json()['target']['alias'] == 'jetson'
             current = await client.get('/v1/ssh/target', headers=headers)
             assert current.json()['target']['host_id'].startswith('host_')
-            removed = await client.delete('/v1/ssh/target', headers=headers)
+            host_id = current.json()['target']['host_id']
+            wrong = await client.delete('/v1/ssh/target/host_wrong', headers=headers)
+            assert wrong.status_code == 409
+            assert monitor.settings.ssh_host_id == host_id
+            path = f'/v1/ssh/target/{host_id}'
+            assert (await client.delete(path)).status_code == 401
+            removed = await client.delete(path, headers=headers)
             assert removed.status_code == 200
+            assert removed.json()['removed'] is True
+            assert not monitor.settings.ssh_host_id
 
     asyncio.run(run())
 

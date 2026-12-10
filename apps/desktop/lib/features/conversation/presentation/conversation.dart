@@ -1,6 +1,5 @@
 import 'package:odessy_client/odessy_client.dart'
-    show AccessMode, WorkspaceAttachmentApi;
-
+    show AccessMode, DeviceJob, WorkspaceAttachmentApi;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -100,21 +99,21 @@ class ConversationSessionMenu extends StatelessWidget {
 }
 
 class ConversationPage extends StatefulWidget {
-  const ConversationPage({
-    super.key,
-    required this.controller,
-    this.readiness,
-    this.inspector,
-    this.voice,
-    this.draftController,
-    this.onOpenModels,
-    this.commandTarget,
-    this.onOpenInspector,
-    this.accessMode,
-    this.accessModeDescription,
-    this.supportedAccessModes = const [],
-    this.onAccessModeChanged,
-  });
+  const ConversationPage(
+      {super.key,
+      required this.controller,
+      this.readiness,
+      this.inspector,
+      this.voice,
+      this.draftController,
+      this.onOpenModels,
+      this.onOpenVoiceSettings,
+      this.commandTarget,
+      this.onOpenInspector,
+      this.accessMode,
+      this.accessModeDescription,
+      this.supportedAccessModes = const [],
+      this.onAccessModeChanged});
   final AccessMode? accessMode;
   final String? accessModeDescription;
   final List<AccessMode> supportedAccessModes;
@@ -125,6 +124,7 @@ class ConversationPage extends StatefulWidget {
   final VoiceController? voice;
   final TextEditingController? draftController;
   final VoidCallback? onOpenModels;
+  final VoidCallback? onOpenVoiceSettings;
   final Widget? commandTarget;
   final void Function([InspectorPanel panel])? onOpenInspector;
   @override
@@ -481,9 +481,50 @@ class _ConversationPageState extends State<ConversationPage> {
     final entries = <Widget>[];
     final session = widget.controller.session;
     final events = session?.events ?? const [];
-    final shown = <String>{};
+    final messages = session?.messages ?? [];
+    final byMessage = <int, List<DeviceJob>>{};
+    final unlinked = <DeviceJob>[];
+    final remaining = <DeviceJob>[];
+    final userByTurn = <String, int>{};
+    final userByEvent = <int, int>{};
+    for (final (index, message) in messages.indexed) {
+      if (message.role != 'user') continue;
+      if (message.turnId case final id?) userByTurn[id] = index;
+      if (message.eventId case final id?) userByEvent[id] = index;
+    }
+    // Older services identify the job in progress events, but do not save its turn.
+    // Use only the preceding prompt in the same session, never a later reply.
+    final legacyUserByJob = <String, int>{};
+    int? lastUser;
+    for (final event in events) {
+      if (event.type == 'transcript' && event.data['role'] == 'user') {
+        lastUser = event.id;
+      } else if (event.data['device_job_id'] case final String id) {
+        final userEvent = lastUser;
+        if (userEvent != null) legacyUserByJob.putIfAbsent(id, () => userEvent);
+      }
+    }
+    for (final job in deviceResults.jobs) {
+      final turnId = job.turnId;
+      final index = turnId != null
+          ? userByTurn[turnId]
+          : job.sessionId == session?.id
+              ? userByEvent[legacyUserByJob[job.id]]
+              : null;
+      if (index != null) {
+        (byMessage[index] ??= []).add(job);
+      } else if (job.artifact != null) {
+        unlinked.add(job);
+      } else {
+        remaining.add(job);
+      }
+    }
+    if (unlinked.isNotEmpty) {
+      entries.add(_content(
+          EarlierDevicePhotos(jobs: unlinked, images: deviceResults.images)));
+    }
     DateTime? previous;
-    for (final message in session?.messages ?? []) {
+    for (final (index, message) in messages.indexed) {
       final time = message.sentAt?.toLocal();
       if (time != null &&
           (previous == null ||
@@ -491,40 +532,17 @@ class _ConversationPageState extends State<ConversationPage> {
               time.difference(previous) >= const Duration(minutes: 30))) {
         entries.add(_content(ConversationDateMarker(time: time)));
       }
-      entries.add(
-        _content(_message(context, message.role, message.text, time)),
-      );
-      if (message.role == 'assistant' && message.sentAt != null) {
-        for (final job in deviceResults.jobs) {
-          final progress = events.where(
-            (e) => e.data['device_job_id'] == job.id,
-          );
-          if (progress.isEmpty) continue;
-          final replies = events.where(
-            (e) =>
-                e.id > progress.first.id &&
-                e.type == 'transcript' &&
-                e.data['role'] == 'assistant',
-          );
-          if (replies.isNotEmpty &&
-              replies.first.occurredAt == message.sentAt &&
-              shown.add(job.id)) {
-            entries.add(
-              _content(
-                DeviceResultCard(job: job, image: deviceResults.images[job.id]),
-              ),
-            );
-          }
-        }
+      entries
+          .add(_content(_message(context, message.role, message.text, time)));
+      for (final job in byMessage[index] ?? const <DeviceJob>[]) {
+        entries.add(_content(
+            DeviceResultCard(job: job, image: deviceResults.images[job.id])));
       }
       if (time != null) previous = time;
     }
-    for (final job in deviceResults.jobs.where((j) => !shown.contains(j.id))) {
-      entries.add(
-        _content(
-          DeviceResultCard(job: job, image: deviceResults.images[job.id]),
-        ),
-      );
+    for (final job in remaining) {
+      entries.add(_content(
+          DeviceResultCard(job: job, image: deviceResults.images[job.id])));
     }
     return entries;
   }
@@ -827,7 +845,9 @@ class _ConversationPageState extends State<ConversationPage> {
                             ),
                             tooltip: 'Voice options',
                             onSelected: (action) {
-                              if (action == 'refresh') {
+                              if (action == 'settings') {
+                                widget.onOpenVoiceSettings?.call();
+                              } else if (action == 'refresh') {
                                 unawaited(voice.refresh());
                               } else {
                                 unawaited(voice.command(action));
@@ -838,6 +858,11 @@ class _ConversationPageState extends State<ConversationPage> {
                                 value: 'refresh',
                                 child: Text('Check voice availability'),
                               ),
+                              if (widget.onOpenVoiceSettings != null)
+                                const PopupMenuItem(
+                                  value: 'settings',
+                                  child: Text('Open Voice settings'),
+                                ),
                               if (voice.snapshot?.message.isNotEmpty == true)
                                 PopupMenuItem(
                                   enabled: false,
@@ -890,7 +915,9 @@ class _ConversationPageState extends State<ConversationPage> {
                             visualDensity: VisualDensity.compact,
                             tooltip: voice.recording
                                 ? 'Finish recording and submit speech'
-                                : 'Record on the coordinator computer',
+                                : !voice.supported && voice.message.isNotEmpty
+                                    ? voice.message
+                                    : 'Record on the coordinator computer',
                             onPressed: voice.canFinishCapture
                                 ? () => voice.command('finish_capture')
                                 : voice.canStartCapture

@@ -42,6 +42,52 @@ Future<void> screenshot(WidgetTester t, String name) async {
 }
 
 void main() {
+  testWidgets(
+      'camera and mount use a named verified device without enabling shell',
+      (t) async {
+    final api = FakeHardware();
+    final c = await mount(t, api, size: const Size(1100, 1600));
+    try {
+      await t.enterText(find.byKey(const Key('ssh-target')), 'tester@pi.test');
+      await t.enterText(
+          find.byKey(const Key('ssh-display-name')), 'Desk Camera');
+      final connect = find.byKey(const Key('ssh-connect'));
+      await t.ensureVisible(connect);
+      await t.tap(connect);
+      await t.pumpAndSettle();
+      expect(api.receivedDisplayName, 'Desk Camera');
+      final enable = find.byKey(const Key('ssh-enable-hardware'));
+      await t.ensureVisible(enable);
+      await t.tap(enable);
+      await t.pumpAndSettle();
+      expect(api.enables, 0);
+      await t.tap(find.text('Enable'));
+      await t.pumpAndSettle();
+      expect(api.enables, 1);
+      expect(c.selectedHardware?['alias'], 'Desk Camera');
+      expect(find.text('Calibrated motion'), findsOneWidget);
+      expect(find.text('unavailable'), findsWidgets);
+      expect(find.text('Use for agent commands'), findsNothing);
+      final rename = find.text('Rename');
+      await t.ensureVisible(rename);
+      await t.tap(rename);
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextFormField), 'Shelf Camera');
+      await t.tap(find.widgetWithText(FilledButton, 'Rename'));
+      await t.pumpAndSettle();
+      expect(c.selectedHardware?['alias'], 'Shelf Camera');
+      expect(c.selectedHardware?['id'], 'device-test');
+      await capture(t, '07-camera-and-mount');
+      final disable = find.text('Disable camera and mount');
+      await t.ensureVisible(disable);
+      await t.tap(disable);
+      await t.pumpAndSettle();
+      expect(c.hardwareDevices, isEmpty);
+      expect(c.hasTarget, isTrue);
+    } finally {
+      c.dispose();
+    }
+  });
   testWidgets('visible address port password connect once and disconnect',
       (t) async {
     final api = FakeSsh();
@@ -180,4 +226,53 @@ class DelayedConnect extends FakeSsh {
   @override
   Future<Json> connectSsh(String target, {int? port, String password = ''}) =>
       gate.future;
+}
+
+class FakeHardware extends FakeSsh implements SshHardwareApi {
+  String? receivedDisplayName;
+  int enables = 0;
+  List<Json> devices = [];
+
+  @override
+  Future<Json> connectNamedSsh(String target,
+      {int? port, String password = '', required String displayName}) async {
+    receivedDisplayName = displayName;
+    final result = await connectSsh(target, port: port, password: password);
+    currentTarget = {...currentTarget!, 'display_name': displayName};
+    return {...result, 'target': currentTarget};
+  }
+
+  @override
+  Future<Json> sshHardwareStatus() async => {'devices': devices};
+
+  @override
+  Future<Json> enableSshHardware(String hostId) async {
+    expect(hostId, currentTarget!['host_id']);
+    enables++;
+    devices = [
+      {
+        'id': 'device-test',
+        'host_id': hostId,
+        'alias': receivedDisplayName,
+        'capabilities': ['device.status', 'device.image']
+      },
+    ];
+    return sshHardwareStatus();
+  }
+
+  @override
+  Future<Json> renameSshHardware(String deviceId, String alias) async {
+    expect(deviceId, 'device-test');
+    devices = [
+      {...devices.single, 'alias': alias}
+    ];
+    return sshHardwareStatus();
+  }
+
+  @override
+  Future<Json> disableSshHardware(String deviceId) async {
+    expect(deviceId, 'device-test');
+    devices = [];
+    return sshHardwareStatus();
+  }
 }

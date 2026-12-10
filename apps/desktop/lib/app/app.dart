@@ -24,6 +24,7 @@ import 'connections/windows_credential_store.dart';
 import '../features/monitoring/controllers/monitor_controller.dart';
 import '../features/devices/presentation/devices_hub.dart';
 import '../features/devices/presentation/execution_hosts_page.dart';
+import '../features/devices/presentation/ssh_device_controls.dart';
 import 'execution_hosts_controller.dart';
 import 'ssh_connection_controller.dart';
 import '../features/workspaces/presentation/workspace_page.dart';
@@ -686,7 +687,13 @@ class _OdessyAppState extends State<OdessyApp> {
       return;
     }
     if (!await _mayNavigate() || !mounted) return;
-    if (page == 'Conversation' && route != page) await voice.release();
+    if (page == 'Conversation' || page == 'Devices') {
+      if (route == 'Devices') {
+        await voice.release(keepWake: true);
+      } else if (route != 'Conversation') {
+        await voice.release();
+      }
+    }
     if (!mounted) return;
     setState(() => page = route);
     scaffoldKey.currentState?.closeDrawer();
@@ -1225,6 +1232,7 @@ class _OdessyAppState extends State<OdessyApp> {
                                   session: controller,
                                   monitoring: monitoring,
                                   devices: deviceInventory,
+                                  ssh: _sshConnectionController(),
                                   onManagePairing: () =>
                                       _navigate('Local pairing'),
                                   initialPerformance: page == 'Monitor',
@@ -1286,7 +1294,13 @@ class _OdessyAppState extends State<OdessyApp> {
                               'Pairing' => ExecutionHostsPage(
                                   key: const ValueKey('execution-hosts'),
                                   controller: _executionHostController(),
-                                  ssh: _sshConnectionController()),
+                                  ssh: _sshConnectionController(),
+                                  onSshConnected: () {
+                                    if (!mounted || page != 'Pairing') return;
+                                    unawaited(deviceInventory.refresh(
+                                        restartEvents: true));
+                                    unawaited(_navigate('Devices'));
+                                  }),
                               'Local pairing' => MaintenancePage(
                                   key: const ValueKey('pairing'),
                                   controller: pairing,
@@ -1372,6 +1386,8 @@ class _OdessyAppState extends State<OdessyApp> {
                                       onOpenInspector: inspector == null
                                           ? null
                                           : _openInspector,
+                                      onOpenVoiceSettings: () =>
+                                          _openSettings(SettingsSections.voice),
                                       onOpenModels: () => _openSettings(
                                           SettingsSections.models));
                                   final panel = inspectorOpen &&
@@ -1776,6 +1792,13 @@ class _OdessyAppState extends State<OdessyApp> {
         host: deviceInventory.inspectedHost,
         controller: controller,
         onManagePairing: () => _navigate('Local pairing'),
+        deviceControls: switch (deviceInventory.inspectedHost) {
+          final host? when host.connectionMethod == 'ssh' => SshDeviceControls(
+              key: ValueKey(host.id),
+              controller: _sshConnectionController(),
+              host: host),
+          _ => null,
+        },
         monitoringOverview: MonitoringDetails(
           showHeader: false,
           host: deviceInventory.inspectedHost,

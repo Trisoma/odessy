@@ -549,7 +549,16 @@ def _observation_messages(user_text: str, observations: list[ToolObservation]) -
         arguments = json.dumps(observation.request.arguments, ensure_ascii=False)
         steps.append(f"{number}. {observation.request.name} {arguments}\n   result: {result}")
     user = f"Request: {user_text}\n\nTool calls so far:\n" + "\n".join(steps)
-    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    from base64 import b64encode
+    from odessy.devices.photos import observation_photo
+
+    message = {"role": "user", "content": user}
+    for observation in reversed(observations):
+        photo = observation_photo(observation)
+        if photo is not None:
+            message['images'] = [b64encode(photo.image).decode('ascii')]
+            break
+    return [{"role": "system", "content": system}, message]
 
 
 def _corrected_tool_request(response: dict[str, Any], user_text: str) -> ToolRequest | None:

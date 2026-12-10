@@ -3,13 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:odessy_client/odessy_client.dart';
 import '../../../app/session_controller.dart';
+import '../../../app/ssh_connection_controller.dart';
 import '../../monitoring/controllers/monitor_controller.dart';
-import '../../monitoring/presentation/metric_presentation.dart';
 import '../../monitoring/presentation/monitor_page.dart';
 import '../controllers/device_monitoring_controller.dart';
+import 'device_monitor_inventory.dart';
 import 'devices.dart';
 import 'monitoring_details.dart';
 import 'monitoring_history.dart';
+import 'ssh_device_controls.dart';
 
 /// Groups existing device inspection, monitoring and native connection tools.
 ///
@@ -23,6 +25,7 @@ class DevicesHub extends StatefulWidget {
       required this.monitoring,
       required this.onConnect,
       this.devices,
+      this.ssh,
       this.onManagePairing,
       this.initialPerformance = false});
   final DesktopSession session;
@@ -31,6 +34,7 @@ class DevicesHub extends StatefulWidget {
 
   /// Verified inventory/monitoring owner. Null keeps the demo and legacy paths.
   final DeviceMonitoringController? devices;
+  final SshConnectionController? ssh;
   final VoidCallback? onManagePairing;
   final bool initialPerformance;
   @override
@@ -41,6 +45,8 @@ class _DevicesHubState extends State<DevicesHub> {
   late bool performance;
   bool details = false;
   String device = 'This computer';
+  String? connectionMessage;
+  bool disconnecting = false;
 
   @override
   void initState() {
@@ -87,10 +93,11 @@ class _DevicesHubState extends State<DevicesHub> {
                       }
                       setState(() => performance = true);
                     }),
-                OutlinedButton.icon(
-                    onPressed: widget.onConnect,
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Connect a device')),
+                if (devices == null || performance || details)
+                  OutlinedButton.icon(
+                      onPressed: widget.onConnect,
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Connect a device')),
                 if (details && !performance)
                   TextButton.icon(
                       onPressed: () => setState(() => details = false),
@@ -110,7 +117,7 @@ class _DevicesHubState extends State<DevicesHub> {
                           DropdownMenuItem(value: value, child: Text(value))
                       ],
                       onChanged: (value) => setState(() => device = value!)),
-                if (devices != null && !performance)
+                if (devices != null && details && !performance)
                   TextButton.icon(
                       onPressed: devices.loadingInventory
                           ? null
@@ -126,7 +133,7 @@ class _DevicesHubState extends State<DevicesHub> {
               : devices != null
                   ? (details
                       ? _liveDetails(context, devices)
-                      : _inventory(context, devices))
+                      : _overview(devices))
                   : widget.session.api.isDemo
                       ? DevicePage(
                           device: device,
@@ -136,140 +143,62 @@ class _DevicesHubState extends State<DevicesHub> {
     ]);
   }
 
-  Widget _inventory(BuildContext context, DeviceMonitoringController c) =>
-      ListenableBuilder(
-          listenable: c,
-          builder: (context, _) {
-            final hosts = c.hosts;
-            return ListView(
-                key: const Key('devices-overview-scroll'),
-                padding: const EdgeInsets.all(24),
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(22),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.surfaceContainerHigh,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Your computers',
-                            style: Theme.of(context).textTheme.headlineMedium),
-                        const SizedBox(height: 8),
-                        const Text(
-                            'Select a computer to see its connection and monitoring status.'),
-                        const SizedBox(height: 16),
-                        Wrap(spacing: 8, runSpacing: 8, children: [
-                          _tag(context, '${hosts.length} in inventory'),
-                          if (c.inventoryError != null)
-                            _tag(context, 'Refresh failed', error: true)
-                          else if (c.loadingInventory)
-                            _tag(context, 'Refreshing inventory'),
-                        ]),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  if (c.loadingInventory && hosts.isEmpty)
-                    const LinearProgressIndicator(
-                        semanticsLabel: 'Loading computer inventory'),
-                  if (c.inventoryError != null)
-                    Card(
-                        child: ListTile(
-                            leading: const Icon(Icons.error_outline),
-                            title: const Text('Inventory needs attention'),
-                            subtitle: Text(c.inventoryError!),
-                            trailing: TextButton(
-                                onPressed: () => unawaited(c.refresh()),
-                                child: const Text('Retry')))),
-                  if (hosts.isEmpty &&
-                      !c.loadingInventory &&
-                      c.inventoryError == null)
-                    const Card(
-                        child: ListTile(
-                            leading: Icon(Icons.devices_other_outlined),
-                            title: Text('No verified computers yet'),
-                            subtitle: Text(
-                                'Connect a computer through pairing, or check monitoring access and grants. No device state is assumed.'))),
-                  LayoutBuilder(builder: (context, box) {
-                    final columns = box.maxWidth >= 740 ? 2 : 1;
-                    final width = (box.maxWidth - (columns - 1) * 12) / columns;
-                    return Wrap(spacing: 12, runSpacing: 12, children: [
-                      for (final host in hosts)
-                        SizedBox(
-                            width: width, child: _hostCard(context, c, host)),
-                    ]);
-                  }),
-                  const SizedBox(height: 16),
-                  const Text(
-                      'Monitoring is read-only. It grants no execution or workspace access.',
-                      style: TextStyle(fontSize: 12)),
-                ]);
-          });
+  Widget _overview(DeviceMonitoringController devices) {
+    final ssh = widget.ssh;
+    Widget inventory() => DeviceMonitorInventory.desktop(
+          monitor: devices,
+          onInspect: _select,
+          onConnect: widget.onConnect,
+          connectionBusy: disconnecting || ssh?.busy == true,
+          actionMessage: connectionMessage,
+          onDisconnect: ssh != null && ssh.api is SshDeviceTargetApi
+              ? (host) => unawaited(_disconnect(devices, ssh, host))
+              : null,
+        );
+    return ssh == null
+        ? inventory()
+        : ListenableBuilder(listenable: ssh, builder: (_, __) => inventory());
+  }
 
-  Widget _hostCard(BuildContext context, DeviceMonitoringController c,
-          MonitoringHost h) =>
-      Card(
-        key: ValueKey('host-card-${h.id}'),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: () => _select(h),
-          child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(children: [
-                      Icon(
-                          h.trust == 'local'
-                              ? Icons.laptop_windows_outlined
-                              : Icons.dns_outlined,
-                          size: 22),
-                      const SizedBox(width: 8),
-                      Expanded(
-                          child: Text(h.name,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleMedium)),
-                    ]),
-                    const SizedBox(height: 8),
-                    if (h.connectionMethod == 'ssh' &&
-                        h.connectionAlias != null)
-                      Text(h.connectionAlias!, overflow: TextOverflow.ellipsis),
-                    Text(
-                        connectionMethodLabel(h.trust,
-                            method: h.connectionMethod),
-                        style: Theme.of(context).textTheme.bodySmall),
-                    const SizedBox(height: 10),
-                    Wrap(spacing: 6, runSpacing: 6, children: [
-                      _tag(context, 'Connection: ${h.connectivity}'),
-                      _tag(context, 'Telemetry: ${h.access}'),
-                      if (h.connectionMethod == 'ssh')
-                        _tag(context, 'Command access: check SSH settings'),
-                      if (h.trust == 'revoked')
-                        _tag(context, 'Pairing revoked', error: true),
-                    ]),
-                    const SizedBox(height: 10),
-                    Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton(
-                            onPressed: () => _select(h),
-                            child: const Text('View details'))),
-                  ])),
-        ),
-      );
-
-  Widget _tag(BuildContext context, String text,
-          {bool error = false}) =>
-      Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                  color: error
-                      ? Theme.of(context).colorScheme.error
-                      : Theme.of(context).colorScheme.outlineVariant)),
-          child: Text(text, style: const TextStyle(fontSize: 11)));
+  Future<void> _disconnect(DeviceMonitoringController devices,
+      SshConnectionController ssh, MonitoringHost host) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Disconnect ${host.name}?'),
+        content: const Text(
+            'Odessy will stop monitoring this SSH device and remove its camera, mount, and command access. Your SSH keys will not change.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Disconnect'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || !identical(ssh, widget.ssh)) return;
+    if (ssh.busy) {
+      setState(() => connectionMessage =
+          'Wait for the current SSH operation to finish, then try again.');
+      return;
+    }
+    setState(() {
+      disconnecting = true;
+      connectionMessage = 'Disconnecting ${host.name}…';
+    });
+    await ssh.remove(expectedHostId: host.id);
+    if (!mounted || !identical(ssh, widget.ssh)) return;
+    await Future.wait([devices.refresh(), widget.session.refresh()]);
+    if (!mounted) return;
+    setState(() {
+      disconnecting = false;
+      connectionMessage = ssh.error.isNotEmpty ? ssh.error : ssh.message;
+    });
+  }
 
   Widget _liveDetails(BuildContext context, DeviceMonitoringController c) =>
       DevicePage(
@@ -278,6 +207,11 @@ class _DevicesHubState extends State<DevicesHub> {
           host: c.inspectedHost,
           controller: widget.session,
           onManagePairing: widget.onManagePairing,
+          deviceControls: switch ((c.inspectedHost, widget.ssh)) {
+            (final host?, final ssh?) when host.connectionMethod == 'ssh' =>
+              SshDeviceControls(controller: ssh, host: host),
+            _ => null,
+          },
           monitoringOverview: MonitoringDetails(
               showHeader: true,
               host: c.inspectedHost,

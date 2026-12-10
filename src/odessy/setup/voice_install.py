@@ -1241,6 +1241,14 @@ def dispatch(parameters, *, cancelled=lambda: False):
     tts_provider = parameters.get('tts_provider', 'kokoro')
     entries = _provider_entries(entries, tts_provider)
     features = parameters.get('features')
+    support_only = parameters.get('support_only', False)
+    if type(support_only) is not bool:
+        raise ValueError('support_only must be a boolean')
+    if support_only:
+        # Keep the user's models and executables. Only fetch runtime packages
+        # and the auxiliary wake models that load the chosen wake word.
+        entries = [entry for entry in entries if entry['kind'] == 'wheel'
+                   or entry.get('field') in ('wake_melspectrogram', 'wake_embedding', 'wake_vad')]
     if action == 'voice-plan':
         return plan(payload, manifest=entries, root=root, features=features)
     if action == 'voice-status':

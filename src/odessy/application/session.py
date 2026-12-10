@@ -460,7 +460,7 @@ class SessionController:
 
     def chat_devices(self):
         provider = getattr(self, '_device_inventory', None)
-        if provider is not None:
+        if provider is not None and not getattr(self, '_live_device_inventory', False):
             return provider()
         from odessy.tools.ssh_executor import connections
         devices = [{'id': 'local-laptop', 'name': 'This laptop', 'connected': True,
@@ -472,6 +472,8 @@ class SessionController:
             public = item.public()
             devices.append({'id': item.connection_id, 'name': public.get('name') or public['target'],
                             'connected': not item.revoked, 'kind': 'ssh', 'simulated': False})
+        if provider is not None:
+            devices.extend(provider())
         return devices
 
     def public_snapshot(self):
@@ -484,7 +486,15 @@ class SessionController:
         ssh_connection = getattr(self, '_ssh_command_connection', None)
         from odessy.tools.ssh_executor import connections
         ssh_fleet = getattr(self, '_ssh_command_fleet', False)
-        return {'id': self.id,
+        transcript = {}
+        recorder = getattr(self, '_conversation_recorder', None)
+        if recorder is not None and getattr(self, '_device_inventory', None) is not None:
+            from .conversations.store import StorageError
+            try:
+                transcript['recorded_transcript'] = recorder.store.chat_transcript(recorder.conversation_id)
+            except StorageError:
+                pass  # An unavailable history store must not hide the live session.
+        return {'id': self.id, **transcript,
                 'chat_devices': self.chat_devices(), 'selected_profile': self.selected_profile,
                 'ssh_command_target': ssh_connection.public() if ssh_connection else None,
                 **({'ssh_command_targets': [c.public() for c in connections()]} if ssh_fleet else {}),
@@ -612,9 +622,11 @@ class SessionController:
                 self.monitoring_sink.publish(safe)
             except Exception:
                 pass
+        recorder = getattr(self, '_conversation_recorder', None)
+        if event_type == 'transcript' and recorder is not None and recorder.turn_id:
+            data = {**data, 'turn_id': recorder.turn_id}
         self._sequence += 1
         event = {'id': self._sequence, 'type': event_type, 'time': time.time(), 'data': self._public(data or {})}
-        recorder = getattr(self, '_conversation_recorder', None)
         if recorder is not None and isinstance(event['data'], dict):
             from .conversations.store import StorageError
             try:

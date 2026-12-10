@@ -111,7 +111,7 @@ def _factory_runtime_keyword(factory):
 def create_app(controller_factory, *, config=None, settings=None, jobs=None, token=None,
                config_path=None, profiles=None, monitoring=None, runtime_configuration=None, desktop_voice=None,
                usage_history=None, agent_basics=None, conversations_enabled=False, voice_configuration=None,
-               device_jobs=None):
+               device_jobs=None, hardware=None):
     """Build an app; the caller owns loopback-only binding and displaying its token."""
     try:
         from fastapi import FastAPI, Request, HTTPException
@@ -191,7 +191,7 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
     register_marketplace(app)
     app.state.monitoring = monitoring
     from .ssh_connections import register as register_ssh_connections
-    register_ssh_connections(app, monitoring)
+    register_ssh_connections(app, monitoring, hardware)
     app.state.sessions, app.state.turn_tasks = sessions, tasks
     from .lan_connections import register as register_lan_connections
     register_lan_connections(app)
@@ -1256,7 +1256,20 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 async def run_turn():
                     nonlocal settled, entered_controller
                     entered_controller = True
-                    result=await controller.run_turn(data['text'], participant=data.get('participant'), turn_id=turn_id, admitted_epoch=epoch, **extra)
+                    from odessy.runtime.speech import current_speech, speech_scope
+                    # A device-capable voice turn speaks from the settled job record.
+                    # Preserve streaming for sessions with no enabled hardware.
+                    device_voice = (getattr(controller, '_live_device_inventory', False)
+                                    and bool(hardware.inventory()))
+                    with speech_scope(None if device_voice else current_speech()):
+                        result = await controller.run_turn(data['text'], participant=data.get('participant'),
+                                                           turn_id=turn_id, admitted_epoch=epoch, **extra)
+                    if device_voice:
+                        from dataclasses import replace
+                        from odessy.devices.hardware import spoken_job_outcome
+                        outcome = spoken_job_outcome(result)
+                        if outcome:
+                            result = replace(result, final_text=outcome)
                     settled = True
                     if timing is not None:
                         # Settle model time before waiting for outstanding speech.

@@ -3,9 +3,12 @@ import 'device_jobs.dart';
 typedef Json = Map<String, dynamic>;
 
 class ChatMessage {
-  const ChatMessage(this.role, this.text, {this.sentAt});
+  const ChatMessage(this.role, this.text,
+      {this.sentAt, this.turnId, this.eventId});
   final String role, text;
   final DateTime? sentAt;
+  final String? turnId;
+  final int? eventId;
 }
 
 class Session {
@@ -57,7 +60,22 @@ class Session {
   final List<SessionEvent> events;
   factory Session.fromJson(Json json) {
     final messages = <ChatMessage>[];
-    for (final turn in (json['history'] as List? ?? [])) {
+    final recorded = json['recorded_transcript'];
+    if (recorded is List) {
+      for (final row in recorded) {
+        if (row is Map &&
+            row['role'] is String &&
+            row['text'] is String &&
+            row['created_at'] is String &&
+            row['turn_id'] is String) {
+          messages.add(ChatMessage(row['role'], row['text'],
+              sentAt: DateTime.tryParse(row['created_at']),
+              turnId: row['turn_id']));
+        }
+      }
+    }
+    for (final turn
+        in (recorded is List ? const [] : json['history'] as List? ?? [])) {
       if (turn is Map) {
         if (turn['user'] is String)
           messages.add(ChatMessage('user', turn['user']));
@@ -70,26 +88,18 @@ class Session {
         .toList();
     // Events include the in-flight user message that isn't in bounded memory yet.
     final transcripts = events.where((e) => e.type == 'transcript').toList();
-    if (messages.isEmpty) {
-      messages.addAll(
-        transcripts.map(
-          (e) => ChatMessage(
-            e.data['role'] as String,
-            e.data['text'] as String,
-            sentAt: e.occurredAt,
-          ),
-        ),
-      );
-    } else if (json['running'] == true &&
+    ChatMessage fromEvent(SessionEvent event) =>
+        ChatMessage(event.data['role'] as String, event.data['text'] as String,
+            eventId: event.id,
+            sentAt: event.occurredAt,
+            turnId: event.data['turn_id'] as String?);
+    if (recorded is! List && messages.isEmpty) {
+      messages.addAll(transcripts.map(fromEvent));
+    } else if (recorded is! List &&
+        json['running'] == true &&
         transcripts.isNotEmpty &&
         transcripts.last.data['role'] == 'user') {
-      messages.add(
-        ChatMessage(
-          'user',
-          transcripts.last.data['text'] as String,
-          sentAt: transcripts.last.occurredAt,
-        ),
-      );
+      messages.add(fromEvent(transcripts.last));
     }
     // Match backwards: history and event windows can have different bounds, and
     // repeated prompts must retain the most recent matching occurrence.
@@ -99,13 +109,16 @@ class Session {
 
       for (var j = eventIndex; j >= 0; j--) {
         final event = transcripts[j];
+        final eventTurn = event.data['turn_id'];
         if (event.data['role'] == message.role &&
-            event.data['text'] == message.text) {
-          messages[i] = ChatMessage(
-            message.role,
-            message.text,
-            sentAt: event.occurredAt,
-          );
+            (eventTurn != null && message.turnId != null
+                ? eventTurn == message.turnId
+                : (event.data['text'] as String).trim() ==
+                    message.text.trim())) {
+          messages[i] = ChatMessage(message.role, message.text,
+              sentAt: message.sentAt ?? event.occurredAt,
+              turnId: message.turnId ?? eventTurn as String?,
+              eventId: event.id);
           eventIndex = j - 1;
           break;
         }

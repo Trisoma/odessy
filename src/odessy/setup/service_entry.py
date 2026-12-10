@@ -19,7 +19,7 @@ def run(selection,*,workspace,host='127.0.0.1',port=8765,token=None,watch_stdin=
     load_config_env()
     # Reuse the same validated export rules, without persisting credential contents.
     plan=build_plan(selection)
-    environment_text(plan)
+    environment_text(plan, allow_partial_voice=True)
     from odessy.credentials import configure_model
     if selection.model.provider not in ('ollama', 'lfm'):
         configure_model(selection.model)

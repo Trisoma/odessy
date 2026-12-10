@@ -43,7 +43,7 @@ def add(connection):
     _active = connection
 
 
-def disconnect(connection_id):
+def disconnect(connection_id, *, keep_lease=False):
     global _active
     connection = next((c for c in connections() if c.connection_id == connection_id), None)
     if connection is None:
@@ -56,7 +56,7 @@ def disconnect(connection_id):
                 process.kill()
             except ProcessLookupError:
                 pass
-    if connection.lease is not None:
+    if connection.lease is not None and not keep_lease and not owns_lease(connection.lease):
         close = getattr(connection.lease, 'close', None)
         if close is not None:
             close()

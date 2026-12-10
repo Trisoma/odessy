@@ -18,7 +18,7 @@ VERSION = 1
 MAX_REQUEST = 4096
 MAX_IMAGE = 256 * 1024
 SERVO_OPERATIONS = frozenset(("servo.move", "servo.gesture"))
-OPERATIONS = frozenset(("device.status", "camera.capture")) | SERVO_OPERATIONS
+OPERATIONS = frozenset(("device.status", "camera.capture", "controller.capabilities")) | SERVO_OPERATIONS
 
 
 @dataclass(frozen=True)
@@ -89,16 +89,47 @@ def camera_binary():
     return shutil.which("rpicam-still") or shutil.which("libcamera-still")
 
 
+def motion_ready(directory, remaining):
+    import hashlib
+    import sqlite3
+    try:
+        from .servo_plan import validate_config, _plan_directions
+    except ImportError:
+        from servo_plan import validate_config, _plan_directions
+    try:
+        config = validate_config(json.loads((directory / 'servo-config.json').read_text()))
+        digest = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+        boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        db = sqlite3.connect((directory / 'servo.sqlite').as_uri() + '?mode=ro', uri=True, timeout=.25)
+        try:
+            row = db.execute('SELECT value FROM state WHERE id=1').fetchone()
+        finally:
+            db.close()
+        state = json.loads(row[0]) if row is not None else {}
+        if not state.get('known') or state.get('boot') != boot or state.get('config') != digest:
+            return False
+        _plan_directions(config, state['position'], [])
+        _plan_directions(config, state['reference'], [])
+        result = subprocess.run(['pigs', 'pigpv'], capture_output=True, timeout=min(remaining, 1), check=False)
+        return result.returncode == 0 and result.stdout.strip().isdigit()
+    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, subprocess.SubprocessError):
+        return False
+
+
 def execute(request):
     remaining = request.deadline - time.time()
     if remaining <= 0:
         raise ValueError("Controller deadline expired; nothing captured")
     binary = camera_binary()
-    if request.operation == "device.status":
+    if request.operation in ("device.status", "controller.capabilities"):
         listing = subprocess.run([binary, "--list-cameras"], capture_output=True,
                                  timeout=min(remaining, 5), check=False) if binary else None
         available = bool(listing and listing.returncode == 0
                          and re.search(rb"(?m)^\s*0\s*:", listing.stdout + listing.stderr))
+        if request.operation == "controller.capabilities":
+            remaining = request.deadline - time.time()
+            return {"status": True, "photo": available, "motion": remaining > 0 and
+                    motion_ready(Path(__file__).resolve().parent, remaining)}, None
         return {"hostname": socket.gethostname(), "camera_available": available,
                 "camera": "ov5647" if listing and b"ov5647" in listing.stdout + listing.stderr else None,
                 "simulated": False}, None

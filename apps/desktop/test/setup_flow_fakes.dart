@@ -184,6 +184,7 @@ class FlowBackend implements SetupBackend {
   Completer<SetupReply>? pendingVoiceInstall;
   Completer<SetupReply>? pendingWakeInstall;
   String voiceInstallRoot = '';
+  Json detectedVoice = const {};
   bool closed = false;
   bool statusTruncated = false;
   List<Json> statusLogs = const [];
@@ -243,6 +244,7 @@ class FlowBackend implements SetupBackend {
           'bundle': r'C:\payload\wheelhouse',
           'verified': true,
         },
+      'voice-discover' => {'recommended': detectedVoice},
       'package-review' => {
           'plan_id': 'plan-1',
           'components': ['desktop', 'runtime'],

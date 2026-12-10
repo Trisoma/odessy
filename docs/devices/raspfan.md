@@ -1,5 +1,7 @@
 # Ask RaspFan for status and one photo
 
+Use [voice control in a normal Custom chat](voice-control.md) to connect a Pi under your own device name.
+
 **Source preview; not an installed-app qualification.** RaspFan is a real device.
 Atlas and Nova remain simulated. Servo setup is documented [separately](servo-move.md). This slice has no new panel,
 provider dependency, installer change, or automatic device discovery.

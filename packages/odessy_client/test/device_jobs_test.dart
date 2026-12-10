@@ -40,6 +40,8 @@ void main() {
       {'conversation_id': 7},
       {'conversation_id': '../foreign'},
       {'conversation_id': ''},
+      {'turn_id': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'},
+      {'conversation_id': 'saved-a', 'turn_id': '../turn'},
       {
         'result': {'text': 'x' * 32769}
       },
@@ -115,7 +117,11 @@ void main() {
         request.response.headers.contentType = ContentType.json;
         request.response.write(jsonEncode({
           'jobs': [
-            {...jobJson(), 'conversation_id': foreign ? 'other' : 'saved-a'}
+            {
+              ...jobJson(),
+              'conversation_id': foreign ? 'other' : 'saved-a',
+              'turn_id': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+            }
           ]
         }));
       }
@@ -126,6 +132,7 @@ void main() {
     try {
       final jobs = await api.conversationDeviceJobs('saved-a');
       expect(jobs.single.sessionId, 'chat-a');
+      expect(jobs.single.turnId, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
       expect(await api.conversationDeviceArtifact('saved-a', jobs.single), png);
       expect(paths, [
         '/v1/conversations/saved-a/device-jobs',

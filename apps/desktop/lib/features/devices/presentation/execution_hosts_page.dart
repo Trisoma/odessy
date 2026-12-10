@@ -4,7 +4,9 @@ import '../../../app/execution_hosts_controller.dart';
 import '../../../app/ssh_connection_controller.dart';
 
 class ExecutionHostsPage extends StatefulWidget {
-  const ExecutionHostsPage({super.key, required this.controller, this.ssh});
+  const ExecutionHostsPage(
+      {super.key, required this.controller, this.ssh, this.onSshConnected});
+  final VoidCallback? onSshConnected;
   final ExecutionHostsController controller;
   final SshConnectionController? ssh;
   @override
@@ -39,8 +41,9 @@ class _ExecutionHostsPageState extends State<ExecutionHostsPage> {
           Text('Connect a computer',
               style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: 8),
-          const Text(
-              'Connect with SSH, then explicitly select it for agent commands. OdessyExecutor LAN remains experimental.'),
+          Text(widget.onSshConnected == null
+              ? 'Connect with SSH, then explicitly select it for agent commands. OdessyExecutor LAN remains experimental.'
+              : 'Enter the SSH address. Choose a name you can use in Chat.'),
           const SizedBox(height: 12),
           if (widget.ssh == null)
             const Card(
@@ -49,7 +52,8 @@ class _ExecutionHostsPageState extends State<ExecutionHostsPage> {
                     child: Text(
                         'SSH setup needs the local Odessy service. Connect the service to inspect your aliases.')))
           else
-            _SshSection(controller: widget.ssh!),
+            _SshSection(
+                controller: widget.ssh!, onConnected: widget.onSshConnected),
           const SizedBox(height: 24),
           const Divider(),
           const SizedBox(height: 12),
@@ -108,7 +112,8 @@ class _ExecutionHostsPageState extends State<ExecutionHostsPage> {
 }
 
 class _SshSection extends StatefulWidget {
-  const _SshSection({required this.controller});
+  const _SshSection({required this.controller, this.onConnected});
+  final VoidCallback? onConnected;
   final SshConnectionController controller;
   @override
   State<_SshSection> createState() => _SshSectionState();
@@ -118,15 +123,19 @@ class _SshSectionState extends State<_SshSection> {
   final targetInput = TextEditingController();
   final portInput = TextEditingController();
   final passwordInput = TextEditingController();
+  final displayNameInput = TextEditingController();
   bool obscurePassword = true;
   bool initialized = false;
   SshConnectionApi? inputService;
   String validation = '';
+  bool attempted = false;
+  bool get connectOnly => widget.onConnected != null;
   SshConnectionController get controller => widget.controller;
 
   @override
   void dispose() {
     targetInput.dispose();
+    displayNameInput.dispose();
     portInput.dispose();
     passwordInput.clear();
     passwordInput.dispose();
@@ -144,11 +153,23 @@ class _SshSectionState extends State<_SshSection> {
           : 'Port must be a number between 1 and 65535.');
       return;
     }
-    setState(() => validation = '');
+    setState(() {
+      validation = '';
+      attempted = true;
+    });
     var password = passwordInput.text;
     passwordInput.clear();
     try {
-      await controller.connect(address, port: port, password: password);
+      final ok = await controller.connect(address,
+          port: port,
+          password: password,
+          displayName: displayNameInput.text.trim());
+      if (mounted && ok && connectOnly) {
+        targetInput.clear();
+        displayNameInput.clear();
+        portInput.clear();
+        widget.onConnected!();
+      }
     } finally {
       password = '';
     }
@@ -168,9 +189,11 @@ class _SshSectionState extends State<_SshSection> {
         if (!identical(inputService, c.api)) {
           inputService = c.api;
           targetInput.clear();
+          displayNameInput.clear();
           portInput.clear();
           passwordInput.clear();
           initialized = false;
+          attempted = false;
           validation = '';
         }
         if (c.api == null) {
@@ -179,7 +202,7 @@ class _SshSectionState extends State<_SshSection> {
                   padding: EdgeInsets.all(16),
                   child: Text('Connect the local Odessy service to use SSH.')));
         }
-        if (!initialized && c.hasTarget) {
+        if (!connectOnly && !initialized && c.hasTarget) {
           initialized = true;
           targetInput.text = '${c.target?['target']?['alias'] ?? ''}';
           final port = c.target?['target']?['port'];
@@ -211,6 +234,20 @@ class _SshSectionState extends State<_SshSection> {
                                 helperText: 'Example: jaimef@10.1.1.2'),
                             onChanged: (_) => _edited(),
                             onSubmitted: (_) => _connect()),
+                        if (connectOnly || c.hardwareAvailable) ...[
+                          const SizedBox(height: 12),
+                          TextField(
+                              key: const Key('ssh-display-name'),
+                              controller: displayNameInput,
+                              enabled: !c.busy,
+                              maxLength: 120,
+                              textCapitalization: TextCapitalization.words,
+                              decoration: const InputDecoration(
+                                  labelText: 'Device name (optional)',
+                                  helperText:
+                                      'Use this name when asking Odessy to control the device.'),
+                              onSubmitted: (_) => _connect()),
+                        ],
                         const SizedBox(height: 12),
                         ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 180),
@@ -256,9 +293,10 @@ class _SshSectionState extends State<_SshSection> {
                                   key: const Key('ssh-connect'),
                                   onPressed: c.busy ? null : _connect,
                                   icon: const Icon(Icons.link),
-                                  label: Text(
-                                      c.hasTarget ? 'Reconnect' : 'Connect')),
-                              if (c.hasTarget)
+                                  label: Text(!connectOnly && c.hasTarget
+                                      ? 'Reconnect'
+                                      : 'Connect')),
+                              if (!connectOnly && c.hasTarget)
                                 OutlinedButton(
                                     onPressed: c.busy ? null : c.remove,
                                     child: const Text('Disconnect')),
@@ -274,7 +312,9 @@ class _SshSectionState extends State<_SshSection> {
                           const Padding(
                               padding: EdgeInsets.only(top: 12),
                               child: LinearProgressIndicator()),
-                        if (validation.isNotEmpty || c.message.isNotEmpty)
+                        if (validation.isNotEmpty ||
+                            ((!connectOnly || attempted) &&
+                                c.message.isNotEmpty))
                           Padding(
                               padding: const EdgeInsets.only(top: 12),
                               child: Semantics(
@@ -291,9 +331,16 @@ class _SshSectionState extends State<_SshSection> {
                                                   .error
                                               : null)))),
                       ]))),
-          if (c.test != null) _testCard(context, c.test!),
-          if (c.hasTarget) _targetCard(context, c, c.status),
-          if (c.hasTarget && c.api is SshExecutionApi)
+          if ((!connectOnly || attempted) && c.test != null)
+            _testCard(context, c.test!),
+          if (!connectOnly && c.hasTarget) _targetCard(context, c, c.status),
+          if (!connectOnly &&
+              c.hardwareAvailable &&
+              (c.hasTarget ||
+                  c.hardwareDevices.isNotEmpty ||
+                  c.hardwareError.isNotEmpty))
+            _hardwareCard(context, c),
+          if (!connectOnly && c.hasTarget && c.api is SshExecutionApi)
             Card(
                 child: Padding(
                     padding: const EdgeInsets.all(16),
@@ -333,7 +380,8 @@ class _SshSectionState extends State<_SshSection> {
                           if (c.aliases.isNotEmpty)
                             DropdownButtonFormField<String>(
                                 key: ValueKey('ssh-alias-${c.selected}'),
-                                initialValue: c.aliases.contains(c.selected)
+                                initialValue: (!connectOnly || initialized) &&
+                                        c.aliases.contains(c.selected)
                                     ? c.selected
                                     : null,
                                 decoration: const InputDecoration(
@@ -358,9 +406,9 @@ class _SshSectionState extends State<_SshSection> {
                               onPressed: c.busy ? null : c.refreshAliases,
                               icon: const Icon(Icons.refresh),
                               label: const Text('Refresh aliases')),
-                          if (c.identity != null)
+                          if ((!connectOnly || attempted) && c.identity != null)
                             _identityCard(context, c, c.identity!),
-                          if (c.identity != null)
+                          if ((!connectOnly || attempted) && c.identity != null)
                             SelectableText(
                                 'Connection target: ${c.identity!['alias']}\n'
                                 'Resolved: ${c.identity!['user']}@${c.identity!['endpoint']}\n'
@@ -371,6 +419,167 @@ class _SshSectionState extends State<_SshSection> {
               ]),
         ]);
       });
+  Future<void> _enableHardware(BuildContext context, String hostId) async {
+    final service = controller.api;
+    final name =
+        '${controller.target?['target']?['display_name'] ?? controller.target?['target']?['alias']}';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Enable camera and mount for $name?'),
+        content: const Text(
+          'Odessy will check which controls are available. Each action still needs approval in Chat.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Enable'),
+          ),
+        ],
+      ),
+    );
+    if (mounted &&
+        confirmed == true &&
+        identical(service, controller.api) &&
+        controller.targetHostId == hostId) {
+      await controller.enableHardware(hostId);
+    }
+  }
+
+  Future<void> _renameHardware(BuildContext context, Json device) async {
+    final service = controller.api;
+    final form = GlobalKey<FormState>();
+    var alias = device['alias'] as String;
+    final updated = await showDialog<String>(
+      context: context,
+      builder: (context) {
+        void submit() {
+          if (form.currentState?.validate() == true) {
+            Navigator.pop(context, alias.trim());
+          }
+        }
+
+        return AlertDialog(
+          title: const Text('Rename device'),
+          content: Form(
+            key: form,
+            child: TextFormField(
+              autofocus: true,
+              initialValue: alias,
+              maxLength: 120,
+              decoration: const InputDecoration(labelText: 'Device name'),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'Enter a device name.'
+                  : null,
+              onChanged: (value) => alias = value,
+              onFieldSubmitted: (_) => submit(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(onPressed: submit, child: const Text('Rename')),
+          ],
+        );
+      },
+    );
+    if (mounted && updated != null && identical(service, controller.api)) {
+      await controller.renameHardware(device['id'] as String, updated);
+    }
+  }
+
+  Widget _hardwareCard(BuildContext context, SshConnectionController c) {
+    final hostId = c.targetHostId;
+    final selected = c.selectedHardware;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Camera and mount',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Use an enabled device by name in a Custom chat. Approve each action in Chat.',
+            ),
+            if (c.hardwareError.isNotEmpty)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  c.hardwareError,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            if (c.busyAction == 'hardware') const LinearProgressIndicator(),
+            if (hostId != null && c.target?['target']?['connected'] != false)
+              FilledButton.icon(
+                key: const Key('ssh-enable-hardware'),
+                onPressed:
+                    c.busy ? null : () => _enableHardware(context, hostId),
+                icon: const Icon(Icons.videocam_outlined),
+                label: Text(
+                  selected == null
+                      ? 'Enable camera and mount'
+                      : 'Recheck capabilities',
+                ),
+              ),
+            for (final device in c.hardwareDevices) ...[
+              const Divider(),
+              Text(
+                device['alias'] as String,
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              Wrap(
+                spacing: 18,
+                runSpacing: 8,
+                children: [
+                  for (final (label, capability) in const [
+                    ('Status', 'device.status'),
+                    ('Photo', 'device.image'),
+                    ('Calibrated motion', 'servo.move'),
+                  ])
+                    _capability(
+                      context,
+                      label,
+                      (device['capabilities'] as List?)?.contains(capability) ==
+                              true
+                          ? 'available'
+                          : 'unavailable',
+                    ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                children: [
+                  TextButton(
+                    onPressed:
+                        c.busy ? null : () => _renameHardware(context, device),
+                    child: const Text('Rename'),
+                  ),
+                  TextButton(
+                    onPressed: c.busy
+                        ? null
+                        : () => c.disableHardware(device['id'] as String),
+                    child: const Text('Disable camera and mount'),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   String _fingerprints(Object? value) =>
       value is List && value.isNotEmpty ? value.join(', ') : 'none';
 

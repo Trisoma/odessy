@@ -7,6 +7,7 @@ import 'package:odessy_client/odessy_client.dart';
 import 'app/theme.dart';
 import 'features/devices/controllers/device_monitoring_controller.dart';
 import 'features/devices/presentation/device_layout_prototype.dart';
+import 'features/devices/presentation/device_monitor_inventory.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -45,7 +46,7 @@ class _DeviceLayoutPreviewAppState extends State<DeviceLayoutPreviewApp> {
   late bool _dark = widget.initialDark;
   final _monitor = DeviceMonitoringController();
   final _http = HttpClient()..connectionTimeout = const Duration(seconds: 5);
-  Map<String, PreviewConnection> _connections = {};
+  Map<String, DeviceMonitorConnection> _connections = {};
   bool _changingConnection = false;
   String? _connectionError;
 
@@ -83,7 +84,7 @@ class _DeviceLayoutPreviewAppState extends State<DeviceLayoutPreviewApp> {
       final data = jsonDecode(body) as Map<String, dynamic>;
       final connections = data.map((id, value) => MapEntry(
           id,
-          PreviewConnection(
+          DeviceMonitorConnection(
               connected: value['connected'] as bool,
               connectedAfter: DateTime.tryParse(
                   value['connected_after'] as String? ?? ''))));

@@ -15,6 +15,7 @@ class DevicePage extends StatefulWidget {
       required this.controller,
       this.host,
       this.monitoringOverview,
+      this.deviceControls,
       this.monitoringHistory,
       this.onManagePairing,
       this.onPair});
@@ -24,7 +25,7 @@ class DevicePage extends StatefulWidget {
   /// view, which never claims a live device state.
   final MonitoringHost? host;
   final DesktopSession controller;
-  final Widget? monitoringOverview, monitoringHistory;
+  final Widget? monitoringOverview, monitoringHistory, deviceControls;
   final VoidCallback? onManagePairing, onPair;
 
   @override
@@ -135,9 +136,13 @@ class _DevicePageState extends State<DevicePage> {
                                     setState(() => section = value.single),
                               ),
                             const SizedBox(height: OdessyTokens.spaceLarge),
-                            if (section == _DeviceSection.overview)
-                              widget.monitoringOverview ?? _overview(context)
-                            else if (section == _DeviceSection.history)
+                            if (section == _DeviceSection.overview) ...[
+                              widget.monitoringOverview ?? _overview(context),
+                              if (widget.deviceControls != null) ...[
+                                const SizedBox(height: 12),
+                                widget.deviceControls!,
+                              ],
+                            ] else if (section == _DeviceSection.history)
                               widget.monitoringHistory!
                             else
                               _settings(context),

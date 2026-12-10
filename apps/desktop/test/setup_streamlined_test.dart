@@ -71,6 +71,50 @@ Future<void> _openVoiceStep(WidgetTester tester, FlowBackend backend,
 }
 
 void main() {
+  testWidgets('first install persists detected speech and wake automatically',
+      (tester) async {
+    final backend = FlowBackend()
+      ..detectedVoice = {
+        'tts_provider': 'piper',
+        'whisper_bin': 'C:/voice/whisper-cli.exe',
+        'whisper_model': 'C:/voice/ggml-base.bin',
+        'tts_executable': 'C:/voice/piper.exe',
+        'tts_model': 'C:/voice/en.onnx',
+        'wake_model': 'C:/voice/hey_odessy.onnx',
+      };
+    await _openReview(tester, backend);
+    await tester.tap(find.text('Install'));
+    for (var i = 0; i < 90; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    final install = backend.requests.singleWhere(
+        (request) => request.parameters['action'] == 'package-install');
+    expect((install.parameters['selection'] as Map)['voice'], {
+      ...backend.detectedVoice,
+      'enabled': true,
+    });
+    expect(
+        backend.requests.any((request) =>
+            request.parameters['action'] == 'voice-install' &&
+            request.parameters['support_only'] == true),
+        isTrue);
+    expect(backend.voiceDependenciesInstalled, isTrue);
+    expect(backend.wakeDependenciesInstalled, isTrue);
+  });
+
+  testWidgets('first install saves partial speech and keeps voice on',
+      (tester) async {
+    final backend = FlowBackend()
+      ..detectedVoice = {'whisper_model': 'C:/voice/ggml-base.bin'};
+    await _openReview(tester, backend);
+    final review = backend.requests.lastWhere(
+        (request) => request.parameters['action'] == 'package-review');
+    expect((review.parameters['selection'] as Map)['voice'], {
+      'enabled': true,
+      'tts_provider': 'piper',
+      'whisper_model': 'C:/voice/ggml-base.bin',
+    });
+  });
   for (final failure in ['dependencies', 'model-load']) {
     testWidgets('Piper $failure failure stays disabled and offers retry',
         (tester) async {
@@ -239,8 +283,11 @@ void main() {
     final backend = FlowBackend();
     await _openVoiceStep(tester, backend, kokoro: false);
     expect(find.text('Piper (recommended for CPU)'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('setup-voice-toggle')));
-    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<SwitchListTile>(find.byKey(const Key('setup-voice-toggle')))
+            .value,
+        isTrue);
     for (final field in {
       'setup-whisper-bin': 'C:/voice/whisper.exe',
       'setup-whisper-model': 'C:/voice/whisper.bin',
@@ -269,8 +316,11 @@ void main() {
       (tester) async {
     final backend = MissingVoiceWheelsBackend();
     await _openVoiceStep(tester, backend);
-    await tester.tap(find.byKey(const Key('setup-voice-toggle')));
-    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<SwitchListTile>(find.byKey(const Key('setup-voice-toggle')))
+            .value,
+        isTrue);
     for (final field in {
       'setup-whisper-bin': 'C:/voice/whisper-cli.exe',
       'setup-whisper-model': 'C:/voice/whisper.bin',
@@ -397,6 +447,7 @@ void main() {
   testWidgets('user can cancel an in-progress voice download', (tester) async {
     final backend = FlowBackend()..pendingVoiceInstall = Completer();
     await _openVoiceStep(tester, backend);
+    await tester.ensureVisible(find.byKey(const Key('setup-voice-download')));
     await tester.tap(find.byKey(const Key('setup-voice-download')));
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 50));
@@ -422,6 +473,7 @@ void main() {
       (tester) async {
     final backend = FlowBackend();
     await _openVoiceStep(tester, backend);
+    await tester.ensureVisible(find.byKey(const Key('setup-voice-download')));
     await tester.tap(find.byKey(const Key('setup-voice-download')));
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 50));
@@ -535,6 +587,7 @@ void main() {
     // to do; an installed voice folder must not offer a download again.
     final backend = FlowBackend()..voiceInstalled = true;
     await _openVoiceStep(tester, backend);
+    await tester.ensureVisible(find.byKey(const Key('setup-voice-download')));
     await tester.tap(find.byKey(const Key('setup-voice-download')));
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 50));
@@ -549,6 +602,7 @@ void main() {
       ..failActions = {'voice-install'}
       ..failureReason = 'the connection was interrupted';
     await _openVoiceStep(tester, backend);
+    await tester.ensureVisible(find.byKey(const Key('setup-voice-download')));
     await tester.tap(find.byKey(const Key('setup-voice-download')));
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 50));

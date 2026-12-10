@@ -58,13 +58,14 @@ class DeviceJob {
     required this.cancelRequested,
     this.reason,
     this.conversationId,
+    this.turnId,
     this.result,
     this.artifact,
   });
   final String id, sessionId, deviceId, alias, operation, state;
   final int generation;
   final bool dispatched, cancelRequested;
-  final String? reason, conversationId;
+  final String? reason, conversationId, turnId;
   final Map<String, dynamic>? result;
   final DeviceArtifact? artifact;
   factory DeviceJob.fromJson(Map<String, dynamic> json) {
@@ -88,6 +89,13 @@ class DeviceJob {
         throw const FormatException('Invalid conversation identity');
       }
       devicePathId(conversationId);
+    }
+    final turnId = json['turn_id'];
+    if (turnId != null &&
+        (conversationId == null ||
+            turnId is! String ||
+            !RegExp(r'^[0-9a-f]{32}$').hasMatch(turnId))) {
+      throw const FormatException('Invalid device job turn identity');
     }
     if (!const [
           'queued',
@@ -129,6 +137,7 @@ class DeviceJob {
       cancelRequested: json['cancel_requested'] as bool,
       reason: reason as String?,
       conversationId: conversationId as String?,
+      turnId: turnId as String?,
       result: result == null
           ? null
           : Map.unmodifiable(result as Map<String, dynamic>),

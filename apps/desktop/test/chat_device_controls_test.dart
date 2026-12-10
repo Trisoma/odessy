@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,8 +10,11 @@ import 'package:odessy_desktop/features/conversation/presentation/conversation.d
 import 'package:odessy_desktop/features/conversation/controllers/device_results_controller.dart';
 import 'package:odessy_desktop/features/conversation/presentation/chat_device_status.dart';
 import 'package:odessy_desktop/features/conversation/presentation/composer_context_bar.dart';
+import 'package:odessy_desktop/features/history/controllers/basics_controller.dart';
+import 'package:odessy_desktop/features/history/presentation/saved_chat.dart';
 
-DeviceJob recordedJob(String sid, {String? cid}) => DeviceJob.fromJson({
+DeviceJob recordedJob(String sid, {String? cid, String state = 'completed'}) =>
+    DeviceJob.fromJson({
       'id': 'job-a',
       'session_id': sid,
       'conversation_id': cid,
@@ -20,7 +24,31 @@ DeviceJob recordedJob(String sid, {String? cid}) => DeviceJob.fromJson({
       'generation': 1,
       'dispatched': true,
       'cancel_requested': false,
+      'state': state,
+    });
+
+final photoBytes = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jL1sAAAAASUVORK5CYII=');
+
+DeviceJob photoJob(String sid, {String? cid, String? turnId}) =>
+    DeviceJob.fromJson({
+      'id': 'job-a',
+      'session_id': sid,
+      'conversation_id': cid,
+      'turn_id': turnId,
+      'device_id': 'camera-id',
+      'alias': 'camera',
+      'operation': 'device.image',
+      'generation': 1,
+      'dispatched': true,
+      'cancel_requested': false,
       'state': 'completed',
+      'artifact': {
+        'artifact_id': 'image-a',
+        'job_id': 'job-a',
+        'byte_size': photoBytes.length,
+        'media_type': 'image/png',
+      },
     });
 
 class ResultsApi extends DemoApi implements DeviceJobsApi {
@@ -37,10 +65,171 @@ class ResultsApi extends DemoApi implements DeviceJobsApi {
   @override
   Future<DeviceJob> deviceJob(String sid, String id) async => recordedJob(sid);
   @override
-  Future<Uint8List> deviceArtifact(DeviceJob job) async => Uint8List(0);
+  Future<Uint8List> deviceArtifact(DeviceJob job) async => photoBytes;
+}
+
+class SavedResultsApi extends ResultsApi implements ConversationDeviceJobsApi {
+  final artifact = Completer<Uint8List>();
+  @override
+  Future<List<DeviceJob>> conversationDeviceJobs(String conversationId) =>
+      deviceJobs(conversationId);
+  @override
+  Future<Uint8List> conversationDeviceArtifact(
+          String conversationId, DeviceJob job) =>
+      artifact.future;
 }
 
 void main() {
+  for (final readOnly in [false, true]) {
+    testWidgets(
+        'a saved photo stays with its capture after reopening ($readOnly)',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1000, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final api = SavedResultsApi();
+      const cid = 'cccccccccccccccccccccccccccccccc',
+          capture = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+      const followup = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      const time = '2026-12-10T00:00:00Z';
+      final transcript = [
+        ('user', 'Take a photo.', capture),
+        ('assistant', 'Saved.', capture),
+        ('user', 'What is in it?', followup),
+        ('assistant', 'A desk.', followup),
+      ];
+      final controller = DesktopSession(api)
+        ..connected = true
+        ..session = Session.fromJson({
+          'id': 'resumed-a',
+          'conversation_id': cid,
+          'selected_profile': 'auto',
+          'recorded_transcript': [
+            for (final (role, text, turn) in transcript)
+              {'role': role, 'text': text, 'turn_id': turn, 'created_at': time},
+          ],
+        });
+      final basics = BasicsController(controller)
+        ..selected = SavedConversation.fromJson({
+          'version': 1,
+          'id': cid,
+          'project_id': 'dddddddddddddddddddddddddddddddd',
+          'engine': 'legacy',
+          'profile': 'auto',
+          'title': 'Camera chat',
+          'pinned': false,
+          'archived': false,
+          'revision': 4,
+          'created_at': time,
+          'updated_at': time,
+          'continuation': 'continuable',
+        })
+        ..events = [
+          for (final (index, (role, text, turn)) in transcript.indexed)
+            SavedEvent.fromJson({
+              'sequence': index + 1,
+              'event_id': '$turn:$role',
+              'kind': role,
+              'created_at': time,
+              'payload': {'text': text},
+            }),
+        ];
+      addTearDown(controller.dispose);
+      addTearDown(basics.dispose);
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: readOnly
+                  ? SavedChatView(controller: basics, onManage: () {})
+                  : ConversationPage(controller: controller))));
+      api.pending.single
+          .complete([photoJob('old-a', cid: cid, turnId: capture)]);
+      await tester.pumpAndSettle();
+      final image = find.byKey(const ValueKey('device-image-job-a'));
+      expect(image, findsNothing);
+      api.artifact.complete(photoBytes);
+      await tester.pumpAndSettle();
+      expect(image, findsOneWidget);
+      expect(tester.getTopLeft(find.text('Take a photo.')).dy,
+          lessThan(tester.getTopLeft(image).dy));
+      expect(tester.getTopLeft(image).dy,
+          lessThan(tester.getTopLeft(find.text('What is in it?')).dy));
+      expect(api.requests, [cid]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('a photo stays by its original prompt as later turns arrive',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1000, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = ResultsApi();
+    final controller = DesktopSession(api)..connected = true;
+    addTearDown(controller.dispose);
+    const photoPrompt = 'Take a photo with camera.';
+    const laterPrompt = 'Can camera nod?';
+    Session snapshot({bool later = false}) => Session.fromJson({
+          'id': 'a',
+          'selected_profile': 'auto',
+          'running': !later,
+          'history': [
+            if (later) ...[
+              {'user': photoPrompt, 'assistant': 'Photo saved.'},
+              {'user': laterPrompt, 'assistant': 'Yes.'},
+            ],
+          ],
+          'events': [
+            {
+              'id': 1,
+              'type': 'transcript',
+              'time': 1,
+              'data': {'role': 'user', 'text': photoPrompt},
+            },
+            {
+              'id': 2,
+              'type': 'progress',
+              'data': {'device_job_id': 'job-a'},
+            },
+            if (later) ...[
+              {
+                'id': 3,
+                'type': 'transcript',
+                'time': 2,
+                'data': {'role': 'assistant', 'text': 'Photo saved.\n'},
+              },
+              {
+                'id': 4,
+                'type': 'transcript',
+                'time': 3,
+                'data': {'role': 'user', 'text': laterPrompt},
+              },
+              {
+                'id': 5,
+                'type': 'transcript',
+                'time': 4,
+                'data': {'role': 'assistant', 'text': 'Yes.'},
+              },
+            ]
+          ],
+        });
+    Widget page() => MaterialApp(
+        home: Scaffold(body: ConversationPage(controller: controller)));
+    controller.session = snapshot();
+    await tester.pumpWidget(page());
+    api.pending.single.complete([photoJob('a')]);
+    await tester.pump();
+    await tester.pump();
+    final image = find.byKey(const ValueKey('device-image-job-a'));
+    expect(image, findsOneWidget);
+    expect(tester.getTopLeft(find.text(photoPrompt)).dy,
+        lessThan(tester.getTopLeft(image).dy));
+
+    controller.session = snapshot(later: true);
+    await tester.pumpWidget(page());
+    await tester.pumpAndSettle();
+    expect(image, findsOneWidget);
+    expect(tester.getTopLeft(image).dy,
+        lessThan(tester.getTopLeft(find.text(laterPrompt)).dy));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   for (final brightness in Brightness.values) {
     testWidgets(
         'device count is read-only and workspace stays keyboard accessible in $brightness',
@@ -159,11 +348,11 @@ void main() {
     Widget page(DesktopSession c) =>
         MaterialApp(home: Scaffold(body: ConversationPage(controller: c)));
     await tester.pumpWidget(page(first));
-    firstApi.pending.single.complete([recordedJob('a')]);
+    firstApi.pending.single.complete([recordedJob('a', state: 'unconfirmed')]);
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('device-details-job-a')), findsOneWidget);
+    expect(find.text('Outcome unknown · atlas'), findsOneWidget);
     await tester.pumpWidget(page(second));
-    expect(find.byKey(const ValueKey('device-details-job-a')), findsNothing);
+    expect(find.text('Outcome unknown · atlas'), findsNothing);
     expect(secondApi.requests, ['b']);
     secondApi.pending.single.complete([]);
     await tester.pumpAndSettle();

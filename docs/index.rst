@@ -37,6 +37,7 @@ you need it.
     ui/index
     devices/raspfan
     devices/servo-move
+    devices/voice-control
 
 .. toctree::
     :maxdepth: 2
@@ -62,6 +63,8 @@ you need it.
 
     zh-CN/devices/raspfan
     zh-CN/devices/servo-move
+    zh-CN/devices/voice-control
     es/devices/raspfan
     es/devices/servo-move
+    es/devices/voice-control
     GitHub <https://github.com/Trisoma/odessy>

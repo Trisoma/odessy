@@ -705,3 +705,38 @@ async def test_cloud_model_cannot_authorize_a_denied_tool() -> None:
 
     with pytest.raises(PermissionError, match="terminal.run"):
         await agent.run_turn("run pwd")
+
+@pytest.mark.parametrize('protocol', ['openai', 'anthropic', 'ollama'])
+def test_photo_follow_up_supplies_real_image_input(protocol):
+    from base64 import b64encode
+    from odessy.config.deployment import model_tool_scope
+    from odessy.devices.job_simulator import fixture_png
+    from odessy.devices.photos import ModelPhoto, device_photo_scope, expose_photo
+    from odessy.models.ollama_model import _observation_messages
+
+    image = fixture_png()
+    data = b64encode(image).decode('ascii')
+    question = 'What is in that photo?'
+    observation = ToolObservation(ToolRequest('device.photo', {}),
+                                  {'status': 'ok', 'photo_job_id': 'job-one'})
+    with model_tool_scope({'device.photo'}), device_photo_scope():
+        assert expose_photo(ModelPhoto('job-one', image, 'image/png'))
+        if protocol == 'openai':
+            model = QueuedOpenAI([openai_reply(calls=[('photo', 'device__photo', {})]),
+                                  openai_reply('An image.')], provider='openai')
+            assert model.propose(question) == observation.request
+            model.respond_to_observation(question, observation)
+            assert model.payloads[1]['messages'][-1]['content'] == [
+                {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + data}}
+            ]
+        elif protocol == 'anthropic':
+            model = QueuedClaude([claude_reply(tool=('photo', 'device__photo', {})),
+                                  claude_reply(text='An image.')])
+            assert model.propose(question) == observation.request
+            model.respond_to_observation(question, observation)
+            block = model.params[1]['messages'][-1]['content'][-1]
+            assert block['type'] == 'image'
+            assert block['source'] == {'type': 'base64', 'media_type': 'image/png', 'data': data}
+        else:
+            assert _observation_messages(question, [observation])[-1]['images'] == [data]
+    assert 'images' not in _observation_messages(question, [observation])[-1]

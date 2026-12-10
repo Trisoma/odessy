@@ -298,6 +298,11 @@ abstract interface class SshConnectionApi {
   Future<Json> sshComputer();
 }
 
+/// Disconnect the specific monitored SSH device shown to the user.
+abstract interface class SshDeviceTargetApi {
+  Future<Json> removeSshDeviceTarget(String hostId);
+}
+
 /// Optional password actions. Credentials are sent only to the authenticated local service.
 abstract interface class SshPasswordConnectionApi {
   Future<Json> testSshPassword(String target, String password);
@@ -307,6 +312,19 @@ abstract interface class SshPasswordConnectionApi {
 /// Alpha session-only SSH connection; credentials never become preferences.
 abstract interface class TemporarySshConnectionApi {
   Future<Json> connectSsh(String target, {int? port, String password = ''});
+}
+
+abstract interface class SshHardwareApi {
+  Future<Json> connectNamedSsh(
+    String target, {
+    int? port,
+    String password = '',
+    required String displayName,
+  });
+  Future<Json> sshHardwareStatus();
+  Future<Json> enableSshHardware(String hostId);
+  Future<Json> renameSshHardware(String deviceId, String alias);
+  Future<Json> disableSshHardware(String deviceId);
 }
 
 abstract interface class MultiHostSshApi {
@@ -382,8 +400,10 @@ class LocalApi
         LiveVoiceConfigurationApi,
         ExecutionHostsApi,
         SshConnectionApi,
+        SshDeviceTargetApi,
         SshPasswordConnectionApi,
         TemporarySshConnectionApi,
+        SshHardwareApi,
         SshExecutionApi,
         MultiHostSshApi {
   LocalApi(this.base, String token) : _token = token {
@@ -776,10 +796,40 @@ class LocalApi
           const Duration(seconds: 25));
   @override
   Future<Json> removeSshTarget() => _sshJson('/v1/ssh/target', 'DELETE');
+
+  @override
+  Future<Json> removeSshDeviceTarget(String hostId) =>
+      _sshJson('/v1/ssh/target/${Uri.encodeComponent(hostId)}', 'DELETE');
   @override
   Future<Json> sshComputer() => _sshJson('/v1/ssh/computer');
   @override
   Future<Json> connectSsh(String target, {int? port, String password = ''}) =>
+      connectNamedSsh(target, port: port, password: password, displayName: '');
+  @override
+  Future<Json> sshHardwareStatus() => _sshJson('/v1/ssh/hardware');
+  @override
+  Future<Json> enableSshHardware(String hostId) => _sshJson(
+        '/v1/ssh/hardware',
+        'POST',
+        {'host_id': hostId, 'confirmed': true},
+        const Duration(seconds: 45),
+      );
+  @override
+  Future<Json> renameSshHardware(String deviceId, String alias) => _sshJson(
+        '/v1/ssh/hardware/${Uri.encodeComponent(deviceId)}',
+        'PATCH',
+        {'alias': alias},
+      );
+  @override
+  Future<Json> disableSshHardware(String deviceId) =>
+      _sshJson('/v1/ssh/hardware/${Uri.encodeComponent(deviceId)}', 'DELETE');
+  @override
+  Future<Json> connectNamedSsh(
+    String target, {
+    int? port,
+    String password = '',
+    required String displayName,
+  }) =>
       _sshJson(
           '/v1/ssh/connect',
           'POST',
@@ -787,6 +837,8 @@ class LocalApi
             'target': target,
             if (port != null) 'port': port,
             if (password.isNotEmpty) 'password': password,
+            if (displayName.trim().isNotEmpty)
+              'display_name': displayName.trim(),
           },
           const Duration(seconds: 60));
   @override

@@ -246,6 +246,8 @@ def test_missing_required_assets_are_still_reported(tmp_path, monkeypatch):
     from odessy.setup.voice_assets import discover_voice_assets
     monkeypatch.setattr(Path, 'home', classmethod(lambda cls: tmp_path))
     monkeypatch.delenv('ODESSY_WHISPER_BIN', raising=False)
+    monkeypatch.setenv('ODESSY_VOICE_ROOT', str(tmp_path / 'managed-voice'))
+    monkeypatch.setattr('odessy.setup.voice_assets.shutil.which', lambda _: None)
     result = discover_voice_assets({})
     assert 'wake_model' not in result['missing']
     assert set(result['missing']) == {'whisper_bin', 'whisper_model', 'kokoro_model', 'kokoro_voices'}
@@ -281,4 +283,68 @@ def test_deadline_stops_the_scan_and_reports_partial(tmp_path, monkeypatch):
     result = voice_assets.discover_voice_assets({})
     assert result['partial'] is True
     assert isinstance(result['candidates'], dict)
-    assert set(result) == {'candidates', 'missing', 'partial', 'reason'}
+    assert set(result) == {'candidates', 'missing', 'partial', 'reason', 'recommended'}
+
+
+@pytest.mark.parametrize('provider', ['kokoro', 'piper'])
+def test_detects_managed_assets_before_fallback_scan_budget(tmp_path, monkeypatch, provider):
+    from odessy.setup import voice_assets
+
+    monkeypatch.setattr(Path, 'home', classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(voice_assets.shutil, 'which', lambda _: None)
+    monkeypatch.delenv('ODESSY_WAKE_MODEL', raising=False)
+    root = tmp_path / 'managed-voice'
+    monkeypatch.setenv('ODESSY_VOICE_ROOT', str(root))
+    expected = {
+        'whisper_bin': root / 'whisper-cli.exe',
+        'whisper_model': root / 'ggml-base.en.bin',
+        'kokoro_model': root / 'kokoro-v1.0.int8.onnx',
+        'kokoro_voices': root / 'voices-v1.0.bin',
+        'wake_model': voice_assets.wake_directory() / 'hey_jarvis_v0.1.onnx',
+    }
+    if provider == 'piper':
+        expected['tts_executable'] = root / 'piper/runtime/python.exe'
+        expected['tts_model'] = root / 'piper/models/voice/voice.onnx'
+    extra = []
+    if provider == 'piper':
+        extra.append(Path(str(expected['tts_model']) + '.json'))
+    # Both a miscellaneous model folder and the managed Python runtime are large.
+    noise = [folder / f'{index}.txt' for index in range(12) for folder in (
+        tmp_path / 'models', root / 'piper/runtime/Lib', root / 'wheels',
+    )]
+    for path in [*expected.values(), *extra, *noise]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    monkeypatch.setattr(voice_assets, 'MAX_ENTRIES', 10)
+
+    found = voice_assets.discover_voice_assets({'voice': {'tts_provider': provider}})
+
+    assert found['partial'] is True
+    assert found['missing'] == []
+    for field, path in expected.items():
+        assert found['candidates'][field] == [str(path.resolve())]
+
+
+def test_recommended_voice_reuses_partial_speech_and_prefers_a_complete_provider(tmp_path):
+    from odessy.setup.voice_assets import recommended_voice
+
+    def local(name):
+        path = tmp_path / name
+        path.touch()
+        path.chmod(0o700)
+        return str(path)
+
+    whisper = local('whisper-cli.exe')
+    wake = local('hey_odessy.onnx')
+    piper_model = local('en.onnx')
+    candidates = {'whisper_bin': [whisper], 'wake_model': [wake],
+                  'tts_model': [piper_model], 'tts_executable': [local('piper.exe')],
+                  'kokoro_model': [local('kokoro.onnx')], 'kokoro_voices': [local('voices.bin')]}
+    selection = recommended_voice(candidates)
+    assert selection['whisper_bin'] == whisper
+    assert selection['wake_model'] == wake
+    assert 'whisper_model' not in selection
+    assert 'tts_model' not in selection
+    assert selection['tts_provider'] == 'kokoro'
+    local('en.onnx.json')
+    assert recommended_voice(candidates)['tts_provider'] == 'piper'

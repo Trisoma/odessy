@@ -43,6 +43,7 @@ class DeviceJob:
     reason: str | None = None
     artifact: ArtifactReference | None = None
     conversation_id: str | None = None
+    turn_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -126,9 +127,14 @@ class DeviceJobService:
         if conversation_id is not None and (not isinstance(conversation_id, str) or not 0 < len(conversation_id) <= 256):
             raise ValueError('Invalid conversation identity')
         identity['conversation_id'] = conversation_id
-        fields = (*fields, 'conversation_id')
+        turn_id = getattr(approved_job, 'turn_id', None)
+        if turn_id is not None and (conversation_id is None or not isinstance(turn_id, str)
+                                    or len(turn_id) != 32 or any(c not in '0123456789abcdef' for c in turn_id)):
+            raise ValueError('Invalid conversation turn identity')
+        identity['turn_id'] = turn_id
+        fields = (*fields, 'conversation_id', 'turn_id')
         if (any(not isinstance(identity[key], str) or not 0 < len(identity[key]) <= 256
-                or any(ord(c) < 32 for c in identity[key]) for key in fields if key not in {'generation', 'conversation_id'})
+                or any(ord(c) < 32 for c in identity[key]) for key in fields if key not in {'generation', 'conversation_id', 'turn_id'})
                 or type(identity['generation']) is not int or identity['generation'] < 1):
             raise ValueError('Invalid approved job identity')
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:

@@ -48,7 +48,7 @@ class VoiceController extends ChangeNotifier {
     _refreshing = null;
   }
 
-  Future<VoiceSnapshot>? _starting;
+  Future<VoiceSnapshot>? _starting, _enablingWake;
   Future<void>? _releasing;
   VoiceSnapshot? snapshot;
   VoiceTranscript? transcript;
@@ -191,6 +191,7 @@ class VoiceController extends ChangeNotifier {
       final previousApi = _api, previousSid = _sid, previous = snapshot;
       final starting = _starting;
       _starting = null;
+      _enablingWake = null;
       if (previousSid != null && previousApi is DesktopVoiceApi) {
         unawaited(
           _releaseOwner(
@@ -344,6 +345,7 @@ class VoiceController extends ChangeNotifier {
         'test_output',
       }.contains(action)) {
         _starting = starting = task;
+        if (action == 'enable_wake') _enablingWake = task;
       }
       final value = await task;
       if (!_disposed && epoch == _epoch && operation == _operation) {
@@ -358,6 +360,7 @@ class VoiceController extends ChangeNotifier {
       }
     } finally {
       if (starting != null && identical(_starting, starting)) _starting = null;
+      if (identical(_enablingWake, starting)) _enablingWake = null;
       if (!_disposed && epoch == _epoch && operation == _operation) {
         busy = false;
         notifyListeners();
@@ -371,11 +374,14 @@ class VoiceController extends ChangeNotifier {
   /// For an explicit shell-level release (leaving the conversation) or a
   /// session change. It never starts capture and ignores failures: a revoked or
   /// closed target simply stays released.
-  Future<void> release({bool stopPlayback = true}) async {
+  Future<void> release(
+      {bool stopPlayback = true, bool keepWake = false}) async {
+    if (keepWake && (wakeMode || _enablingWake != null)) return;
     final releasing = _releasing;
     if (releasing != null) return releasing;
     final api = _api, sid = _sid, value = snapshot, starting = _starting;
     _starting = null;
+    _enablingWake = null;
     _forgetLocal();
     try {
       if (api is DesktopVoiceApi && sid != null) {

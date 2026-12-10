@@ -39,9 +39,10 @@ an implicit request target. There are no direct provider/native calls in widgets
 | Monitoring inventory/detail | GET `/v1/monitoring/hosts`, GET `/v1/monitoring/hosts/{id}` |
 | Monitoring metrics/history | GET `/v1/monitoring/hosts/{id}/metrics`, GET `/v1/monitoring/hosts/{id}/history` |
 | Monitoring events | GET `/v1/monitoring/events`, `Last-Event-ID: epoch:sequence` |
-| SSH connection actions | POST `/v1/ssh/connect`, GET `/v1/ssh/aliases`, GET `/v1/ssh/target`, POST `/v1/ssh/inspect`, POST `/v1/ssh/test`, POST/DELETE `/v1/ssh/target` |
+| SSH connection actions | POST `/v1/ssh/connect`, GET `/v1/ssh/aliases`, GET `/v1/ssh/target`, POST `/v1/ssh/inspect`, POST `/v1/ssh/test`, POST/DELETE `/v1/ssh/target`, DELETE `/v1/ssh/target/{host_id}` for an exact monitored SSH device |
 | SSH typed readiness | GET `/v1/ssh/computer` |
 | Explicit temporary Custom SSH execution selection | GET/POST/DELETE `/v1/ssh/execution`; POST requires `{"confirmed":true}`; DELETE accepts `?connection_id=...` to revoke one device |
+| Typed hardware access from Devices | GET/POST `/v1/ssh/hardware` and PATCH/DELETE `/v1/ssh/hardware/{device_id}` |
 
 Stop returns HTTP 200 with a body that says what was actually established, not merely that the
 request was accepted:
@@ -339,6 +340,23 @@ history only. If the baseline has been pruned, `file_rollback.status` is
 Undo restores eligible text files from the snapshot. It cannot undo external
 effects or delete files created after the snapshot. The desktop has no
 breakpoint or undo controls yet.
+
+## Typed hardware access from Devices
+
+`POST /v1/ssh/connect` also accepts `display_name` for a temporary connection.
+`POST /v1/ssh/hardware` takes `{host_id, confirmed: true}` for the current verified
+SSH login. A read-only capability probe runs on the fixed controller path. The
+response and `GET /v1/ssh/hardware` return `{devices: [...]}` with stable `id`,
+`host_id`, `alias`, and a `capabilities` list of supported tool names.
+`PATCH /v1/ssh/hardware/{device_id}` takes `{alias}` and retains the device ID.
+`DELETE` on that path revokes only typed hardware access. Both return the updated
+inventory. No call enables SSH shell access.
+
+Only Custom sessions list active hardware. `device.lookup` must resolve the alias
+in the current turn before a hardware action can be approved. Unknown or ambiguous
+lookup, unavailable capabilities, changed identity, or revoked access cannot
+produce a dispatch. `devices_changed` tells clients to refresh the session snapshot.
+See [the supervised voice workflow](../devices/voice-control.md).
 
 ## SSH devices in one Custom chat
 

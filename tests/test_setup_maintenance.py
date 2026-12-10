@@ -67,6 +67,26 @@ def test_review_consent_no_downloads_and_external_models_preserved(tmp_path):
     assert again.record()['active']
 
 
+def test_first_install_preserves_enabled_partial_voice_for_first_model_configuration(tmp_path):
+    source = bundle(tmp_path)
+    manager = ManagedInstallation(tmp_path / 'installation', runner=fake_runner)
+    voice = {'enabled': True, 'whisper_model': str(tmp_path / 'detected.bin'),
+             'wake_model': str(tmp_path / 'hey_odessy.onnx')}
+    selection = SetupSelection.from_dict({'role': 'combined', 'voice': voice})
+    plan = manager.plan(source, selection)
+    manager.install(source, selection, plan['plan_id'])
+    from odessy.setup.maintenance import read_json
+    saved = read_json(manager.root / 'configuration.json')['selection']
+    assert saved['voice']['enabled'] is True
+    assert saved['voice']['whisper_model'] == voice['whisper_model']
+    assert saved['voice']['wake_model'] == voice['wake_model']
+    saved['model'] = {'provider': 'ollama', 'name': 'test-model'}
+    configured = SetupSelection.from_dict(saved)
+    plan = manager.configuration_plan(configured)
+    manager.configure(configured, None, plan['plan_id'])
+    assert read_json(manager.root / 'configuration.json')['selection']['voice'] == saved['voice']
+
+
 def test_failed_upgrade_preserves_active_installation(tmp_path):
     source=bundle(tmp_path); manager=ManagedInstallation(tmp_path/'installation',runner=fake_runner);selection=SetupSelection(role='combined')
     manager.install(source,selection,manager.plan(source,selection)['plan_id']); old=manager.record()['active']

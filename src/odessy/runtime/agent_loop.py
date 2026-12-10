@@ -1106,6 +1106,17 @@ class OdessyAgent:
                 {"name": run.action.name, "result": structured_result},
             )
         )
+        from odessy.devices.hardware import unconfirmed_device_result, unconfirmed_text
+        if unconfirmed_device_result(run.action.name, structured_result):
+            return _finish_turn_result(
+                final_text=unconfirmed_text(structured_result['alias']),
+                log=log,
+                metrics=metrics,
+                turn_started=turn_started,
+                tool_request=run.last_request,
+                tool_result=run.last_result,
+                tool_observations=run.observations,
+            )
         if self._hook_stop_text(ctx=ctx) is not None:
             return _finish_turn_result(
                 final_text=self._hook_stop_text(ctx=ctx),
@@ -1265,6 +1276,8 @@ class OdessyAgent:
         # Refused reads: the rest of the batch still runs, and the model hears why.
         refused = {}
         declined = []
+        unconfirmed = None
+        from odessy.devices.hardware import unconfirmed_device_result, unconfirmed_text
         for call in run.action.calls:
             batch_decision = await self._screen(call.request, log, ctx=ctx, call_id=call.call_id)
             if batch_decision.action == "deny":
@@ -1332,6 +1345,8 @@ class OdessyAgent:
                     decision = self._evaluate(request, ctx=ctx)
                     return is_concurrency_safe(request) and decision.allowed and self._policy.requirement_for(request, decision) is None
                 async def prepare(call):
+                    if unconfirmed is not None:
+                        raise PermissionError(unconfirmed)
                     # An earlier call's post-tool hook may have ended the turn.
                     if self._hook_stop_text(ctx=ctx) is not None:
                         raise PermissionError(self._hook_stop_text(ctx=ctx))
@@ -1351,12 +1366,15 @@ class OdessyAgent:
                     run.dispatched += 1
                     return args
                 async def dispatch(call, args):
+                    nonlocal unconfirmed
                     log.announce(LogEntry("tool_dispatch", {"name": call.request.name, "call_id": call.call_id, "batch_id": batch_id}))
                     started = time.perf_counter()
                     try:
                         result = await self._call_tool(call.request.name, args, run.tool_registry)
                         structured = {"status": "error", "error": redact_value(_error_text(result))} if _is_error_result(result) else self._extract_structured_result(result)
                         self._hint_escalation(call.request, structured)
+                        if unconfirmed_device_result(call.request.name, structured):
+                            unconfirmed = unconfirmed_text(structured['alias'])
                     except PermissionError:
                         raise
                     except Exception as exc:
@@ -1392,6 +1410,10 @@ class OdessyAgent:
             log.append(LogEntry("tool_observation", {"name": observation.request.name, "call_id": observation.call_id, "batch_id": batch_id, "index": index, "result": observation.result}))
         run.observations.extend(batch_observations)
         await self._breakpoint_step()
+        if unconfirmed is not None:
+            return _finish_turn_result(final_text=unconfirmed, log=log, metrics=metrics,
+                turn_started=turn_started, tool_request=run.last_request, tool_result=run.last_result,
+                tool_observations=run.observations)
         if self._hook_stop_text(ctx=ctx) is not None and not stopped:
             stopped = self._hook_stop_text(ctx=ctx)
         if stopped:

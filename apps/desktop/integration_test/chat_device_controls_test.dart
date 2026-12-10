@@ -215,12 +215,7 @@ void main() {
         expect(job.deviceId, device);
         expect(job.state, 'completed');
         expect(job.operation, operation);
-        await until(
-            () => find
-                .byKey(ValueKey('device-details-${job.id}'))
-                .evaluate()
-                .isNotEmpty,
-            'inline result');
+        expect(find.byKey(ValueKey('device-details-${job.id}')), findsNothing);
         expect(find.byType(WorkspaceInspector), findsNothing,
             reason: 'Device results never open the right panel');
         return job.id;

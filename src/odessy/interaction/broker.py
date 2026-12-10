@@ -57,6 +57,10 @@ class InteractionBroker:
     def pending_questions(self):
         return [entry for entry in self.pending if entry['kind'] == 'question']
 
+    @property
+    def turn_id(self):
+        return self._turn_id
+
     def start_turn(self, turn_id=None):
         self.end_turn()
         self._turn_id = turn_id or uuid.uuid4().hex

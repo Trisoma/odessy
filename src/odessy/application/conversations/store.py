@@ -505,6 +505,42 @@ class ConversationStore:
                 'messages': [_event(row) for row in page],
                 'next_before': page[0]['sequence'] if more and page else None}
 
+    def chat_transcript(self, conversation_id: str) -> list[dict[str, Any]]:
+        """Read the recent display transcript independently of the model's context window."""
+        _check_id(conversation_id)
+
+        def work(db):
+            return db.execute("""
+                SELECT e.* FROM conversation_events e
+                WHERE e.conversation_id = ? AND e.kind IN ('user', 'assistant', 'interrupted')
+                  AND NOT EXISTS (
+                    SELECT 1 FROM conversation_events u
+                    WHERE u.conversation_id = e.conversation_id AND u.kind = 'undo'
+                      AND json_type(u.payload_json, '$.invalidates_through_sequence') = 'integer'
+                      AND e.sequence BETWEEN min(
+                        CASE WHEN json_type(u.payload_json, '$.invalidates_from_sequence') = 'integer'
+                          THEN json_extract(u.payload_json, '$.invalidates_from_sequence') ELSE 0 END,
+                        json_extract(u.payload_json, '$.invalidates_through_sequence'))
+                      AND json_extract(u.payload_json, '$.invalidates_through_sequence')
+                  )
+                ORDER BY e.sequence DESC LIMIT 100
+            """, (conversation_id,)).fetchall()
+
+        messages = []
+        budget = 512 * 1024
+        for row in self._read(work):
+            event = _event(dict(row))
+            text = event['payload'].get('text')
+            if not isinstance(text, str) or (event['kind'] == 'interrupted' and not text):
+                continue
+            budget -= len(text.encode('utf-8'))
+            if budget < 0:
+                break
+            messages.append({'role': 'user' if event['kind'] == 'user' else 'assistant',
+                             'text': text, 'created_at': event['created_at'],
+                             'turn_id': event['event_id'].split(':', 1)[0]})
+        return list(reversed(messages))
+
     def append(self, conversation_id: str, *, event_id: str, kind: str,
                payload: Mapping[str, Any], created_at: str | None = None,
                expected_revision: int | None = None,

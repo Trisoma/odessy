@@ -177,71 +177,97 @@ class SavedChatView extends StatelessWidget {
               child: const Text('History details & workspace binding')),
           if (c.busy) const LinearProgressIndicator(),
           Expanded(
-              child: ListView(padding: const EdgeInsets.all(20), children: [
-            if (c.before != null)
-              Align(
-                  child: TextButton(
-                      onPressed: c.busy ? null : c.older,
-                      child: const Text('Load older messages'))),
-            if (c.events.isEmpty) const Text('No recorded messages.'),
-            for (final e in c.events)
-              if (const ['user', 'assistant', 'interrupted'].contains(e.kind) ||
-                  e.kind == 'assistant_delta' && !settled.contains(turn(e)))
-                Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                              e.kind == 'interrupted'
-                                  ? 'Interrupted / outcome unknown'
-                                  : e.kind,
-                              style: Theme.of(context).textTheme.labelMedium),
-                          const SizedBox(height: 6),
-                          if (e.payload['text'] is String)
-                            SelectableText(e.payload['text'] as String)
-                          else
-                            ExpansionTile(
-                                title: Text(e.kind == 'tool_result'
-                                    ? 'Recorded result'
-                                    : 'Recorded activity'),
-                                children: [
-                                  SelectableText(
-                                      const JsonEncoder.withIndent('  ')
-                                          .convert(e.payload))
-                                ])
-                        ])),
-            SavedDeviceResults(
-                api: c.session.api,
-                conversationId: row.id,
-                connected: c.session.connected),
-            if (c.events.any((e) => !const [
-                  'user',
-                  'assistant',
-                  'assistant_delta',
-                  'interrupted'
-                ].contains(e.kind)))
-              ExpansionTile(
-                title: const Text('Details · recorded activity'),
-                children: [
-                  for (final e in c.events)
-                    if (!const [
+              child: SavedDeviceResults(
+            api: c.session.api,
+            conversationId: row.id,
+            connected: c.session.connected,
+            builder: (context, results) {
+              final byTurn = <String, List<DeviceJob>>{};
+              final unlinked = <DeviceJob>[];
+              for (final job in results.jobs) {
+                if (job.turnId case final id?) {
+                  (byTurn[id] ??= []).add(job);
+                } else if (job.artifact != null) {
+                  unlinked.add(job);
+                }
+              }
+              return ListView(padding: const EdgeInsets.all(20), children: [
+                if (c.before != null)
+                  Align(
+                      child: TextButton(
+                          onPressed: c.busy ? null : c.older,
+                          child: const Text('Load older messages'))),
+                if (results.error != null) Text(results.error!),
+                if (unlinked.isNotEmpty)
+                  EarlierDevicePhotos(jobs: unlinked, images: results.images),
+                if (c.events.isEmpty) const Text('No recorded messages.'),
+                for (final e in c.events)
+                  if (const ['user', 'assistant', 'interrupted']
+                          .contains(e.kind) ||
+                      e.kind == 'assistant_delta' &&
+                          !settled.contains(turn(e))) ...[
+                    Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                  e.kind == 'interrupted'
+                                      ? 'Interrupted / outcome unknown'
+                                      : e.kind,
+                                  style:
+                                      Theme.of(context).textTheme.labelMedium),
+                              const SizedBox(height: 6),
+                              if (e.payload['text'] is String)
+                                SelectableText(e.payload['text'] as String)
+                              else
+                                ExpansionTile(
+                                    title: Text(e.kind == 'tool_result'
+                                        ? 'Recorded result'
+                                        : 'Recorded activity'),
+                                    children: [
+                                      SelectableText(
+                                          const JsonEncoder.withIndent('  ')
+                                              .convert(e.payload))
+                                    ])
+                            ])),
+                    if (e.kind == 'user')
+                      for (final job in byTurn[turn(e)] ?? const <DeviceJob>[])
+                        DeviceResultCard(
+                            job: job, image: results.images[job.id]),
+                  ],
+                for (final job in results.jobs)
+                  if (job.turnId == null && job.artifact == null)
+                    DeviceResultCard(job: job, image: results.images[job.id]),
+                if (c.events.any((e) => !const [
                       'user',
                       'assistant',
                       'assistant_delta',
                       'interrupted'
-                    ].contains(e.kind))
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: SelectableText(
-                            const JsonEncoder.withIndent('  ').convert({
-                          'kind': e.kind,
-                          ...e.payload,
-                        })),
-                      ),
-                ],
-              ),
-          ])),
+                    ].contains(e.kind)))
+                  ExpansionTile(
+                    title: const Text('Details · recorded activity'),
+                    children: [
+                      for (final e in c.events)
+                        if (!const [
+                          'user',
+                          'assistant',
+                          'assistant_delta',
+                          'interrupted'
+                        ].contains(e.kind))
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: SelectableText(
+                                const JsonEncoder.withIndent('  ').convert({
+                              'kind': e.kind,
+                              ...e.payload,
+                            })),
+                          ),
+                    ],
+                  ),
+              ]);
+            },
+          )),
         ]);
       });
 }
@@ -251,7 +277,9 @@ class SavedDeviceResults extends StatefulWidget {
       {super.key,
       required this.api,
       required this.conversationId,
-      required this.connected});
+      required this.connected,
+      required this.builder});
+  final Widget Function(BuildContext, DeviceResultsController) builder;
   final OdessyApi api;
   final String conversationId;
   final bool connected;
@@ -289,9 +317,5 @@ class _SavedDeviceResultsState extends State<SavedDeviceResults> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(children: [
-        if (results.error != null) Text(results.error!),
-        for (final job in results.jobs)
-          DeviceResultCard(job: job, image: results.images[job.id]),
-      ]);
+  Widget build(BuildContext context) => widget.builder(context, results);
 }

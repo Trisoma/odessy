@@ -4,6 +4,91 @@ import 'package:test/test.dart';
 import 'package:odessy_client/odessy_client.dart';
 
 void main() {
+  test('monitored device disconnect sends only the scoped target request',
+      () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final api =
+        LocalApi(Uri.parse('http://127.0.0.1:${server.port}'), 'fixture');
+    final calls = <String>[];
+    server.listen((request) async {
+      calls.add('${request.method} ${request.uri}');
+      expect(request.headers.value('authorization'), 'Bearer fixture');
+      request.response.statusCode = 409;
+      request.response.write('{"detail":"The SSH device changed."}');
+      await request.response.close();
+    });
+    try {
+      await expectLater(
+          api.removeSshDeviceTarget('host_fixture'),
+          throwsA(isA<SshConnectionFailure>()
+              .having((e) => e.status, 'status', 409)));
+      expect(calls, ['DELETE /v1/ssh/target/host_fixture']);
+    } finally {
+      api.close();
+      await server.close(force: true);
+    }
+  });
+  test('typed camera access uses exact authenticated routes and no retry',
+      () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final api =
+        LocalApi(Uri.parse('http://127.0.0.1:${server.port}'), 'fixture');
+    final calls = <List<Object?>>[];
+    server.listen((request) async {
+      expect(request.headers.value('authorization'), 'Bearer fixture');
+      final body = await utf8.decoder.bind(request).join();
+      calls.add([
+        request.method,
+        request.uri.path,
+        body.isEmpty ? null : jsonDecode(body),
+      ]);
+      if (request.method == 'PATCH' && body.contains('conflicting')) {
+        request.response.statusCode = 409;
+        request.response.write(jsonEncode({'detail': 'Refresh the device.'}));
+      } else {
+        request.response.write(jsonEncode({'devices': []}));
+      }
+      await request.response.close();
+    });
+    try {
+      await api.connectNamedSsh('tester@pi.test', displayName: 'Desk Camera');
+      await api.sshHardwareStatus();
+      await api.enableSshHardware('host-1');
+      await api.renameSshHardware('device-1', 'Shelf Camera');
+      await expectLater(
+          api.renameSshHardware('device-1', 'conflicting'),
+          throwsA(isA<SshConnectionFailure>()
+              .having((e) => e.status, 'status', 409)));
+      await api.disableSshHardware('device-1');
+      expect(calls, [
+        [
+          'POST',
+          '/v1/ssh/connect',
+          {'target': 'tester@pi.test', 'display_name': 'Desk Camera'}
+        ],
+        ['GET', '/v1/ssh/hardware', null],
+        [
+          'POST',
+          '/v1/ssh/hardware',
+          {'host_id': 'host-1', 'confirmed': true}
+        ],
+        [
+          'PATCH',
+          '/v1/ssh/hardware/device-1',
+          {'alias': 'Shelf Camera'}
+        ],
+        [
+          'PATCH',
+          '/v1/ssh/hardware/device-1',
+          {'alias': 'conflicting'}
+        ],
+        ['DELETE', '/v1/ssh/hardware/device-1', null],
+      ]);
+    } finally {
+      api.close();
+      await server.close(force: true);
+    }
+  });
   test(
       'disconnect one device encodes identity and sends one authenticated DELETE',
       () async {

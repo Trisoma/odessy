@@ -128,15 +128,22 @@ def discover_voice_assets(selection):
         add(name, os.environ.get('ODESSY_' + name.upper()))
     add('whisper_bin', shutil.which('whisper-cli'))
     add('whisper_bin', home/'whisper.cpp/build/bin/whisper-cli')
-    from .voice_install import default_root
+    from .voice_install import WHEEL_DIR, default_root
     voice_root = default_root()
-    if voice.get('tts_provider') == 'piper':
-        add('tts_executable', shutil.which('piper'))
-        add('tts_executable', voice_root/'piper/runtime/python.exe')
-        add('tts_executable', voice_root/'piper/runtime/Scripts/python.exe')
-        add('tts_executable', voice_root/'piper/runtime/bin/python')
-    roots = [home/'models', home/'odessy-voice-test', home/'whisper.cpp/models', home/'odessy/models', home/'odessy/voice', home/'.local/share/odessy',
-             voice_root/'piper', wake_root, home/'openwakeword', home/'openWakeWord']
+    piper_root = voice_root / 'piper'
+    add('tts_executable', shutil.which('piper'))
+    add('tts_executable', piper_root/'runtime/python.exe')
+    add('tts_executable', piper_root/'runtime/Scripts/python.exe')
+    add('tts_executable', piper_root/'runtime/bin/python')
+    shared_root = home / '.local' / 'share' / 'odessy'
+    # Scan managed assets first so unrelated model folders cannot use their budget.
+    roots = dict.fromkeys([
+        wake_root, voice_root, piper_root,
+        home/'models', home/'odessy-voice-test', home/'whisper.cpp/models',
+        home/'odessy/models', home/'odessy/voice', shared_root,
+        home/'openwakeword', home/'openWakeWord',
+    ])
+    managed = {wake_root, voice_root, piper_root}
     seen = 0
     deadline = time.monotonic() + SEARCH_SECONDS
     truncated = False
@@ -144,13 +151,23 @@ def discover_voice_assets(selection):
         if time.monotonic() >= deadline:
             truncated = True; break
         for directory, dirs, files in os.walk(root, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if not d.startswith('.') and d not in ('node_modules', 'build', 'cache'))
-            if len(Path(directory).relative_to(root).parts) >= MAX_DEPTH: dirs[:] = []
+            folder = Path(directory)
+            excluded = {'node_modules', 'build', 'cache'}
+            if folder == voice_root:
+                excluded.add(WHEEL_DIR)
+            if folder == piper_root:
+                excluded.add('runtime')
+            dirs[:] = sorted(d for d in dirs if not d.startswith('.')
+                             and d not in excluded and folder / d not in managed)
+            if len(folder.relative_to(root).parts) >= MAX_DEPTH:
+                dirs[:] = []
             for file in sorted(files):
                 seen += 1
                 if seen > MAX_ENTRIES or time.monotonic() >= deadline:
                     truncated = True; break
-                path = Path(directory)/file
+                path = folder / file
+                if file in ('whisper-cli', 'whisper-cli.exe'):
+                    add('whisper_bin', path)
                 if file.startswith('ggml-') and file.endswith('.bin'): add('whisper_model', path)
                 if file.startswith('kokoro') and file.endswith('.onnx'): add('kokoro_model', path)
                 if file.startswith('voices') and file.endswith('.bin'): add('kokoro_voices', path)
@@ -168,4 +185,28 @@ def discover_voice_assets(selection):
     if voice.get('tts_provider') == 'piper':
         required = [name for name in required if not name.startswith('kokoro_')] + ['tts_executable', 'tts_model']
     return {'candidates': candidates, 'missing': [name for name in required if not candidates[name]],
+            'recommended': recommended_voice(candidates),
             'partial': truncated, 'reason': 'Existing files only; no inference, downloads or audio capture performed.'}
+
+
+def recommended_voice(candidates):
+    """Suggest existing paths for the installer review."""
+    selected = {}
+    for name, values in candidates.items():
+        for value in values:
+            if _inspect(name, value) is not None:
+                continue
+            if name == 'tts_model' and not Path(value + '.json').is_file():
+                continue
+            selected[name] = value
+            break
+
+    piper = ('tts_executable', 'tts_model')
+    kokoro = ('kokoro_model', 'kokoro_voices')
+    if all(name in selected for name in piper):
+        selected['tts_provider'] = 'piper'
+    elif all(name in selected for name in kokoro) or (
+        any(name in selected for name in kokoro) and not any(name in selected for name in piper)
+    ):
+        selected['tts_provider'] = 'kokoro'
+    return selected

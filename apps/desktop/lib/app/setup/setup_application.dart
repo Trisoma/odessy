@@ -78,7 +78,7 @@ class _SetupApplicationState extends State<SetupApplication> {
 
   int step = 0;
   String role = 'combined', provider = 'later';
-  bool voice = false, customSetup = false, voiceDownloadRequested = false;
+  bool voice = true, customSetup = false, voiceDownloadRequested = false;
   bool voiceDownloaded = false;
   String? locationError;
   String launchError = '';
@@ -88,11 +88,24 @@ class _SetupApplicationState extends State<SetupApplication> {
   bool _closing = false;
   int _operationGeneration = 0;
   bool _wakeChoiceEdited = false;
+  bool _detectingVoice = false;
+  bool _detectedSpeech = false;
+  bool _voiceSupportAdmitted = false;
+  String _detectedWakePath = '';
+  Json _speechSupportPlan = const {};
+
+  List<String> get _existingSupportFeatures => [
+        if (_speechSelected && !voiceDownloadRequested) 'voice',
+        if (_wakeSelected && _detectedWakePath.isNotEmpty) 'wake',
+      ];
 
   bool get _working =>
       c.busy || installingVoice || installingWake || voiceDependenciesRunning;
   bool get _wakeSelected => role != 'execution' && wakeRequested;
-  bool get _speechSelected => role != 'execution' && voice && _voiceComplete;
+  bool get _speechSelected =>
+      role != 'execution' &&
+      voice &&
+      {..._sttPaths, ..._ttsPaths}.values.any((path) => path.isNotEmpty);
 
   Future<void> _cancelInstallation() async {
     _operationGeneration++;
@@ -181,6 +194,9 @@ class _SetupApplicationState extends State<SetupApplication> {
     location.text = c.root;
     setState(() {});
     if (widget.mode == 'setup') {
+      if (!c.existingInstallation) await _detectVoice();
+      if (!mounted || _closing) return;
+      _edit();
       await _refreshVoiceState();
       if (!mounted || _closing) return;
       await _refreshWakeState();
@@ -191,6 +207,45 @@ class _SetupApplicationState extends State<SetupApplication> {
     }
     if (widget.mode == 'manage' || widget.mode == 'uninstall') {
       _openManagement(reviewUninstall: widget.mode == 'uninstall');
+    }
+  }
+
+  Future<void> _detectVoice() async {
+    setState(() => _detectingVoice = true);
+    try {
+      final result = await c.discoverVoice();
+      if (!mounted || _closing) return;
+      final recommended = result['recommended'];
+      if (recommended is! Map) return;
+      final fields = {
+        'whisper_bin': whisperBin,
+        'whisper_model': whisperModel,
+        'kokoro_model': kokoroModel,
+        'kokoro_voices': kokoroVoices,
+        'tts_executable': piperExecutable,
+        'tts_model': piperModel,
+      };
+      setState(() {
+        for (final entry in fields.entries) {
+          final value = recommended[entry.key];
+          if (entry.value.text.isEmpty && value is String) {
+            entry.value.text = value;
+          }
+        }
+        if (recommended['tts_provider'] == 'kokoro') ttsProvider = 'kokoro';
+        _detectedSpeech = _speechSelected;
+        final wake = recommended['wake_model'];
+        if (wake is String && wake.isNotEmpty) {
+          _detectedWakePath = wake;
+          wakeModelPath = wake;
+          wakeInstalled = true;
+          wakeRequested = true;
+        }
+      });
+    } catch (_) {
+      // A failed scan leaves the manual fields and the text setup available.
+    } finally {
+      if (mounted && !_closing) setState(() => _detectingVoice = false);
     }
   }
 
@@ -223,7 +278,20 @@ class _SetupApplicationState extends State<SetupApplication> {
           : kokoroModel.text.trim().isNotEmpty &&
               kokoroVoices.text.trim().isNotEmpty);
 
-  bool get _voiceInvalid => voice && !voiceDownloadRequested && !_voiceComplete;
+  Map<String, String> get _sttPaths => {
+        'whisper_bin': whisperBin.text.trim(),
+        'whisper_model': whisperModel.text.trim(),
+      };
+
+  Map<String, String> get _ttsPaths => ttsProvider == 'piper'
+      ? {
+          'tts_executable': piperExecutable.text.trim(),
+          'tts_model': piperModel.text.trim(),
+        }
+      : {
+          'kokoro_model': kokoroModel.text.trim(),
+          'kokoro_voices': kokoroVoices.text.trim(),
+        };
 
   bool get _modelIncomplete =>
       role != 'execution' &&
@@ -245,21 +313,11 @@ class _SetupApplicationState extends State<SetupApplication> {
           'voice': {
             'tts_provider': ttsProvider,
             'enabled': voice &&
-                _voiceComplete &&
                 (ttsProvider != 'piper' ||
                     !voiceDownloadRequested ||
                     _automaticVoiceVerified),
-            if (voice && _voiceComplete) ...{
-              'whisper_bin': whisperBin.text.trim(),
-              'whisper_model': whisperModel.text.trim(),
-              if (ttsProvider == 'kokoro') ...{
-                'kokoro_model': kokoroModel.text.trim(),
-                'kokoro_voices': kokoroVoices.text.trim(),
-              } else ...{
-                'tts_executable': piperExecutable.text.trim(),
-                'tts_model': piperModel.text.trim(),
-              },
-            },
+            for (final entry in {..._sttPaths, ..._ttsPaths}.entries)
+              if (entry.value.isNotEmpty) entry.key: entry.value,
             // Recorded only once the model exists, so the saved configuration
             // never points at a file that is not there.
             if (_wakeSelected && wakeModelPath.isNotEmpty)
@@ -281,7 +339,20 @@ class _SetupApplicationState extends State<SetupApplication> {
     }
     setState(() => reviewing = true);
     try {
-      await c.run('package-review');
+      _speechSupportPlan = const {};
+      final features = _existingSupportFeatures;
+      if (features.isNotEmpty) {
+        try {
+          _speechSupportPlan = await c.call('voice-plan', parameters: {
+            'features': features,
+            'tts_provider': ttsProvider,
+            'support_only': true,
+          });
+        } catch (_) {
+          // Setup can still save the components when support is unavailable.
+        }
+      }
+      if (mounted && !_closing && step == 3) await c.run('package-review');
     } finally {
       if (mounted) {
         setState(() => reviewing = false);
@@ -357,6 +428,28 @@ class _SetupApplicationState extends State<SetupApplication> {
     try {
       final results = <String, Json>{};
       final errors = <String>[];
+      final supportPlan = _speechSupportPlan['plan_id'];
+      if (_voiceSupportAdmitted &&
+          _speechSupportPlan['installable'] == true &&
+          _speechSupportPlan['requires_internet'] == true &&
+          supportPlan is String &&
+          supportPlan.isNotEmpty) {
+        try {
+          final support =
+              await c.call('voice-install', confirm: supportPlan, parameters: {
+            'features': _speechSupportPlan['features'],
+            'tts_provider': ttsProvider,
+            'support_only': true,
+          });
+          if (!active()) return;
+          if (support['verified'] != true) {
+            errors.add('Some speech support files could not be verified.');
+          }
+        } catch (_) {
+          if (!active()) return;
+          errors.add('Speech support could not be downloaded.');
+        }
+      }
       for (final feature in features) {
         try {
           final result = await c.call('voice-python-install', parameters: {
@@ -389,7 +482,9 @@ class _SetupApplicationState extends State<SetupApplication> {
       if (features.contains('voice')) {
         final current = await _refreshVoiceState();
         if (!active()) return;
-        if (ttsProvider == 'piper' && results['voice']?['verified'] == true) {
+        if (ttsProvider == 'piper' &&
+            voiceDownloadRequested &&
+            results['voice']?['verified'] == true) {
           try {
             if (current == null || current['ready'] != true) {
               throw StateError(
@@ -633,9 +728,9 @@ class _SetupApplicationState extends State<SetupApplication> {
           // An already-installed model is worth showing without a toggle first.
           if (!_wakeChoiceEdited && role != 'execution') wakeRequested = true;
         }
-        if (path.isNotEmpty) wakeModelPath = path;
+        if (path.isNotEmpty && _detectedWakePath.isEmpty) wakeModelPath = path;
       });
-      if (path.isNotEmpty && previous != path) _edit();
+      if (previous != wakeModelPath) _edit();
     } catch (_) {
       // Readiness is observational here; errors stay in the requested flow.
     }
@@ -1041,8 +1136,9 @@ class _SetupApplicationState extends State<SetupApplication> {
           ])),
       SetupSection(
           title: 'Voice',
-          description:
-              'Choose speech output, then select its existing runtime and model files. Voice stays optional.',
+          description: _detectedSpeech
+              ? 'Setup found speech files and filled in their paths.'
+              : 'Voice is on by default. You can add missing speech files here or in Settings.',
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             DropdownButtonFormField<String>(
@@ -1077,7 +1173,7 @@ class _SetupApplicationState extends State<SetupApplication> {
             SwitchListTile(
                 key: const Key('setup-voice-toggle'),
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Use existing voice components'),
+                title: const Text('Enable the voice pipeline'),
                 value: voice,
                 onChanged: c.busy
                     ? null
@@ -1142,11 +1238,6 @@ class _SetupApplicationState extends State<SetupApplication> {
                     onBrowse: () =>
                         _browseVoice(kokoroVoices, extensions: const ['bin'])),
               ],
-              if (_voiceInvalid)
-                const SetupMessage(
-                    error: true,
-                    text:
-                        'Supply the Whisper and selected speech engine paths, or turn voice off to continue with text only.'),
             ],
           ])),
       SetupSection(
@@ -1533,7 +1624,11 @@ class _SetupApplicationState extends State<SetupApplication> {
                             ? 'Installed voice components'
                             : voice && _voiceComplete
                                 ? 'Existing components'
-                                : 'Text only'),
+                                : _speechSelected
+                                    ? 'On · using detected or selected files'
+                                    : voice
+                                        ? 'On · speech files can be added later'
+                                        : 'Off'),
             _row(
                 'Wake word',
                 _wakeSelected && wakeInstalled
@@ -1542,6 +1637,9 @@ class _SetupApplicationState extends State<SetupApplication> {
                         ? 'Model will be installed with Odessy'
                         : 'Not installed'),
             _row('Downloads', _downloadsCopy()),
+            if (_speechSupportPlan['requires_internet'] == true)
+              _row('Speech support',
+                  'Download runtime packages and any missing wake support files (${_megabytes((_speechSupportPlan['total_bytes'] as num?)?.toInt() ?? 0)}).'),
             _row('Service',
                 'Not created here; available later under Installation.'),
           ])),
@@ -1762,8 +1860,8 @@ class _SetupApplicationState extends State<SetupApplication> {
   /// it is reported here, after the installation exists. Saying "ready" here
   /// without a passing import check would be a claim the machine cannot back up.
   Widget _voiceDependenciesSection() {
-    final speech = (voice && _voiceComplete) ||
-        (voiceDownloadRequested && role != 'execution');
+    final speech =
+        _speechSelected || (voiceDownloadRequested && role != 'execution');
     // A wake-only installation is reported against the wake-word checks; there
     // is no speech state to speak from in that case.
     final state = speech ? voiceState : wakeState;
@@ -1909,9 +2007,10 @@ class _SetupApplicationState extends State<SetupApplication> {
 
   bool get _canContinue => switch (step) {
         0 => true,
-        1 => c.root.trim().isNotEmpty && !c.existingInstallation,
+        1 => c.root.trim().isNotEmpty &&
+            !c.existingInstallation &&
+            !_detectingVoice,
         2 => !_modelIncomplete &&
-            !_voiceInvalid &&
             (!voiceDownloadRequested ||
                 (!voicePlanLoading &&
                     voicePlan['installable'] == true &&
@@ -1921,7 +2020,7 @@ class _SetupApplicationState extends State<SetupApplication> {
                 wakeInstalled ||
                 (!wakePlanLoading &&
                     (wakePlan.isEmpty || wakePlan['installable'] == true))),
-        3 => c.review.isNotEmpty,
+        3 => !reviewing && c.review.isNotEmpty,
         _ => true,
       };
 
@@ -1930,6 +2029,7 @@ class _SetupApplicationState extends State<SetupApplication> {
     bool active() => mounted && !_closing && generation == _operationGeneration;
     if (_working) return;
     if (step == 3) {
+      _voiceSupportAdmitted = true;
       setState(() => step = 4);
       // Both downloads edit the selection, and an edit invalidates the reviewed
       // plan; the review is therefore rebuilt once, after the last one.
@@ -1968,7 +2068,8 @@ class _SetupApplicationState extends State<SetupApplication> {
       if (c.installed) {
         await c.run('context');
         if (!active()) return;
-        if ((role != 'execution' && voiceDownloadRequested) ||
+        if (_speechSelected ||
+            (role != 'execution' && voiceDownloadRequested) ||
             (_wakeSelected && wakeInstalled)) {
           await _installVoiceDependencies();
           if (!active()) return;
@@ -1988,7 +2089,7 @@ class _SetupApplicationState extends State<SetupApplication> {
   }
 
   Widget _body() {
-    if (c.context.isEmpty) {
+    if (c.context.isEmpty || _detectingVoice) {
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const LinearProgressIndicator(),
         const SizedBox(height: OdessyTokens.spaceMedium),
