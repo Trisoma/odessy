@@ -108,7 +108,8 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final api = VoiceApi('s1');
-    await tester.pumpWidget(OdessyApp(api: api, setupBackend: SavedComponents()));
+    await tester
+        .pumpWidget(OdessyApp(api: api, setupBackend: SavedComponents()));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('nav-Assistant')).hitTestable());
     await tester.pumpAndSettle();

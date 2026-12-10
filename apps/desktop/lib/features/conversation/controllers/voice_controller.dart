@@ -374,7 +374,8 @@ class VoiceController extends ChangeNotifier {
   /// For an explicit shell-level release (leaving the conversation) or a
   /// session change. It never starts capture and ignores failures: a revoked or
   /// closed target simply stays released.
-  Future<void> release({bool stopPlayback = true, bool keepWake = false}) async {
+  Future<void> release(
+      {bool stopPlayback = true, bool keepWake = false}) async {
     if (keepWake && (wakeMode || _enablingWake != null)) return;
     final releasing = _releasing;
     if (releasing != null) return releasing;
