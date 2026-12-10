@@ -1,4 +1,6 @@
-# Try multilingual voice from source
+# Try experimental multilingual voice from source
+
+**Experimental · source preview only.** The interface stays English.
 
 Start with the [managed Windows desktop preview](../getting-started.md). In the
 source profile, set **Speech input** to Whisper.cpp with the multilingual
@@ -40,10 +42,12 @@ identified input language in that chat. A missing matching voice leaves the
 text answer in chat and reports which voice is unavailable. Approval prompts
 and the exact phrases used to approve or reject remain unchanged.
 
-Piper uses one voice per reply. Streaming picks it from the first speakable
-phrase so playback does not wait for the full reply; ambiguous phrases use the
-requested or input language. Local typed detection is heuristic. The assistant
-can still receive short or mixed-language inputs for which no language is clear.
+Piper starts reading before the reply is finished. It picks one voice from the
+first phrase it can read and keeps that voice for the whole reply. For example,
+if a reply starts in English and then switches to Spanish, the Spanish part may
+still be read with an English voice. If the first phrase is unclear, Piper uses
+the requested or input language. Typed language detection may also be unsure
+about short or mixed-language messages.
 
 ## Offline verification
 
