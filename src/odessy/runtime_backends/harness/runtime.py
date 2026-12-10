@@ -1252,9 +1252,14 @@ class HarnessRuntime:
         settlement: Settlement | None = None
         try:
             try:
+                from odessy.voice.language import language_instruction
+                guidance = language_instruction().strip()
+                prompt = [{"type": "text", "text": text}]
+                if guidance:
+                    prompt.insert(0, {"type": "text", "text": guidance})
                 reply = process.call("session/prompt", {
                     "sessionId": self._acp_session,
-                    "prompt": [{"type": "text", "text": text}],
+                    "prompt": prompt,
                 }, timeout=self._config.turn_timeout, on_sent=sent.set)
             except HarnessTransportError as exc:
                 raise RuntimeUnavailable(ENGINE, "the runtime exited during the turn",

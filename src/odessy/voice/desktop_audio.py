@@ -4,6 +4,7 @@ import contextlib
 from .capture import CommandAudioStream
 from .frames import SAMPLE_RATE
 from .hybrid import HybridAudioAdapter
+from .tts import VoiceUnavailable
 
 async def _unused(*args):raise RuntimeError('Desktop audio cannot submit model work')
 
@@ -13,7 +14,19 @@ class DesktopAudio:
         self.adapter=HybridAudioAdapter(config,_unused,listen=False)
         self.stream=None;self.reader=None;self.buffer=bytearray();self.stopping=False
         self.errors=[]
-        self.adapter.report_audio_error=lambda stage,message:self.errors.append(stage)
+        self._voice_unavailable = None
+        self.adapter.report_audio_error=self._report_audio_error
+
+    def _report_audio_error(self, stage, message):
+        self.errors.append(stage)
+        if stage == 'voice_unavailable':
+            self._voice_unavailable = message
+
+    def _check_output(self):
+        if self._voice_unavailable:
+            raise VoiceUnavailable(self._voice_unavailable)
+        if self.errors:
+            raise RuntimeError('Speech output failed')
 
     @property
     def timing(self):
@@ -72,15 +85,14 @@ class DesktopAudio:
         await self._stop_reader();self.buffer.clear()
 
     async def speak(self,text):
-        self.errors.clear()
+        self.errors.clear();self._voice_unavailable=None
         await self.adapter.speak_once(text)
-        if self.errors:raise RuntimeError('Speech output failed')
+        self._check_output()
 
     async def speak_stream(self, phrases, on_played):
-        self.errors.clear()
+        self.errors.clear();self._voice_unavailable=None
         await self.adapter.speak_stream_once(phrases, on_played)
-        if self.errors:
-            raise RuntimeError('Speech output failed')
+        self._check_output()
 
     def make_wake(self,**options):
         return HybridAudioAdapter(self.config,options['submit_voice'],listen=True,

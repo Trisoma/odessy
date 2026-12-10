@@ -16,7 +16,8 @@ def test_provider_signals_finished_stream(tmp_path):
             data=json.dumps({'stream':True,'messages':[{'role':'user','content':prompt}]}).encode(),
             headers={'Content-Type':'application/json'})
         with urllib.request.urlopen(request,timeout=5) as response:
-            assert b'[DONE]' in response.read()
+            # SSE completion is the terminal event. The socket may reset after it arrives.
+            assert any(line.strip() == b'data: [DONE]' for line in response)
         event=server.stream_completions[prompt]
         assert event.wait(2)
     finally:

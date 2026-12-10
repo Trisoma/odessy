@@ -22,6 +22,7 @@ class PiperTTS:
         self._lock = threading.Lock()
         self._operation = threading.Lock()
         self._process = None
+        self._process_model = None
         self._working = False
         self._use_worker = Path(executable).stem.lower().startswith('python')
         self._generation = 0
@@ -81,6 +82,9 @@ class PiperTTS:
             process.stdout.close()
 
     def synthesize(self, text: str, output_path: Path) -> TTSResult:
+        return self._synthesize_model(text, output_path, self.model_path)
+
+    def _synthesize_model(self, text, output_path, model_path):
         output_path = Path(output_path)
         process = None
         try:
@@ -90,7 +94,7 @@ class PiperTTS:
                     raise RuntimeError('Piper provider is closed')
             if not text.strip() or len(text) > 16000:
                 raise ValueError('Piper requires nonempty text of at most 16000 characters')
-            model = Path(self.model_path).expanduser()
+            model = Path(model_path).expanduser()
             sidecar = Path(str(model) + '.json')
             if not self.executable or not model.is_file() or not sidecar.is_file():
                 raise ValueError('Select an existing Piper executable and ONNX model with its .onnx.json file')
@@ -104,7 +108,8 @@ class PiperTTS:
             with self._operation, tempfile.TemporaryDirectory(prefix='odessy-piper-', dir=output_path.parent) as folder:
                 temporary = Path(folder) / 'speech.wav'
                 with self._lock:
-                    if self._process is not None and self._process.poll() is not None:
+                    if self._process is not None and (self._process.poll() is not None
+                                                      or self._process_model != model):
                         self._reap(self._process)
                         self._process = None
                     if self._closed or generation != self._generation:
@@ -112,6 +117,7 @@ class PiperTTS:
                     process = self._process
                     if process is None:
                         process = self._process = self._start(model, temporary)
+                        self._process_model = model
                     self._working = True
                 completed = False
                 try:
@@ -177,3 +183,26 @@ class PiperTTS:
             if self._process is not None:
                 self._reap(self._process)
                 self._process = None
+
+
+class MultilingualPiperTTS(PiperTTS):
+    """Select the response voice without falling back to a different language."""
+
+    def __init__(self, executable, model_path, *, voices):
+        super().__init__(executable, model_path)
+        self._voices = dict(voices)
+
+    def synthesize(self, text, output_path):
+        from .language import ReplyVoice, current_reply_voice
+        route = current_reply_voice() or ReplyVoice()
+        return self.synthesize_language(text, output_path, route.language_for(text))
+
+    def synthesize_language(self, text, output_path, language):
+        from .language import LANGUAGES
+        model = self._voices.get(language)
+        if not model or not Path(model).expanduser().is_file() or not Path(str(model) + '.json').expanduser().is_file():
+            label = LANGUAGES.get(language, language)
+            return TTSResult(Path(output_path), 'failed',
+                             f'Piper voice unavailable for {label}. The text answer is still available.',
+                             voice_unavailable=True)
+        return self._synthesize_model(text, output_path, model)

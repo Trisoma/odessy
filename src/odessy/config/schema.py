@@ -284,7 +284,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("ODESSY_WHISPER_BIN", "file", "the whisper.cpp executable",
        required_in=("voice",), fallback="whisper-cli", command=True),
     _s("ODESSY_WHISPER_MODEL", "file", "the Whisper model file",
-       required_in=("voice",), fallback="models/ggml-tiny.en.bin"),
+       required_in=("voice",), fallback="models/ggml-base.bin"),
     _s("ODESSY_KOKORO_MODEL", "file", "the Kokoro ONNX model",
        required_in=("voice",), fallback="kokoro-v1.0.int8.onnx"),
     _s("ODESSY_KOKORO_VOICES", "file", "the Kokoro voices file",

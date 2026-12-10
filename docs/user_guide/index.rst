@@ -10,6 +10,7 @@ first approved command.
    ../GOLDEN_PATH
    ../getting-started
    ../setup/voice-components
+   ../setup/multilingual-voice
    ../setup/ssh-computers
    ../setup/secure-model-credentials
    ../setup/wizard

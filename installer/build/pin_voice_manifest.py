@@ -43,13 +43,13 @@ RELEASES = [
     },
     {
         'id': 'whisper-model',
-        'label': 'Whisper model (ggml-base.en)',
+        'label': 'Whisper model (ggml-base)',
         'kind': 'file',
-        'cache': 'ggml-base.en.bin',
+        'cache': 'ggml-base.bin',
         'field': 'whisper_model',
-        'target': 'ggml-base.en.bin',
+        'target': 'ggml-base.bin',
         'url': ('https://huggingface.co/ggerganov/whisper.cpp/resolve/'
-                '5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en.bin'),
+                '5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin'),
         'license': 'MIT',
         'provenance': 'file-only',
     },

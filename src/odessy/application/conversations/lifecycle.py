@@ -58,14 +58,17 @@ class ConversationRecorder:
 
     # -- turn boundary ---------------------------------------------------
 
-    def begin_turn(self, text: str) -> str:
+    def begin_turn(self, text: str, *, language: str | None = None, language_confident: bool = False) -> str:
         """Durably record the admitted user message; raise if it was not saved."""
         self.turn_id = uuid.uuid4().hex
         self._delta = 0
         public_user = _public_text(text)
         self._turn_user_text = public_user
+        payload = {'text': public_user}
+        if language in ('en', 'zh', 'es'):
+            payload.update(language=language, language_confident=language_confident)
         self.store.append(self.conversation_id, event_id=f'{self.turn_id}:user',
-                          kind='user', payload={'text': public_user},
+                          kind='user', payload=payload,
                           created_at=self.clock())
         return self.turn_id
 

@@ -54,6 +54,9 @@ class VoiceConfig:
     stt_model: str = ""
     tts_executable: str = ""
     tts_model: str = ""
+    piper_en_model: str = ""
+    piper_zh_model: str = ""
+    piper_es_model: str = ""
 
     def __post_init__(self) -> None:
         if self.audio_backend not in ('auto','command','native'):raise ValueError('Unknown audio backend')
@@ -78,6 +81,9 @@ class VoiceConfig:
         from dataclasses import asdict
         values = asdict(voice)
         values.pop('enabled')
+        # Preview voice packs are separate from saved audio/device configuration.
+        for code in ('en', 'zh', 'es'):
+            values[f'piper_{code}_model'] = os.environ.get(f'ODESSY_PIPER_{code.upper()}_MODEL', '')
         if not values.get('wake_model'):
             values['wake_model'] = asset_dir() / DEFAULT_WAKE_MODEL
         return cls(**values)
@@ -93,8 +99,11 @@ class VoiceConfig:
             stt_model=os.environ.get("ODESSY_STT_MODEL", ""),
             tts_executable=os.environ.get("ODESSY_TTS_EXECUTABLE", ""),
             tts_model=os.environ.get("ODESSY_TTS_MODEL", ""),
+            piper_en_model=os.environ.get("ODESSY_PIPER_EN_MODEL", ""),
+            piper_zh_model=os.environ.get("ODESSY_PIPER_ZH_MODEL", ""),
+            piper_es_model=os.environ.get("ODESSY_PIPER_ES_MODEL", ""),
             whisper_bin=os.environ.get("ODESSY_WHISPER_BIN", "whisper-cli"),
-            whisper_model=os.environ.get("ODESSY_WHISPER_MODEL", "models/ggml-tiny.en.bin"),
+            whisper_model=os.environ.get("ODESSY_WHISPER_MODEL", "models/ggml-base.bin"),
             kokoro_model=os.environ.get("ODESSY_KOKORO_MODEL", "kokoro-v1.0.int8.onnx"),
             kokoro_voices=os.environ.get("ODESSY_KOKORO_VOICES", "voices-v1.0.bin"),
             ollama_model=os.environ.get("ODESSY_OLLAMA_MODEL", DEFAULT_FAST_MODEL),

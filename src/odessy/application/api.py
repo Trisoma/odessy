@@ -1228,7 +1228,7 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
             else:await desktop_voice.cancel(controller)
         return admit_turn(controller,data)
 
-    def admit_turn(controller,data,spoken=False,timing=None):
+    def admit_turn(controller,data,spoken=False,timing=None,*,wake=False):
         ssh_connection = getattr(controller, '_ssh_command_connection', None)
         if ssh_connection is not None and ssh_connection.revoked:
             raise HTTPException(409, 'SSH command access changed. Start a new chat on the intended target.')
@@ -1263,7 +1263,7 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                     from odessy.runtime.speech import current_speech, speech_scope
                     # A device-capable voice turn speaks from the settled job record.
                     # Preserve streaming for sessions with no enabled hardware.
-                    device_voice = (getattr(controller, '_live_device_inventory', False)
+                    device_voice = ((spoken or wake) and getattr(controller, '_live_device_inventory', False)
                                     and bool(hardware.inventory()))
                     with speech_scope(None if device_voice else current_speech()):
                         result = await controller.run_turn(data['text'], participant=data.get('participant'),
@@ -1271,7 +1271,10 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                     if device_voice:
                         from dataclasses import replace
                         from odessy.devices.hardware import spoken_job_outcome
-                        outcome = spoken_job_outcome(result)
+                        from odessy.voice.language import current_reply_voice
+                        route = current_reply_voice()
+                        language = route.language_for(result.final_text) if route else 'en'
+                        outcome = spoken_job_outcome(result, language=language)
                         if outcome:
                             result = replace(result, final_text=outcome)
                     settled = True
@@ -1332,7 +1335,7 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 async def submit_wake(text,stop_event,context):
                     c=controller
                     c.emit('voice_transcript',{'text':c._public(text),'source':'wake'})
-                    admit_turn(c,{'text':text},timing=desktop_voice.timing)
+                    admit_turn(c,{'text':text},timing=desktop_voice.timing,wake=True)
                     task=tasks.get(c.id)
                     # A fresh wake phrase during this turn sets ``stop_event``: the turn is
                     # ended through the ordinary Stop path, not abandoned mid-request.

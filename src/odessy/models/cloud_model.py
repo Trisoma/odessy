@@ -109,10 +109,11 @@ def system_prompt() -> str:
         environment = environment.replace(name, encode_tool_name(name))
     from odessy.collaboration.context import coordinator_instructions
     from odessy.interaction.context import interaction_instructions
+    from odessy.voice.language import language_instruction
     return _SYSTEM_PROMPT_TEMPLATE.format(
         environment=environment,
         laptop_tool=encode_tool_name(command_tool_for_laptop()),
-    ) + coordinator_instructions() + interaction_instructions()
+    ) + coordinator_instructions() + interaction_instructions() + language_instruction()
 
 
 _REPAIR_MESSAGE = "That tool call was invalid: {error}. Propose a corrected tool call or answer directly."

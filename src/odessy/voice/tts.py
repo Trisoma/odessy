@@ -70,11 +70,16 @@ def reset_kokoro_cache() -> None:
     with _KOKORO_CACHE_LOCK:
         _KOKORO_CACHE.clear()
 
+class VoiceUnavailable(RuntimeError):
+    """One response cannot be spoken; other voices remain usable."""
+
+
 @dataclass(frozen=True)
 class TTSResult:
     output_path: Path
     status: str
     error: str | None = None
+    voice_unavailable: bool = False
 
 @dataclass(frozen=True)
 class KokoroTTS:

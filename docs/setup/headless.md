@@ -109,7 +109,7 @@ interpreter containing Piper; keep the matching `.onnx.json` beside the model:
     "tts_executable": "/path/to/python-with-piper",
     "tts_model": "/path/to/voice.onnx",
     "whisper_bin": "/path/to/whisper-cli",
-    "whisper_model": "/path/to/ggml-base.en.bin"
+    "whisper_model": "/path/to/ggml-base.bin"
   }
 }
 ```

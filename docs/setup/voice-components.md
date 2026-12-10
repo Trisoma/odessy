@@ -8,6 +8,9 @@ Setup offers speech components as an explicit opt-in. Leaving the opt-in off
 keeps the previous offline flow unchanged: nothing is downloaded and nothing
 contacts the network.
 
+For the source-built English, Mandarin, and Spanish preview, see
+[multilingual voice](multilingual-voice.md).
+
 ## What is offered
 
 Every artifact is pinned by SHA-256 and size in `src/odessy/setup/voice-artifacts.json`.
@@ -21,7 +24,7 @@ not an independent publisher checksum. Wake assets use the runtime asset table.
 | Component | Kind | License |
 | --- | --- | --- |
 | whisper.cpp `whisper-cli.exe`, `whisper.dll`, `ggml*.dll` (x64, v1.8.2) | `archive` | MIT |
-| `ggml-base.en.bin` | `file` | MIT |
+| `ggml-base.bin` | `file` | MIT |
 | Piper 1.3.0 engine (selected by default) | `wheel` | GPL-3.0-or-later |
 | Piper `en_US-ljspeech-medium.onnx`, matching JSON and model card | `file` | MIT repository metadata; model card retained |
 | `kokoro-v1.0.int8.onnx` (model-files-v1.1) | `file` | Apache-2.0 |

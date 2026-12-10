@@ -15,6 +15,18 @@ class STTResult:
     text: str
     status: str
     error: str | None = None
+    language: str | None = None
+    language_confidence: float | None = None
+
+
+class SpokenTranscript(str):
+    """Text plus recognizer metadata, kept separate from the transcript itself."""
+
+    def __new__(cls, result: STTResult):
+        value = super().__new__(cls, result.text)
+        value.language = getattr(result, 'language', None)
+        value.language_confidence = getattr(result, 'language_confidence', None)
+        return value
 
 
 @dataclass(frozen=True)
@@ -32,6 +44,8 @@ class WhisperCppSTT:
             "-f",
             str(audio_path),
             "-ng",
+            "-l",
+            "auto",
         ]
         try:
             completed = (self.runner or _run)(argv, self.timeout)
@@ -43,7 +57,15 @@ class WhisperCppSTT:
         text = parse_whisper_transcript(output)
         if not text:
             return STTResult(text="", status="empty", error="Whisper produced no transcript text")
-        return STTResult(text=text, status="ok", error=None)
+        # Read detection only from diagnostics, not spoken text on stdout.
+        detection = re.search(
+            r"^whisper_full(?:_with_state)?: auto-detected language: ([a-z]+) \(p = ([0-9.]+)\)\s*$",
+            completed.stderr or "", re.MULTILINE,
+        )
+        language, confidence = None, None
+        if detection and detection[1] in {"en", "zh", "es"}:
+            language, confidence = detection[1], float(detection[2])
+        return STTResult(text=text, status="ok", language=language, language_confidence=confidence)
 
 
 def parse_whisper_transcript(output: str) -> str:

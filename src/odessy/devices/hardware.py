@@ -205,7 +205,32 @@ def unconfirmed_text(alias):
     return f'I could not confirm what happened on {alias}. I did not retry.'
 
 
-def spoken_job_outcome(result):
+_SPOKEN_OUTCOMES = {
+    'en': {
+        'unconfirmed': 'I could not confirm what happened on {alias}. I did not retry.',
+        'failed': 'The requested action on {alias} did not complete.',
+        'photo': '{alias} took a photo. You can see it in chat.',
+        'movement': '{alias} completed the requested movement.',
+        'status': '{alias} returned its status. You can see it in chat.',
+    },
+    'zh': {
+        'unconfirmed': '我无法确认 {alias} 的操作结果，也没有重试。',
+        'failed': '{alias} 未完成所请求的操作。',
+        'photo': '{alias} 拍了一张照片。你可以在聊天中查看。',
+        'movement': '{alias} 已完成所请求的动作。',
+        'status': '{alias} 已返回状态。你可以在聊天中查看。',
+    },
+    'es': {
+        'unconfirmed': 'No pude confirmar qué pasó en {alias}. No volví a intentarlo.',
+        'failed': 'La acción solicitada en {alias} no se completó.',
+        'photo': '{alias} tomó una foto. Puedes verla en el chat.',
+        'movement': '{alias} completó el movimiento solicitado.',
+        'status': '{alias} devolvió su estado. Puedes verlo en el chat.',
+    },
+}
+
+
+def spoken_job_outcome(result, *, language='en'):
     messages = []
     for observation in getattr(result, 'tool_observations', ()):
         operation = observation.request.name
@@ -215,16 +240,16 @@ def spoken_job_outcome(result):
         alias = job['alias']
         state = job['state']
         if state == 'unconfirmed':
-            text = unconfirmed_text(alias)
+            key = 'unconfirmed'
         elif state != 'completed':
-            text = f'The requested action on {alias} did not complete.'
+            key = 'failed'
         elif operation == 'device.image':
-            text = f'{alias} took a photo. You can see it in chat.'
+            key = 'photo'
         elif operation in SERVO_OPERATIONS:
-            text = f'{alias} completed the requested movement.'
+            key = 'movement'
         else:
-            text = f'{alias} returned its status. You can see it in chat.'
-        messages.append(text)
+            key = 'status'
+        messages.append(_SPOKEN_OUTCOMES[language][key].format(alias=alias))
     return ' '.join(messages) or None
 
 

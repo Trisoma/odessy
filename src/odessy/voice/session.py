@@ -239,7 +239,9 @@ class VoiceSession:
             self.status('Approval phrase: Allow once or Reject' if self._interaction_resolve is not None else 'Approval phrase: approve this action')
         if self._interaction_resolve is not None:
             self.status('Speaking')
-        await self.speak(prompt)
+        from odessy.voice.language import reply_voice_scope
+        with reply_voice_scope(fixed='en'):
+            await self.speak(prompt)
         await asyncio.sleep(self.options.settling_ms / 1000)
         if self.options.cue and self.cue is not None:
             await self.cue()
@@ -627,7 +629,7 @@ class VoiceSession:
             return
 
         self._blank_attempts = 0
-        self._pending = text
+        self._pending = transcript
         self._pending_ready.set()
         self.state = "THINKING"
 
@@ -661,6 +663,13 @@ class VoiceSession:
             await self._run(text)
 
     async def _run(self, text: str) -> None:
+        from odessy.voice.language import reply_voice_scope, requested_language, resolve_language
+        with reply_voice_scope() as route:
+            route.fallback = resolve_language(text).code
+            route.requested = requested_language(text)
+            await self._run_with_voice(text)
+
+    async def _run_with_voice(self, text: str) -> None:
         turn_id = self._turn_id
         self._stop = asyncio.Event()
         self._turn_active = True
@@ -708,6 +717,10 @@ class VoiceSession:
             if not answer:
                 self._after_reply(turn_id)
                 return
+        from odessy.voice.language import current_reply_voice
+        route = current_reply_voice()
+        if route is not None and (stream is None or not stream.emitted) and answer.strip():
+            route.language_for(answer)
         await self._say(answer, turn_id)
 
     def _start_streaming(self, turn_id: int):
