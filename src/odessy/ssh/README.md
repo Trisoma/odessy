@@ -22,9 +22,11 @@ needs the existing Go monitor binary. See configuration below if it is not found
 2. Connect verifies identity and login, then starts the existing read-only monitor.
    Inspect source timestamps, stale groups and supported capabilities. Linux load
    averages and root-disk capacity are available; unsupported groups remain unavailable.
-3. Connections created by Connect last only for the running service. **Disconnect**
-   removes that runtime selection and closes its password lease without writing
-   configuration or revoking independent OS SSH access. Reconnect after restart.
+3. Connect another computer to add a card without replacing the first. Odessy
+   remembers each address, display name and fingerprint. On restart, it checks
+   saved key/agent connections again. Password devices stay listed but need a
+   new login. **Disconnect** removes only that device and its Odessy access; it
+   does not change your OpenSSH files.
 4. **Optional command target:** explicitly select **Use for agent commands** after
    login. New Custom chats discover `ssh.run` through the existing tool interface;
    the existing approval broker binds each command/target. Disconnect revokes old
@@ -101,7 +103,7 @@ Rust worker and its independent monitoring permission remain active consumers.
 
 ## Configuration and failure recovery
 
-Prefer the temporary Connect UI over manually setting every variable. These legacy persisted inputs remain supported; temporary Connect does not change them. Advanced
+Use Connect a device rather than setting each variable. The legacy inputs still work, and connecting a device does not change them. Advanced
 checkout inputs are read by [`MonitoringSettings`](../monitoring/settings.py):
 
 | Variable | Meaning |

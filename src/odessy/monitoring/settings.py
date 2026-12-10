@@ -1,5 +1,5 @@
 """Explicit monitoring selection. Pairing never implies monitoring consent."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import hashlib
 import os
@@ -90,6 +90,26 @@ def resolve_link_binary(env=None) -> str:
 
 
 @dataclass(frozen=True)
+class SshMonitorTarget:
+    host_id: str
+    alias: str
+    display_name: str
+    hostname: str
+    user: str
+    port: int
+    fingerprint: str
+    generation: str
+    authentication: str = 'agent'
+    lease: object = field(default=None, repr=False, compare=False)
+    verified: bool = True
+
+    @property
+    def connected(self):
+        return self.verified and (self.authentication != 'password' or bool(
+            getattr(self.lease, 'active', False)))
+
+
+@dataclass(frozen=True)
 class MonitoringSettings:
     enabled: bool = False
     host_ids: tuple[str, ...] = ()
@@ -107,6 +127,8 @@ class MonitoringSettings:
     ssh_authentication: str = 'agent'
     ssh_port: int = 0
     ssh_temporary: bool = False
+    ssh_targets: tuple[SshMonitorTarget, ...] = ()
+    ssh_selected_id: str = ''
 
     @classmethod
     def from_env(cls, env=None):

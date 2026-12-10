@@ -183,8 +183,12 @@ func run() error {
 func startTelemetry(frame protocol.BootstrapFrame) (link.Link, error) {
 	var workers []link.Link
 	var failures []error
+	targets := frame.SSHTargets
 	if frame.SSH != nil {
-		worker, err := link.StartSSH(*frame.SSH)
+		targets = append(targets, *frame.SSH)
+	}
+	for _, target := range targets {
+		worker, err := link.StartSSH(target)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("ssh: %w", err))
 		} else {

@@ -35,9 +35,9 @@ SSH and experimental LAN execution cannot be selected simultaneously. LAN remain
 experimental. The monitoring capability DTO remains monitoring-only; the separate
 `GET/POST/DELETE /v1/ssh/execution` route owns explicit execution selection.
 
-## Connect for this session
+## Connect a device
 
-1. Open **Devices → Connect a computer** and enter **Address**, for example
+1. Open **Devices → Connect a device** and enter **Address**, for example
    `jaimef@10.1.1.2`.
 2. Optionally enter **Port**. Blank uses your OpenSSH configuration, normally 22.
 3. Optionally enter **Password**. Blank uses your existing SSH key/agent. Unlock
@@ -45,22 +45,23 @@ experimental. The monitoring capability DTO remains monitoring-only; the separat
 4. Click **Connect**. Odessy checks the host identity, performs a bounded login and
    starts the existing read-only monitor. Check **Session connection**, freshness
    and the first status sample. Authentication alone does not prove fresh metrics.
-5. Click **Disconnect** to stop this SSH selection and forget its password.
-   Your independent OS SSH access and the remote machine remain unchanged.
+5. Repeat **Connect a device** to add another computer. Both cards stay in Devices.
+   Open a card to rename that device or enable its available controls.
+6. Click **Disconnect** on a card to remove just that computer and forget its
+   password. Your OpenSSH configuration and the other devices remain unchanged.
 
-In **Devices → Overview**, the most recently connected computer appears with its remote hostname
+In **Devices → Overview**, each connected computer appears with its remote hostname
 when no alias or custom name was supplied. The address is shown separately. An
 existing alias/custom name takes precedence; if the hostname is unavailable the
 address remains the fallback. Names are display metadata, never identity or
 permission evidence. Open **View details** for status and available readings.
 
-For alpha these connections are temporary. Reconnect after the local Odessy
-service restarts. Address, port and password from Connect are not written to the
-configuration file. The password field clears when submitted; the service keeps
-an in-memory password lease for at most eight hours, ending sooner on disconnect,
-reconnection of that device or shutdown. Existing legacy saved targets remain readable; Connect
-and Disconnect do not rewrite unrelated or legacy configuration. A previously
-saved legacy target can therefore return after restart until deliberately removed.
+Odessy remembers each device's address, port, display name and SSH fingerprint.
+After restart, it rechecks saved key/agent connections against that fingerprint.
+Password devices stay listed, but you must enter their passwords again. Odessy
+keeps passwords in memory for at most eight hours, ending sooner on disconnect,
+reconnection of that device or shutdown. Command and hardware grants are not
+restored across service restarts. Existing legacy saved targets still work.
 
 **Stop waiting** stops waiting in the UI; the bounded service operation may still
 finish. Refresh/reopen the page to learn the actual state before retrying.

@@ -287,7 +287,7 @@ abstract interface class ExecutionHostsApi {
   Future<void> disconnectExecutionHost();
 }
 
-/// One SSH computer, using the user's existing OpenSSH configuration.
+/// SSH setup and device inventory using the user's OpenSSH configuration.
 abstract interface class SshConnectionApi {
   Future<Json> sshAliases();
   Future<Json> sshTarget();
@@ -303,13 +303,19 @@ abstract interface class SshDeviceTargetApi {
   Future<Json> removeSshDeviceTarget(String hostId);
 }
 
+/// Actions bound to a specific SSH host in Devices.
+abstract interface class SshManagedDeviceApi {
+  Future<Json> renameSshDeviceTarget(String hostId, String displayName);
+  Future<Json> enableSshExecutionForHost(String hostId);
+}
+
 /// Optional password actions. Credentials are sent only to the authenticated local service.
 abstract interface class SshPasswordConnectionApi {
   Future<Json> testSshPassword(String target, String password);
   Future<Json> saveSshPassword(String target, String password);
 }
 
-/// Alpha session-only SSH connection; credentials never become preferences.
+/// SSH login; passwords and command grants never become preferences.
 abstract interface class TemporarySshConnectionApi {
   Future<Json> connectSsh(String target, {int? port, String password = ''});
 }
@@ -401,6 +407,7 @@ class LocalApi
         ExecutionHostsApi,
         SshConnectionApi,
         SshDeviceTargetApi,
+        SshManagedDeviceApi,
         SshPasswordConnectionApi,
         TemporarySshConnectionApi,
         SshHardwareApi,
@@ -472,6 +479,7 @@ class LocalApi
       base,
       _token,
       () => _monitoring.remove(client),
+      sshTarget,
     );
     _monitoring.add(client);
     return client;
@@ -800,6 +808,13 @@ class LocalApi
   @override
   Future<Json> removeSshDeviceTarget(String hostId) =>
       _sshJson('/v1/ssh/target/${Uri.encodeComponent(hostId)}', 'DELETE');
+  @override
+  Future<Json> renameSshDeviceTarget(String hostId, String displayName) =>
+      _sshJson('/v1/ssh/target/${Uri.encodeComponent(hostId)}', 'PATCH',
+          {'display_name': displayName});
+  @override
+  Future<Json> enableSshExecutionForHost(String hostId) => _sshJson(
+      '/v1/ssh/execution', 'POST', {'confirmed': true, 'host_id': hostId});
   @override
   Future<Json> sshComputer() => _sshJson('/v1/ssh/computer');
   @override
@@ -1584,9 +1599,17 @@ class LocalApi
   }
 }
 
-class _OwnedMonitoringClient extends MonitoringClient {
-  _OwnedMonitoringClient(super.base, super.token, this._onClose);
+abstract interface class RememberedSshInventory {
+  Future<Json> sshTarget();
+}
+
+class _OwnedMonitoringClient extends MonitoringClient
+    implements RememberedSshInventory {
+  _OwnedMonitoringClient(super.base, super.token, this._onClose, this._targets);
   final void Function() _onClose;
+  final Future<Json> Function() _targets;
+  @override
+  Future<Json> sshTarget() => _targets();
   bool _notified = false;
   @override
   void close() {

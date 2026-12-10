@@ -207,9 +207,13 @@ class _DevicesHubState extends State<DevicesHub> {
           host: c.inspectedHost,
           controller: widget.session,
           onManagePairing: widget.onManagePairing,
-          deviceControls: switch ((c.inspectedHost, widget.ssh)) {
+          deviceControls: switch ((
+            c.inspectedHost ?? c.selectedHost,
+            widget.ssh
+          )) {
             (final host?, final ssh?) when host.connectionMethod == 'ssh' =>
-              SshDeviceControls(controller: ssh, host: host),
+              SshDeviceControls(
+                  controller: ssh, host: host, onRename: c.refresh),
             _ => null,
           },
           monitoringOverview: MonitoringDetails(
