@@ -144,6 +144,7 @@ class SessionController:
         #: not asked to resume and the restore says so.
         self.runtime_resume = (dict(resume) if resume and resume.get('runtime_session') else None)
         self.id = str(session_id or uuid.uuid4().hex)
+        self._last_confident_language = None
         #: Which engine was asked for, kept so the record's engine can be compared *before* an
         #: engine is built (constructing one resolves credentials and materialises a route patch).
         self._selection = runtime_selection
@@ -623,8 +624,14 @@ class SessionController:
             except Exception:
                 pass
         recorder = getattr(self, '_conversation_recorder', None)
-        if event_type == 'transcript' and recorder is not None and recorder.turn_id:
-            data = {**data, 'turn_id': recorder.turn_id}
+        if event_type == 'transcript':
+            if data.get('role') == 'user':
+                from odessy.voice.language import current_turn_language
+                language = current_turn_language()
+                if language is not None:
+                    data = {**data, 'language': language.code, 'language_confident': language.confident}
+            if recorder is not None and recorder.turn_id:
+                data = {**data, 'turn_id': recorder.turn_id}
         self._sequence += 1
         event = {'id': self._sequence, 'type': event_type, 'time': time.time(), 'data': self._public(data or {})}
         if recorder is not None and isinstance(event['data'], dict):
@@ -1019,8 +1026,16 @@ class SessionController:
     async def run_turn(self, text, participant=None, **kwargs):
         attachments = kwargs.pop('attachments', ())
         from odessy.context_budget import context_budget_turn
-        with context_budget_turn():
-            return await self._run_turn_with_context(text, participant, attachments, **kwargs)
+        from odessy.voice.language import (current_reply_voice, language_scope,
+                                           requested_language, resolve_language)
+        language = resolve_language(text, getattr(self, '_last_confident_language', None))
+        route = current_reply_voice()
+        if route is not None:
+            route.fallback = language.code
+            route.requested = requested_language(text)
+        with context_budget_turn(), language_scope(language):
+            return await self._run_turn_with_context(
+                str(text), participant, attachments, **kwargs)
 
     async def _run_turn_with_context(self, text, participant, attachments, **kwargs):
         recorder = getattr(self, '_conversation_recorder', None)
@@ -1029,8 +1044,11 @@ class SessionController:
         if self._closed or self.running or recorder.turn_id is not None:
             raise RuntimeError('Session is closed or a turn is already running')
         try:
+            from odessy.voice.language import current_turn_language
             prompt = self._public(text)
-            recorded_turn = recorder.begin_turn(prompt)
+            language = current_turn_language()
+            recorded_turn = recorder.begin_turn(prompt, language=language.code if language else None,
+                                                language_confident=bool(language and language.confident))
             # Automatic baseline snapshot + task undo anchor at turn start.
             # Best-effort observation: the hook swallows its own storage errors.
             bp_hook = getattr(self, '_breakpoint_hook', None)
@@ -1088,6 +1106,10 @@ class SessionController:
                                   "stopped before generation")
             self.emit('stopped', {'reason': 'cancelled', **outcome.public()})
             raise TurnCancelled(outcome.public())
+        from odessy.voice.language import current_turn_language
+        language = current_turn_language()
+        if language is not None and language.confident:
+            self._last_confident_language = language.code
         if self.engine != 'legacy':
             # Not a fallback: a harness session runs the harness, and refuses whatever
             # that engine has not implemented rather than running the legacy loop.

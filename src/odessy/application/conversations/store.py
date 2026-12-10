@@ -834,6 +834,7 @@ class ConversationStore:
         turns: list[dict[str, str]] = []
         pending_user: str | None = None
         unfinished: dict[str, dict[str, Any]] = {}
+        last_confident_language = None
         for row in events:
             if invalidated and is_invalidated(row['sequence']):
                 continue  # undone task: never rebuild it into the resume context
@@ -844,6 +845,10 @@ class ConversationStore:
             text = payload.get('text') if isinstance(payload, dict) else None
             if row['kind'] == 'user':
                 pending_user = text if isinstance(text, str) else ''
+                if isinstance(payload, dict) and payload.get('language_confident') is True:
+                    language = payload.get('language')
+                    if language in ('en', 'zh', 'es'):
+                        last_confident_language = language
             elif row['kind'] == 'assistant':
                 turns.append({'user': pending_user or '', 'assistant': text or ''})
                 pending_user = None
@@ -862,7 +867,8 @@ class ConversationStore:
         return {'conversation': conversation, 'turns': turns,
                 'revision': conversation['revision'],
                 'unfinished': list(unfinished.values()),
-                'open_user': pending_user}
+                'open_user': pending_user,
+                'last_confident_language': last_confident_language}
 
     def raw_events(self, conversation_id: str) -> tuple[Mapping[str, Any], ...]:
         """Every stored record including transient deltas, for lifecycle settlement."""

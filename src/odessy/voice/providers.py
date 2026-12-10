@@ -135,8 +135,14 @@ def create_stt(config, *, builtin_factory=None):
 def create_tts(config, *, builtin_factory=None):
     selector = validate_selector(getattr(config, 'tts_provider', 'kokoro'))
     if selector == 'piper':
-        from .piper import PiperTTS
-        return PiperTTS(config.tts_executable, config.tts_model)
+        from .piper import MultilingualPiperTTS
+        voices = {
+            'en': getattr(config, 'piper_en_model', '') or config.tts_model,
+            'zh': getattr(config, 'piper_zh_model', ''),
+            'es': getattr(config, 'piper_es_model', ''),
+        }
+        return MultilingualPiperTTS(config.tts_executable, config.tts_model,
+                                    voices=voices)
     if selector == 'kokoro':
         if builtin_factory is None:
             from .tts import KokoroTTS

@@ -50,7 +50,7 @@ from odessy.voice.session import (
     pcm_to_wav,
     write_cue_wav,
 )
-from odessy.voice.stt import WhisperCppSTT, blank_transcript_reason
+from odessy.voice.stt import SpokenTranscript, WhisperCppSTT, blank_transcript_reason
 from odessy.voice.tts import KokoroTTS
 from odessy.voice.providers import create_stt, create_tts, close_providers, cancel_provider
 from odessy.voice.timing import VoiceTiming
@@ -327,6 +327,9 @@ class HybridAudioAdapter:
         if not self.output_available:
             return
         tts, player = self._tts, self._player
+        from odessy.voice.language import current_reply_voice, ReplyVoice
+        route = current_reply_voice() or ReplyVoice()
+        synthesize_language = getattr(tts, 'synthesize_language', None)
         if tts is None or player is None:
             return
         epoch = self._speech_epoch
@@ -365,7 +368,11 @@ class HybridAudioAdapter:
                             return
                         path = self._audio_path('reply')
                         paths.add(path)
-                        result = await self._run_blocking(tts.synthesize, phrase, path)
+                        if callable(synthesize_language):
+                            result = await self._run_blocking(synthesize_language, phrase, path,
+                                                              route.language_for(phrase))
+                        else:
+                            result = await self._run_blocking(tts.synthesize, phrase, path)
                         ready.put_nowait((phrase, path, result))
                         if result.status != 'ok':
                             return
@@ -386,7 +393,12 @@ class HybridAudioAdapter:
                         return
                     phrase, path, result = item
                     if result.status != 'ok':
-                        self._fail_output(SYNTHESIS, result.error or f'speech synthesis returned {result.status}')
+                        if getattr(result, 'voice_unavailable', False):
+                            # An unheard approval prompt must not open its voice response window.
+                            self.stop_speaking()
+                            self._report('voice_unavailable', result.error)
+                        else:
+                            self._fail_output(SYNTHESIS, result.error or f'speech synthesis returned {result.status}')
                         return
                     marked = self.timing.mark_first_audio()
                     if marked:
@@ -704,7 +716,7 @@ class HybridAudioAdapter:
             raise RuntimeError(
                 result.error or f"speech recognition returned {result.status}"
             )
-        return result.text
+        return SpokenTranscript(result)
 
     def begin_capture(self, turn: str = "") -> None:
         """A recording window opened: the capture phase starts here."""

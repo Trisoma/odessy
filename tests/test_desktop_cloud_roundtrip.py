@@ -20,17 +20,29 @@ def test_saved_model_reaches_cloud_adapter_and_errors_are_public(tmp_path):
     requests = []
     class Cloud(BaseHTTPRequestHandler):
         def log_message(self, *args): pass
+
+        def json_response(self, status, payload):
+            body = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_POST(self):
             payload=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             requests.append(payload['model'])
             if payload['model'] != 'deepseek-flash':
-                self.send_response(400); self.end_headers()
-                self.wfile.write(json.dumps({'error':{'message':'invalid model identifier'}}).encode()); return
+                self.json_response(400, {'error': {'message': 'invalid model identifier'}})
+                return
             if 'tool_choice' in payload:
-                self.send_response(400); self.end_headers()
-                self.wfile.write(json.dumps({'error':{'message':'tool_choice unsupported in thinking mode'}}).encode()); return
-            self.send_response(200); self.send_header('Content-Type','application/json'); self.end_headers()
-            self.wfile.write(json.dumps({'choices':[{'message':{'role':'assistant','content':'Hello from the configured cloud adapter.'},'finish_reason':'stop'}], 'usage':{'prompt_tokens':20,'completion_tokens':8}}).encode())
+                self.json_response(400, {'error': {'message': 'tool_choice unsupported in thinking mode'}})
+                return
+            self.json_response(200, {
+                'choices': [{'message': {'role': 'assistant', 'content': 'Hello from the configured cloud adapter.'},
+                             'finish_reason': 'stop'}],
+                'usage': {'prompt_tokens': 20, 'completion_tokens': 8},
+            })
     cloud=ThreadingHTTPServer(('127.0.0.1',0),Cloud)
     thread=threading.Thread(target=cloud.serve_forever,daemon=True);thread.start()
     try:

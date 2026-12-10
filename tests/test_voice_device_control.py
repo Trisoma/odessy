@@ -27,6 +27,8 @@ PHOTO_QUESTION = 'What is in that photo?'
 PHOTO = 'Take a photo with Desk Camera.'
 LEFT = 'Turn Desk Camera left one small step.'
 NOD = 'Desk Camera, nod twice.'
+LEFT_ZH = '请让 Desk Camera 向左移动一小步。'
+NOD_ES = 'Por favor, haz que Desk Camera asienta dos veces.'
 APPROVALS = {
     PHOTO: ('device.image', {}),
     LEFT: ('servo.move', {'moves': [{'direction': 'left', 'steps': 1}]}),
@@ -62,13 +64,17 @@ class DeviceModel:
             if result.get('status') == 'ok':
                 self.resolved = result['device_id']
             # A scripted adversarial choice still cannot dispatch against a stale ID.
-            name, args = APPROVALS.get(text, APPROVALS[PHOTO])
+            key = {LEFT_ZH: LEFT, NOD_ES: NOD}.get(text, text)
+            name, args = APPROVALS.get(key, APPROVALS[PHOTO])
             if self.resolved:
                 return ToolRequest(name, {'device_id': self.resolved, **args})
         if result.get('state') == 'unconfirmed' and self.attempt_retry:
             self.attempt_retry = False
             return ToolRequest(observation.request.name, dict(observation.request.arguments))
-        return FinalResponse('Scripted interpretation of the result.')
+        return FinalResponse({
+            LEFT_ZH: '已收到设备的操作结果。',
+            NOD_ES: 'Ya tengo el resultado del dispositivo.',
+        }.get(text, 'Scripted interpretation of the result.'))
 
 
 class ControllerFixture:
@@ -306,7 +312,8 @@ def test_voice_devices(tmp_path, monkeypatch, case):
                     assert [host for host, _ in fixture.sent] == ['tester@two.test']
                     return
 
-                for text in APPROVALS if case == 'happy' else (PHOTO,):
+                voice_inputs = (PHOTO, LEFT_ZH, NOD_ES) if case == 'happy' else (PHOTO,)
+                for text in voice_inputs:
                     before = len(fixture.sent)
                     await wake(text)
                     if case == 'unsupported':
@@ -320,7 +327,7 @@ def test_voice_devices(tmp_path, monkeypatch, case):
                         snapshot = await request(client, 'GET', route)
                         pytest.fail(str((snapshot['events'], wake_adapters[-1].harness.statuses, spoken)))
                     await until(lambda: c.interactions.pending[0]['ready'])
-                    operation, args = APPROVALS[text]
+                    operation, args = APPROVALS[{LEFT_ZH: LEFT, NOD_ES: NOD}.get(text, text)]
                     assert approval['operation'] == operation
                     assert approval['arguments'] == {'device_id': desk['id'], **args}
                     target = approval['target_identity']
@@ -365,7 +372,12 @@ def test_voice_devices(tmp_path, monkeypatch, case):
                     assert 'Desk Camera' in spoken[-1][0]
 
                 snapshot = await request(client, 'GET', route)
-                assert [e['data']['text'] for e in snapshot['events'] if e['type'] == 'voice_transcript'] == list(APPROVALS)
+                assert [e['data']['text'] for e in snapshot['events'] if e['type'] == 'voice_transcript'] == list(voice_inputs)
+                transcript = [e['data'] for e in snapshot['events']
+                              if e['type'] == 'transcript' and e['data']['role'] == 'user']
+                assert [(e['text'], e['language']) for e in transcript] == list(zip(voice_inputs, ('en', 'zh', 'es')))
+                assert '已完成所请求的动作' in spoken[1][0]
+                assert 'completó el movimiento solicitado' in spoken[2][0]
                 cid = snapshot['conversation_id']
                 await request(client, 'DELETE', route)
                 conversation = '/v1/conversations/' + cid
@@ -380,6 +392,7 @@ def test_voice_devices(tmp_path, monkeypatch, case):
                 assert image.content == fixture_png()
                 assert records['servo.gesture']['result']['completed_repeats'] == 2
                 assert records['servo.move']['result']['pwm_off_confirmed']
+                assert app.state.sessions[reopened['session_id']]._last_confident_language == 'es'
                 resumed_route = '/v1/sessions/' + reopened['session_id']
                 await request(client, 'POST', resumed_route + '/turns', json={'text': PHOTO_QUESTION})
                 await finish_turn()

@@ -476,6 +476,7 @@ class PersistentComposition:
             for turn in prepared['turns']:
                 controller.memory.add(turn['user'], turn['assistant'])
             controller._workspace_inspector = self.app.state.workspace_inspector
+            controller._last_confident_language = prepared.get('last_confident_language')
             self.attach(controller, row['id'])
             self.app.state.sessions[controller.id] = controller
             # Report the resume projection's honest loose ends to the API

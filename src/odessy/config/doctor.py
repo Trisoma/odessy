@@ -701,7 +701,7 @@ def _voice_checks(env: Mapping[str, str], probes: Probes) -> list[Check]:
     if env.get("ODESSY_STT_PROVIDER", "whisper.cpp") == "whisper.cpp" and probes.which(whisper_bin) is None and not probes.path_exists(whisper_bin):
         checks.append(Check("Voice (optional)", "warn", f"speech-to-text program not found: {whisper_bin}", "Build whisper.cpp and set ODESSY_WHISPER_BIN."))
     for env_name, label, default in (
-        ("ODESSY_WHISPER_MODEL", "Whisper model", "models/ggml-tiny.en.bin"),
+        ("ODESSY_WHISPER_MODEL", "Whisper model", "models/ggml-base.bin"),
         ("ODESSY_KOKORO_MODEL", "Kokoro model", "kokoro-v1.0.int8.onnx"),
         ("ODESSY_KOKORO_VOICES", "Kokoro voices", "voices-v1.0.bin"),
     ):
