@@ -284,7 +284,10 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
                 device_options['turn_id'] = lambda: controller.interactions.turn_id
             device_server = getattr(device_fleet, "server_factory", DeviceFleetServer)(
                 device_fleet, lambda: controller.id, lambda kind, data: controller.emit(kind, data),
-                conversation_id=lambda: getattr(controller, "_conversation_id", None), **device_options)
+                conversation_id=lambda: getattr(controller, "_conversation_id", None),
+                recorded_turn_id=lambda: getattr(
+                    getattr(controller, "_conversation_recorder", None), "turn_id", None),
+                **device_options)
             servers = (*servers, ExecutionTarget(device_server))
         names = []
         for target in servers:

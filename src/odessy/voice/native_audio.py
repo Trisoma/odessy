@@ -99,7 +99,9 @@ def prepare_native_dependencies():
 
     A first NumPy/OpenBLAS import in an executor can hold the Windows loader
     lock while the event-loop thread waits for a new executor thread to start.
-    Import libraries before serving HTTP; do not open devices or model files.
+    Wake libraries also load native extensions through SciPy. Prepare those
+    imports before serving HTTP so enabling wake cannot stall Chat. Devices
+    and model files open only when requested.
     Optional dependencies remain optional, so missing voice extras never stop
     the text service. Their normal audio checks still report unavailability.
     Linux keeps its existing lazy initialization (including Jetson providers).
@@ -109,20 +111,13 @@ def prepare_native_dependencies():
     if threading.current_thread() is not threading.main_thread():
         raise RuntimeError('Prepare native audio on the main thread before starting workers')
     unavailable = []
-    for name in ('numpy', 'onnxruntime', 'sounddevice', 'kokoro_onnx'):
+    for name in ('numpy', 'openwakeword.model', 'openwakeword.vad',
+                 'onnxruntime', 'sounddevice', 'kokoro_onnx'):
         try:
             importlib.import_module(name)
         except (ImportError, OSError, RuntimeError):
             unavailable.append(name)
     return tuple(unavailable)
-
-def prepare_wake_dependency(name):
-    """On Windows, load the first requested wake module before dispatching model construction."""
-    if sys.platform != 'win32' or name in sys.modules:
-        return
-    if threading.current_thread() is not threading.main_thread():
-        raise RuntimeError('Initialize wake dependencies on the main thread')
-    importlib.import_module(name)
 
 
 def backend_name(value):

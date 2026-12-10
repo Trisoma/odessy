@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 from dataclasses import replace
 
 import httpx
@@ -17,6 +18,7 @@ from odessy.devices.servo_controller import ServoController
 from odessy.devices.servo_simulation import EXAMPLE_CONFIG, SimulatedPulseDriver
 from odessy.runtime.types import FinalResponse, ToolRequest
 from odessy.ssh.identity import SshHost, SshIdentity
+from test_cloud_model import QueuedOpenAI, openai_reply
 from test_ssh_connections_api import FakeMonitor, identity
 from test_wake_session import Harness, SILENCE, SPEECH, WAKE
 
@@ -71,8 +73,6 @@ class DeviceModel:
 
 class ControllerFixture:
     def __init__(self, root):
-        import json
-
         root.mkdir()
         (root / 'servo-config.json').write_text(json.dumps(EXAMPLE_CONFIG), encoding='utf-8')
         self.driver = SimulatedPulseDriver()
@@ -388,6 +388,104 @@ def test_voice_devices(tmp_path, monkeypatch, case):
                 assert len(fixture.sent) == 3
         finally:
             await voice.close()
+            fleet.close()
+
+    asyncio.run(scenario())
+
+
+def test_cloud_photo_grounding_in_reopened_chat(tmp_path, monkeypatch):
+    from odessy.devices.jobs import DeviceJob, DeviceReport
+
+    isolate(monkeypatch, tmp_path)
+
+    async def scenario():
+        model = QueuedOpenAI([])
+        workspace = tmp_path / 'workspace'
+        workspace.mkdir()
+        monkeypatch.chdir(workspace)
+        fleet = HardwareFleet(tmp_path / 'jobs.sqlite', simulated=True)
+        model.replies = [openai_reply('Ready.')]
+        app = create_desktop_app(workspace=workspace, token='fixture', model=model,
+                                 hardware=fleet, monitoring=FakeMonitor())
+        try:
+            async with app.router.lifespan_context(app), httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app), base_url='http://test',
+                    headers={'Authorization': 'Bearer fixture'}) as client:
+                sid = (await request(client, 'POST', '/v1/sessions', json={'runtime': 'legacy'}))['id']
+                route = '/v1/sessions/' + sid
+                await request(client, 'POST', route + '/turns', json={'text': 'I will ask about a photo.'})
+                await asyncio.gather(*tuple(app.state.turn_tasks.values()))
+                cid = (await request(client, 'GET', route))['conversation_id']
+                photo = DeviceJob('saved-image', sid, 'device-1', 'camera', 1, 'device.image', conversation_id=cid)
+                fleet.service.admit(photo)
+                fleet.service.dispatch(sid, photo.id)
+                image = fixture_png()
+                fleet.service.report(photo.device_id, DeviceReport(photo.id, sid, photo.device_id, 1,
+                                                                   'completed', image=image))
+                await request(client, 'DELETE', route)
+                conversation = '/v1/conversations/' + cid
+                saved = await request(client, 'GET', conversation)
+                reopened = await request(client, 'POST', conversation + '/resume',
+                                         json={'expected_revision': saved['revision']})
+                model.replies = [
+                    openai_reply(calls=[('wrong-alias', 'device__photo', {'alias': 'RaspFan'})]),
+                    openai_reply(calls=[('latest', 'device__photo', {})]),
+                    openai_reply('I can see the fixture image.'),
+                ]
+                resumed_route = '/v1/sessions/' + reopened['session_id']
+                await request(client, 'POST', resumed_route + '/turns', json={'text': PHOTO_QUESTION})
+                await asyncio.gather(*tuple(app.state.turn_tasks.values()))
+                _, failed_filter, with_photo = model.payloads[-3:]
+                mismatch = next(m for m in failed_filter['messages'] if m.get('tool_call_id') == 'wrong-alias')
+                result = json.loads(mismatch['content'])
+                assert result['status'] == 'alias_not_found' and result['saved_photo_aliases'] == ['camera']
+                messages = with_photo['messages']
+                assert any(m['role'] == 'user' and m['content'] == 'I will ask about a photo.' for m in messages)
+                assert any(isinstance(m['content'], list) and m['content'] == [
+                    {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + base64.b64encode(image).decode('ascii')}}
+                ] for m in messages)
+                assert [job.id for job in fleet.service.list_jobs()] == [photo.id]
+        finally:
+            fleet.close()
+
+    asyncio.run(scenario())
+
+
+def test_motion_readiness_updates_after_recheck(tmp_path, monkeypatch):
+    isolate(monkeypatch, tmp_path)
+
+    async def scenario():
+        fixture = ControllerFixture(tmp_path / 'mount')
+        fixture.motion = False
+        workspace = tmp_path / 'workspace'
+        workspace.mkdir()
+        monkeypatch.chdir(workspace)
+        fleet = HardwareFleet(tmp_path / 'jobs.sqlite', client_factory=fixture.client, simulated=True)
+        model = DeviceModel()
+        app = create_desktop_app(workspace=workspace, token='fixture', model=model,
+                                 hardware=fleet, monitoring=FakeMonitor())
+        try:
+            async with app.router.lifespan_context(app), httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app), base_url='http://test',
+                    headers={'Authorization': 'Bearer fixture'}) as client:
+                host_id = await connect(client, 'tester@one.test', 'Desk Camera')
+                device, = await enable(client, host_id)
+                server = fleet.server_factory(fleet, lambda: 'session', turn_id=lambda: 'turn')
+                lookup = await server.call_tool('device.lookup', {'alias': 'Desk Camera'})
+                assert lookup.structured_content['motion_ready'] is False
+                assert 'this Pi boot' in lookup.structured_content['motion_unavailable_reason']
+                args = {'device_id': device['id'], 'gesture': 'nod', 'repeats': 1}
+                with pytest.raises(PermissionError, match='Recheck capabilities'):
+                    server.operation_identity('servo.gesture', args)
+                assert fixture.sent == []
+                fixture.motion = True
+                device, = await enable(client, host_id)
+                lookup = await server.call_tool('device.lookup', {'alias': 'Desk Camera'})
+                assert lookup.structured_content['motion_ready'] is True
+                assert 'motion_unavailable_reason' not in lookup.structured_content
+                assert server.operation_identity('servo.gesture', args)['generation'] == 2
+                assert fixture.sent == []
+        finally:
             fleet.close()
 
     asyncio.run(scenario())

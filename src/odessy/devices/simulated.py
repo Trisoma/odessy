@@ -66,10 +66,12 @@ class SimulatedFleet:
 class DeviceFleetServer:
     prefix = ''
 
-    def __init__(self, fleet: SimulatedFleet, session_id: Callable[[], str], emit=None, conversation_id=None):
+    def __init__(self, fleet: SimulatedFleet, session_id: Callable[[], str], emit=None,
+                 conversation_id=None, recorded_turn_id=None):
         self.fleet, self.session_id = fleet, session_id
         self.emit = emit or (lambda *_: None)
         self.conversation_id = conversation_id or (lambda: None)
+        self.recorded_turn_id = recorded_turn_id or (lambda: None)
 
     def execution_identity(self, arguments):
         device = self.fleet.resolve(arguments)
@@ -95,7 +97,8 @@ class DeviceFleetServer:
             raise PermissionError('This laptop supports status only in the device preview')
         service = self.fleet.service
         job = service.admit(DeviceJob(uuid.uuid4().hex, self.session_id(), device.id, device.alias,
-                                      device.generation, name, conversation_id=self.conversation_id()), timeout=self.fleet.timeout)
+                                      device.generation, name, conversation_id=self.conversation_id(),
+                                      turn_id=self.recorded_turn_id()), timeout=self.fleet.timeout)
         job = service.dispatch(job.session_id, job.id)
         if job.state == 'running':
             self._progress(job)

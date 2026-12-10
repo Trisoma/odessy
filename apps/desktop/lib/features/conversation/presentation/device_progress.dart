@@ -2,6 +2,22 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:odessy_client/odessy_client.dart';
 
+class EarlierDevicePhotos extends StatelessWidget {
+  const EarlierDevicePhotos(
+      {super.key, required this.jobs, required this.images});
+  final List<DeviceJob> jobs;
+  final Map<String, Uint8List> images;
+
+  @override
+  Widget build(BuildContext context) => ExpansionTile(
+        title: const Text('Earlier or unlinked photos'),
+        children: [
+          for (final job in jobs)
+            DeviceResultCard(job: job, image: images[job.id]),
+        ],
+      );
+}
+
 /// Shows device progress, unresolved outcomes, and captured images.
 class DeviceResultCard extends StatelessWidget {
   const DeviceResultCard({super.key, required this.job, this.image});

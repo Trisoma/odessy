@@ -1,5 +1,5 @@
 import 'package:odessy_client/odessy_client.dart'
-    show AccessMode, WorkspaceAttachmentApi;
+    show AccessMode, DeviceJob, WorkspaceAttachmentApi;
 import 'dart:async';
 import 'package:flutter/material.dart';
 
@@ -388,9 +388,50 @@ class _ConversationPageState extends State<ConversationPage> {
     final entries = <Widget>[];
     final session = widget.controller.session;
     final events = session?.events ?? const [];
-    final shown = <String>{};
+    final messages = session?.messages ?? [];
+    final byMessage = <int, List<DeviceJob>>{};
+    final unlinked = <DeviceJob>[];
+    final remaining = <DeviceJob>[];
+    final userByTurn = <String, int>{};
+    final userByEvent = <int, int>{};
+    for (final (index, message) in messages.indexed) {
+      if (message.role != 'user') continue;
+      if (message.turnId case final id?) userByTurn[id] = index;
+      if (message.eventId case final id?) userByEvent[id] = index;
+    }
+    // Older services identify the job in progress events, but do not save its turn.
+    // Use only the preceding prompt in the same session, never a later reply.
+    final legacyUserByJob = <String, int>{};
+    int? lastUser;
+    for (final event in events) {
+      if (event.type == 'transcript' && event.data['role'] == 'user') {
+        lastUser = event.id;
+      } else if (event.data['device_job_id'] case final String id) {
+        final userEvent = lastUser;
+        if (userEvent != null) legacyUserByJob.putIfAbsent(id, () => userEvent);
+      }
+    }
+    for (final job in deviceResults.jobs) {
+      final turnId = job.turnId;
+      final index = turnId != null
+          ? userByTurn[turnId]
+          : job.sessionId == session?.id
+              ? userByEvent[legacyUserByJob[job.id]]
+              : null;
+      if (index != null) {
+        (byMessage[index] ??= []).add(job);
+      } else if (job.artifact != null) {
+        unlinked.add(job);
+      } else {
+        remaining.add(job);
+      }
+    }
+    if (unlinked.isNotEmpty) {
+      entries.add(_content(
+          EarlierDevicePhotos(jobs: unlinked, images: deviceResults.images)));
+    }
     DateTime? previous;
-    for (final message in session?.messages ?? []) {
+    for (final (index, message) in messages.indexed) {
       final time = message.sentAt?.toLocal();
       if (time != null &&
           (previous == null ||
@@ -400,26 +441,13 @@ class _ConversationPageState extends State<ConversationPage> {
       }
       entries
           .add(_content(_message(context, message.role, message.text, time)));
-      if (message.role == 'assistant' && message.sentAt != null) {
-        for (final job in deviceResults.jobs) {
-          final progress =
-              events.where((e) => e.data['device_job_id'] == job.id);
-          if (progress.isEmpty) continue;
-          final replies = events.where((e) =>
-              e.id > progress.first.id &&
-              e.type == 'transcript' &&
-              e.data['role'] == 'assistant');
-          if (replies.isNotEmpty &&
-              replies.first.occurredAt == message.sentAt &&
-              shown.add(job.id)) {
-            entries.add(_content(DeviceResultCard(
-                job: job, image: deviceResults.images[job.id])));
-          }
-        }
+      for (final job in byMessage[index] ?? const <DeviceJob>[]) {
+        entries.add(_content(
+            DeviceResultCard(job: job, image: deviceResults.images[job.id])));
       }
       if (time != null) previous = time;
     }
-    for (final job in deviceResults.jobs.where((j) => !shown.contains(j.id))) {
+    for (final job in remaining) {
       entries.add(_content(
           DeviceResultCard(job: job, image: deviceResults.images[job.id])));
     }

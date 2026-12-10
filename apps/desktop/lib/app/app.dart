@@ -687,7 +687,13 @@ class _OdessyAppState extends State<OdessyApp> {
       return;
     }
     if (!await _mayNavigate() || !mounted) return;
-    if (page == 'Conversation' && route != page) await voice.release();
+    if (page == 'Conversation' || page == 'Devices') {
+      if (route == 'Devices') {
+        await voice.release(keepWake: true);
+      } else if (route != 'Conversation') {
+        await voice.release();
+      }
+    }
     if (!mounted) return;
     setState(() => page = route);
     scaffoldKey.currentState?.closeDrawer();

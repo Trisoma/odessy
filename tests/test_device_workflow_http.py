@@ -91,7 +91,31 @@ def test_device_workflow_through_service_approval_and_saved_history(tmp_path, mo
             await settle()
             assert len(fleet.jobs) == 2
             assert (await client.post(route + '/approvals/' + plan['id'], json={'approved': True})).status_code in (404,409)
+            await submit('take a photo with nova')
+            plan = await pending('approval')
+            assert plan['operation'] == 'device.image'
+            live_messages = (await client.get(route)).json()['recorded_transcript']
+            capture = live_messages[-1]
+            assert capture['text'] == 'take a photo with nova' and capture['role'] == 'user'
+            await client.post(route + '/approvals/' + plan['id'], json={'approved': True})
+            await settle()
+            conversation = '/v1/conversations/' + cid
+            photo = (await client.get(conversation + '/device-jobs')).json()['jobs'][-1]
+            assert photo['turn_id'] == capture['turn_id'] and photo['artifact'] is not None
+            # Force the model context to drop the capture while the display keeps it.
+            controller.memory.clear()
+            await submit('hello again')
+            await settle()
+            live = (await client.get(route)).json()['recorded_transcript']
+            assert capture in live and live[-2]['text'] == 'hello again'
             await client.delete(route)
+            revision = (await client.get(conversation)).json()['revision']
+            resumed = await client.post(conversation + '/resume', json={'expected_revision': revision})
+            assert resumed.status_code == 200, resumed.text
+            new_sid = resumed.json()['session_id']
+            assert new_sid != sid
+            assert (await client.get('/v1/sessions/' + new_sid)).json()['recorded_transcript'] == live
+            assert (await client.get(conversation + '/device-jobs')).json()['jobs'][-1] == photo
             reopened = await client.get('/v1/conversations/' + cid + '/messages')
             assert reopened.status_code == 200
             assert 'atlas is connected' in reopened.text and 'nova is connected' in reopened.text

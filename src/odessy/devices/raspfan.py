@@ -238,7 +238,7 @@ class RaspFanServer(DeviceFleetServer):
             service = self.fleet.service
             job = service.admit(DeviceJob(uuid.uuid4().hex, self.session_id(), device.id, device.alias,
                 device.generation, name, conversation_id=self.conversation_id(),
-                result=requested or None), timeout=self.fleet.timeout)
+                result=requested or None, turn_id=self.recorded_turn_id()), timeout=self.fleet.timeout)
             request = {"version": 1, "operation_id": job.id, "operation": WIRE_OPERATION[name],
                        "deadline": time.time() + self.fleet.timeout,
                        "arguments": payload}

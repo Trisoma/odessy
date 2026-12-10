@@ -18,6 +18,12 @@ from .raspfan import HybridTransport, RaspFanServer, Response, SERVO_OPERATIONS,
 from .servo_plan import validate_motion_arguments
 
 
+MOTION_UNAVAILABLE_REASON = (
+    'Motion is not ready. Start the Pi PWM service and verify the mount reference for this Pi boot, '
+    'then select Recheck capabilities in Devices.'
+)
+
+
 def display_alias(value):
     if not isinstance(value, str) or len(value) > 120 or any(unicodedata.category(c).startswith('C') for c in value):
         raise ValueError('Enter a device name of up to 120 characters without control characters.')
@@ -163,9 +169,13 @@ class HardwareFleet:
     @staticmethod
     def public(entry):
         d = entry.device
-        return {'id': d.id, 'name': d.alias, 'alias': d.alias, 'host_id': entry.host_id,
+        motion_ready = SERVO_OPERATIONS <= d.capabilities
+        result = {'id': d.id, 'name': d.alias, 'alias': d.alias, 'host_id': entry.host_id,
                 'kind': 'device', 'connected': True, 'simulated': d.simulated,
-                'capabilities': sorted(d.capabilities)}
+                'capabilities': sorted(d.capabilities), 'motion_ready': motion_ready}
+        if not motion_ready:
+            result['motion_unavailable_reason'] = MOTION_UNAVAILABLE_REASON
+        return result
 
     def inventory(self):
         result = []
@@ -267,6 +277,8 @@ class HardwareServer(RaspFanServer):
     def _resolve_operation(self, name, arguments):
         entry = self._resolved_entry(arguments)
         if name not in entry.device.capabilities:
+            if name in SERVO_OPERATIONS:
+                raise PermissionError(MOTION_UNAVAILABLE_REASON)
             raise PermissionError('This device does not have that capability enabled.')
         return entry.device
 
@@ -287,7 +299,9 @@ class HardwareServer(RaspFanServer):
                 device = matches[0]
                 self._resolved = self.fleet.entry(device['id'])
                 result = {'status': 'ok', 'alias': device['alias'], 'device_id': device['id'],
-                          'capabilities': device['capabilities']}
+                          'capabilities': device['capabilities'], 'motion_ready': device['motion_ready']}
+                if not device['motion_ready']:
+                    result['motion_unavailable_reason'] = device['motion_unavailable_reason']
             else:
                 self._lookup_blocked = True
                 result = {'status': 'ambiguous' if matches else 'not_found', 'aliases': visible,
@@ -313,15 +327,20 @@ class HardwareServer(RaspFanServer):
         cid = self.conversation_id()
         sid = self.session_id()
         service = self.fleet.service
-        candidates = (
+        saved = [
             job for job in reversed(service.list_jobs())
             if job.operation == 'device.image' and job.state == 'completed' and job.artifact is not None
             and (job.conversation_id == cid if cid else job.session_id == sid)
-            and (alias is None or _alias_key(job.alias) == alias)
-        )
-        job = next(candidates, None)
-        if job is None:
-            result = {'status': 'not_found', 'message': 'This chat has no saved photo matching that device.'}
+        ]
+        job = next((item for item in saved if alias is None or _alias_key(item.alias) == alias), None)
+        if job is None and saved:
+            result = {
+                'status': 'alias_not_found',
+                'saved_photo_aliases': list(dict.fromkeys(item.alias for item in saved))[:10],
+                'message': 'This chat has saved photos, but none match the supplied camera name.',
+            }
+        elif job is None:
+            result = {'status': 'not_found', 'message': 'This chat has no saved photo.'}
         else:
             try:
                 image = service.read_artifact(job.session_id, job.id, job.artifact)
@@ -330,7 +349,7 @@ class HardwareServer(RaspFanServer):
             else:
                 if expose_photo(ModelPhoto(job.id, image, job.artifact.media_type)):
                     result = {'status': 'ok', 'photo_job_id': job.id, 'alias': job.alias,
-                              'instruction': 'Use the attached image. If you cannot see it, say so.'}
+                              'instruction': 'Use the attached image. If you cannot view it, say the saved photo could not be viewed.'}
                 else:
                     result = {'status': 'unavailable', 'message': 'Inspect one saved photo per request.'}
         return SimpleNamespace(structured_content=result, is_error=False)
