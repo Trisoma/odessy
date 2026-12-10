@@ -599,13 +599,14 @@ type SSHConfig struct {
 
 // BootstrapFrame is the first private stdin frame from Python.
 type BootstrapFrame struct {
-	SchemaVersion int        `json:"schema_version"`
-	Op            string     `json:"op"`
-	Token         string     `json:"token"`
-	StateDir      string     `json:"state_dir"`
-	LinkBinary    string     `json:"link_binary"`
-	SSH           *SSHConfig `json:"ssh,omitempty"`
-	Settings      Settings   `json:"settings"`
+	SchemaVersion int         `json:"schema_version"`
+	Op            string      `json:"op"`
+	Token         string      `json:"token"`
+	StateDir      string      `json:"state_dir"`
+	LinkBinary    string      `json:"link_binary"`
+	SSH           *SSHConfig  `json:"ssh,omitempty"`
+	SSHTargets    []SSHConfig `json:"ssh_targets,omitempty"`
+	Settings      Settings    `json:"settings"`
 }
 
 // ReadyFrame is the single stdout readiness frame.

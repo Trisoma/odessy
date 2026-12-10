@@ -343,14 +343,6 @@ void main() {
         await ready(() =>
             disconnect.evaluate().isNotEmpty &&
             tester.widget<OutlinedButton>(disconnect).onPressed != null);
-        await tester.tap(disconnect);
-        await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(FilledButton, 'Disconnect'));
-        await ready(() =>
-            find.text('Disconnected.').evaluate().isNotEmpty &&
-            disconnect.evaluate().isEmpty);
-        expect(calls.where((call) => call.startsWith('DELETE ')),
-            ['DELETE /v1/ssh/target/host_fixture']);
         await tester.tap(find.text('Connect a device'));
         await tester.pumpAndSettle();
         final connect = find.byKey(const Key('ssh-connect'));
@@ -382,6 +374,30 @@ void main() {
         await ready(
             () => find.text(newName).hitTestable().evaluate().isNotEmpty);
         expect(find.byKey(const Key('ssh-target')), findsNothing);
+        expect(find.text('Server A').hitTestable(), findsWidgets);
+        final refresh = find.byWidgetPredicate((widget) =>
+            widget is IconButton && widget.tooltip == 'Refresh inventory');
+        await ready(() => tester.widget<IconButton>(refresh).onPressed != null);
+        final callsBeforeRefresh =
+            calls.where((call) => call == 'GET /v1/monitoring/hosts').length;
+        await tester.tap(refresh);
+        await ready(() =>
+            calls.where((call) => call == 'GET /v1/monitoring/hosts').length >
+            callsBeforeRefresh);
+        expect(find.text('Server A').hitTestable(), findsWidgets);
+        expect(find.text(newName).hitTestable(), findsWidgets);
+        await ready(() =>
+            disconnect.evaluate().isNotEmpty &&
+            tester.widget<OutlinedButton>(disconnect).onPressed != null);
+        await tester.tap(disconnect);
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Disconnect'));
+        await ready(() =>
+            find.text('Disconnected.').evaluate().isNotEmpty &&
+            disconnect.evaluate().isEmpty);
+        expect(calls.where((call) => call.startsWith('DELETE ')),
+            ['DELETE /v1/ssh/target/host_fixture']);
+        expect(find.text(newName).hitTestable(), findsWidgets);
         await tester.tap(find.text(newName).hitTestable().first);
         await ready(
             () => find.text('Enable camera and mount').evaluate().isNotEmpty);

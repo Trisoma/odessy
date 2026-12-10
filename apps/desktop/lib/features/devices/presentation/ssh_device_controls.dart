@@ -7,9 +7,10 @@ import '../../../app/ssh_connection_controller.dart';
 
 class SshDeviceControls extends StatefulWidget {
   const SshDeviceControls(
-      {super.key, required this.controller, required this.host});
+      {super.key, required this.controller, required this.host, this.onRename});
   final SshConnectionController controller;
   final MonitoringHost host;
+  final Future<void> Function()? onRename;
 
   @override
   State<SshDeviceControls> createState() => _SshDeviceControlsState();
@@ -34,12 +35,32 @@ class _SshDeviceControlsState extends State<SshDeviceControls> {
               widget.host.trust == 'revoked') {
             return const SizedBox.shrink();
           }
+          final hostId = widget.host.id;
+          final target = c.targetForHost(hostId);
+          final selectedExecution = c.executionForHost(hostId);
           return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (target?['temporary'] == true &&
+                    target?['generation'] is String &&
+                    c.api is SshManagedDeviceApi)
+                  OutlinedButton.icon(
+                    key: const Key('ssh-rename-device'),
+                    onPressed: c.busy
+                        ? null
+                        : () => _rename(context,
+                            initial: target!['display_name'] as String? ??
+                                widget.host.name),
+                    icon: const Icon(Icons.edit_outlined),
+                    label: const Text('Rename device'),
+                  ),
+                if (target?['connected'] == false)
+                  const Text('Reconnect this device to use SSH access.'),
                 if (c.hardwareAvailable) _hardwareCard(context, c),
-                if (c.targetHostId == widget.host.id &&
-                    c.api is SshExecutionApi)
+                if (target != null &&
+                    target['connected'] != false &&
+                    c.api is SshExecutionApi &&
+                    (c.api is SshManagedDeviceApi || c.targetHostId == hostId))
                   Card(
                       child: Padding(
                           padding: const EdgeInsets.all(16),
@@ -47,9 +68,9 @@ class _SshDeviceControlsState extends State<SshDeviceControls> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                    c.selectedExecution == null
+                                    selectedExecution == null
                                         ? 'Remote agent commands'
-                                        : 'SSH command target: ${c.selectedExecution!['target']}',
+                                        : 'SSH command target: ${selectedExecution['target']}',
                                     style: Theme.of(context)
                                         .textTheme
                                         .titleMedium),
@@ -61,10 +82,10 @@ class _SshDeviceControlsState extends State<SshDeviceControls> {
                                     key: const Key('ssh-execution'),
                                     onPressed: c.busy
                                         ? null
-                                        : () => c.setSelectedExecution(
-                                            c.selectedExecution == null),
+                                        : () => c.setExecutionForHost(
+                                            hostId, selectedExecution == null),
                                     icon: const Icon(Icons.terminal),
-                                    label: Text(c.selectedExecution == null
+                                    label: Text(selectedExecution == null
                                         ? 'Use for agent commands'
                                         : 'Disconnect agent commands')),
                                 if (c.error.isNotEmpty)
@@ -105,15 +126,18 @@ class _SshDeviceControlsState extends State<SshDeviceControls> {
     if (mounted &&
         confirmed == true &&
         identical(service, controller.api) &&
-        controller.targetHostId == hostId) {
+        controller.targetForHost(hostId)?['connected'] != false &&
+        controller.targetForHost(hostId) != null) {
       await controller.enableHardware(hostId);
     }
   }
 
-  Future<void> _renameHardware(BuildContext context, Json device) async {
+  Future<void> _rename(BuildContext context,
+      {required String initial, String? hardwareId}) async {
     final service = controller.api;
+    final hostId = widget.host.id;
     final form = GlobalKey<FormState>();
-    var alias = device['alias'] as String;
+    var alias = initial;
     final updated = await showDialog<String>(
       context: context,
       builder: (context) {
@@ -150,7 +174,14 @@ class _SshDeviceControlsState extends State<SshDeviceControls> {
       },
     );
     if (mounted && updated != null && identical(service, controller.api)) {
-      await controller.renameHardware(device['id'] as String, updated);
+      if (hardwareId == null) {
+        await controller.renameTarget(hostId, updated);
+        if (mounted && controller.error.isEmpty) {
+          await widget.onRename?.call();
+        }
+      } else {
+        await controller.renameHardware(hardwareId, updated);
+      }
     }
   }
 
@@ -180,8 +211,8 @@ class _SshDeviceControlsState extends State<SshDeviceControls> {
                 ),
               ),
             if (c.busyAction == 'hardware') const LinearProgressIndicator(),
-            if (hostId == c.targetHostId &&
-                c.target?['target']?['connected'] != false)
+            if (c.targetForHost(hostId) case final target?
+                when target['connected'] != false)
               FilledButton.icon(
                 key: const Key('ssh-enable-hardware'),
                 onPressed:
@@ -225,11 +256,15 @@ class _SshDeviceControlsState extends State<SshDeviceControls> {
               Wrap(
                 spacing: 8,
                 children: [
-                  TextButton(
-                    onPressed:
-                        c.busy ? null : () => _renameHardware(context, device),
-                    child: const Text('Rename'),
-                  ),
+                  if (c.targetForHost(hostId)?['generation'] is! String)
+                    TextButton(
+                      onPressed: c.busy
+                          ? null
+                          : () => _rename(context,
+                              initial: device['alias'] as String,
+                              hardwareId: device['id'] as String),
+                      child: const Text('Rename'),
+                    ),
                   TextButton(
                     onPressed: c.busy
                         ? null

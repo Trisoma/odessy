@@ -143,6 +143,10 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
     async def lifespan(app):
         if monitoring is not None and hasattr(monitoring, 'start'):
             try:
+                await app.state.ssh_connections.restore()
+            except Exception:
+                pass  # An unreadable registry must not disable other monitoring providers.
+            try:
                 await monitoring.start()
             except Exception:
                 pass  # Optional monitoring failure must not disable agent sessions.

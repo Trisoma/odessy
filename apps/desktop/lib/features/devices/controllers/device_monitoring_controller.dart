@@ -170,6 +170,7 @@ class DeviceMonitoringController extends ChangeNotifier {
     if (old != null) unawaited(_cancel(old));
     _api = api;
     hosts = const [];
+    _managedSshIds = const {};
     selectedId = null;
     _verified = null;
     metrics = null;
@@ -230,9 +231,37 @@ class DeviceMonitoringController extends ChangeNotifier {
         Future<void>.microtask(() => _loadInventory(client, binding, ticket));
   }
 
+  Set<String> _managedSshIds = const {};
+
+  Future<List<MonitoringHost>?> _rememberedSshHosts(
+      RememberedSshInventory inventory) async {
+    try {
+      final result = await inventory.sshTarget();
+      final targets = result['targets'];
+      if (targets is! List || targets.length > 33) return null;
+      return [
+        for (final row in targets.whereType<Map>())
+          if (row['generation'] is String)
+            MonitoringHost.fromJson({
+              'host_id': row['host_id'],
+              'display_name': row['display_name'],
+              'trust': {'state': 'unknown'},
+              'connectivity': {'state': 'offline'},
+              'monitoring_access': 'disabled',
+              'connection': {'method': 'ssh', 'alias': row['alias']},
+            }),
+      ];
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _loadInventory(
       MonitoringClient client, int binding, Object ticket) async {
     final invalidation = _invalidation;
+    final remembered = client is RememberedSshInventory
+        ? _rememberedSshHosts(client as RememberedSshInventory)
+        : null;
     try {
       final fresh = <MonitoringHost>[];
       final pages = <String>{};
@@ -260,12 +289,19 @@ class DeviceMonitoringController extends ChangeNotifier {
           throw const FormatException('Pagination loop');
         }
       } while (next != null);
+      final sshHosts = await remembered;
+      if (sshHosts != null) {
+        fresh.addAll(sshHosts.where((host) => ids.add(host.id)));
+      }
       if (!_current(client, binding)) return;
       // An access/trust/resync event can arrive while pagination is in flight.
       // Never publish that older snapshot or rewind its event position.
       if (invalidation != _invalidation) {
         _queued = true;
         return;
+      }
+      if (sshHosts != null) {
+        _managedSshIds = sshHosts.map((host) => host.id).toSet();
       }
       hosts = List.unmodifiable(fresh);
       inventoryError = null;
@@ -283,7 +319,9 @@ class DeviceMonitoringController extends ChangeNotifier {
       }
       final restart = _restart;
       _restart = false;
-      if (!demo && (_events == null || restart)) await _listen(client, binding);
+      if (!demo && (_events == null || restart)) {
+        await _listen(client, binding);
+      }
       if (!_current(client, binding)) return;
       _notify();
       await Future.wait([_overview(client, binding), refreshSelected()]);
@@ -291,6 +329,22 @@ class DeviceMonitoringController extends ChangeNotifier {
       if (_current(client, binding)) {
         if (_accessDenied(error)) {
           _clearDeniedInventory(error);
+        } else {
+          final offline = await remembered;
+          if (!_current(client, binding) || invalidation != _invalidation) {
+            return;
+          }
+          if (offline != null) {
+            hosts = List.unmodifiable([
+              for (final host in hosts)
+                if (!_managedSshIds.contains(host.id)) host,
+              ...offline,
+            ]);
+            _managedSshIds = offline.map((host) => host.id).toSet();
+            if (selectedHost == null) {
+              _changeSelection(hosts.isEmpty ? null : hosts.first.id);
+            }
+          }
         }
         inventoryError = _error(error);
         inventoryRetained = hosts.isNotEmpty;
@@ -334,7 +388,9 @@ class DeviceMonitoringController extends ChangeNotifier {
   }
 
   void select(String id) {
-    if (_disposed || selectedId == id || !hosts.any((h) => h.id == id)) return;
+    if (_disposed || selectedId == id || !hosts.any((h) => h.id == id)) {
+      return;
+    }
     _changeSelection(id);
     _notify();
     unawaited(refreshSelected());

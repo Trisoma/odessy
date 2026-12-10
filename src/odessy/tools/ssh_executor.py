@@ -82,6 +82,8 @@ class SshExecutionConnection:
     revoked: bool = False
     processes: set = field(default_factory=set, repr=False)
 
+    host_id: str = ''
+
     connection_id: str = field(default_factory=lambda: uuid4().hex, init=False)
 
     @property
@@ -91,7 +93,7 @@ class SshExecutionConnection:
     def public(self):
         return {'target': self.target, 'alias': self.host.alias, 'name': self.name, 'port': self.host.port,
                 'fingerprint': self.fingerprint, 'execution': not self.revoked,
-                'connection_id': self.connection_id,
+                'connection_id': self.connection_id, 'host_id': self.host_id,
                 'platform': 'POSIX shell', 'sandbox': 'none', 'temporary': True}
 
     def server(self):
