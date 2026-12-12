@@ -8,7 +8,7 @@ import re
 import threading
 
 from odessy.authority.redaction import redact_text
-from odessy.collaboration.config import CollaborationConfig, ParticipantProfile
+from odessy.collaboration.config import CollaborationConfig
 
 _consulting = ContextVar('odessy_consulting', default=False)
 _ADVICE = ('You are an independent adviser. Give text advice only. Do not call tools, '
