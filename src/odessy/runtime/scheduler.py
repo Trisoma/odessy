@@ -110,7 +110,8 @@ async def schedule_calls(
             if should_stop(prefer_user_stop=True):
                 break
             # Admission may have changed while a pool slot was awaited.
-            if parallel and not _is_parallel_safe(safe, call):
+            still_parallel = _is_parallel_safe(safe, call)
+            if parallel and not still_parallel:
                 await collect()
                 parallel = False
             if should_stop():
