@@ -10,6 +10,7 @@ import asyncio
 import copy
 import inspect
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ import uuid
 from dataclasses import asdict, is_dataclass
 
 
+_logger = logging.getLogger(__name__)
 TERMINAL = {'completed', 'failed', 'cancelled', 'needs_attention'}
 _repository_reservations = {}
 _repository_lock = threading.RLock()
@@ -460,92 +462,129 @@ class JobManager:
         result = target(action, payload)
         return await result if inspect.isawaitable(result) else result
 
+    async def _execute_remote(self, job, profile):
+        target = self.remote_targets[profile.host]
+        if str(id(target)) != job['binding']['remote_identity']:
+            raise ValueError('execution target changed after approval; a new authorization decision is required')
+        self._require_approved_adapter(job, profile)
+        payload = {k: job[k] for k in ('job_id', 'participant', 'task', 'mode', 'workspace')}
+        self._remote_inflight.add(job['job_id'])
+        timeout = getattr(profile, 'timeout', 120)
+        result = await asyncio.wait_for(self._remote_call(target, 'start', payload), timeout)
+        self._remote_ids[job['job_id']] = result.get('job_id', job['job_id'])
+        deadline = asyncio.get_running_loop().time() + timeout
+        while result.get('state', 'completed') in ('queued', 'running'):
+            await asyncio.sleep(.1)
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                raise asyncio.TimeoutError()
+            result = await asyncio.wait_for(
+                self._remote_call(target, 'status', {'job_id': self._remote_ids[job['job_id']]}),
+                remaining,
+            )
+        for field in ('diff', 'changed_files', 'worktree'):
+            if field in result:
+                value = result[field]
+                job[field] = (
+                    [self._redact(job['job_id'], v) for v in value]
+                    if isinstance(value, list)
+                    else self._redact(job['job_id'], value)
+                )
+        if result.get('state') in {'completed', 'failed', 'cancelled'}:
+            self._remote_inflight.discard(job['job_id'])
+        if isinstance(result.get('permissions'), dict):
+            job['permissions']['remote_report'] = self._safe_remote_value(job['job_id'], result['permissions'])
+        return result
+
+    async def _execute_local(self, job, profile, cwd, repo):
+        # Local jobs dispatch through the same adapter lookup, so a
+        # registered adapter swapped or removed while the job was queued
+        # would silently run different code under the old approval.
+        self._require_approved_adapter(job, profile)
+        if job['mode'] == 'patch' and not job['worktree']:
+            worktree = repo.parent / (repo.name + '-odessy-' + job['job_id'][:12])
+            await self._git(repo, 'worktree', 'add', '--detach', str(worktree), 'HEAD')
+            job['worktree'] = str(worktree)
+            cwd = worktree / cwd.relative_to(repo)
+        # Worktree setup awaits, so check again: `_command()` resolves the
+        # adapter from this mapping when it builds argv.
+        self._require_approved_adapter(job, profile)
+        command = self._command(profile, job['task'], job['mode'], cwd)
+        return await asyncio.wait_for(
+            self.runner(
+                command,
+                cwd=cwd,
+                env=self._environment(profile),
+                on_output=lambda output: self._emit(job, output),
+            ),
+            getattr(profile, 'timeout', 120),
+        )
+
+    def _apply_execution_result(self, job, result):
+        job['result'] = self._redact(job['job_id'], result.get('output') or result.get('result') or '')
+        job['usage'] = _cli_usage(result.get('output') or '', result.get('usage'))
+        if result.get('error'):
+            job['error'] = self._redact(job['job_id'], result['error'])
+        final_state = result.get('state', 'completed' if result.get('returncode', 0) == 0 else 'failed')
+        if final_state not in TERMINAL:
+            final_state = 'needs_attention'
+        if result.get('validation'):
+            validation = result['validation']
+            status = 'unknown' if isinstance(validation, dict) and validation.get('status') == 'unknown' else 'reported'
+            job['validation'] = {'status': status, 'report': self._redact(job['job_id'], validation)}
+        return final_state
+
+    async def _cancel_remote_on_timeout(self, job, profile):
+        try:
+            response = await asyncio.wait_for(
+                self._remote_call(
+                    self.remote_targets[profile.host],
+                    'cancel',
+                    {'job_id': self._remote_ids.get(job['job_id'], job['job_id'])},
+                ),
+                5,
+            )
+            if response.get('state') in {'completed', 'failed', 'cancelled'}:
+                self._remote_inflight.discard(job['job_id'])
+        except Exception:
+            _logger.debug('Failed to cancel timed-out remote job %s', job['job_id'], exc_info=True)
+
+    async def _collect_worktree_diff(self, job, final_state):
+        try:
+            tree = Path(job['worktree'])
+            # Include untracked files in the review diff without committing.
+            await self._git(tree, 'add', '-N', '.')
+            job['diff'] = self._redact(job['job_id'], await self._git(tree, 'diff', '--no-ext-diff', 'HEAD'))
+            job['changed_files'] = (await self._git(tree, 'diff', '--name-only', 'HEAD')).splitlines()
+        except Exception as exc:
+            job['error'] = self._redact(job['job_id'], exc)
+            if final_state == 'completed':
+                final_state = 'needs_attention'
+        return final_state
+
     async def _execute(self, job, profile, cwd, repo, key, remote):
         final_state = 'failed'
         try:
             job['state'] = 'running'
             self._emit(job)
-            if remote:
-                target = self.remote_targets[profile.host]
-                if str(id(target)) != job['binding']['remote_identity']:
-                    raise ValueError('execution target changed after approval; a new authorization decision is required')
-                self._require_approved_adapter(job, profile)
-                payload = {k: job[k] for k in ('job_id', 'participant', 'task', 'mode', 'workspace')}
-                self._remote_inflight.add(job['job_id'])
-                result = await asyncio.wait_for(self._remote_call(target, 'start', payload),
-                                                getattr(profile, 'timeout', 120))
-                self._remote_ids[job['job_id']] = result.get('job_id', job['job_id'])
-                deadline = asyncio.get_running_loop().time() + getattr(profile, 'timeout', 120)
-                while result.get('state', 'completed') in ('queued', 'running'):
-                    await asyncio.sleep(.1)
-                    remaining = deadline - asyncio.get_running_loop().time()
-                    if remaining <= 0:
-                        raise asyncio.TimeoutError()
-                    result = await asyncio.wait_for(self._remote_call(target, 'status',
-                        {'job_id': self._remote_ids[job['job_id']]}), remaining)
-                for field in ('diff', 'changed_files', 'worktree'):
-                    if field in result:
-                        value = result[field]
-                        job[field] = ([self._redact(job['job_id'], v) for v in value]
-                                      if isinstance(value, list) else self._redact(job['job_id'], value))
-                if result.get('state') in {'completed', 'failed', 'cancelled'}:
-                    self._remote_inflight.discard(job['job_id'])
-                if isinstance(result.get('permissions'), dict):
-                    job['permissions']['remote_report'] = self._safe_remote_value(job['job_id'], result['permissions'])
-            else:
-                # Local jobs dispatch through the same adapter lookup, so a
-                # registered adapter swapped or removed while the job was queued
-                # would silently run different code under the old approval.
-                self._require_approved_adapter(job, profile)
-                if job['mode'] == 'patch' and not job['worktree']:
-                    worktree = repo.parent / (repo.name + '-odessy-' + job['job_id'][:12])
-                    await self._git(repo, 'worktree', 'add', '--detach', str(worktree), 'HEAD')
-                    job['worktree'] = str(worktree)
-                    cwd = worktree / cwd.relative_to(repo)
-                # Worktree setup awaits, so check again: `_command()` resolves the
-                # adapter from this mapping when it builds argv.
-                self._require_approved_adapter(job, profile)
-                command = self._command(profile, job['task'], job['mode'], cwd)
-                result = await asyncio.wait_for(self.runner(command, cwd=cwd, env=self._environment(profile),
-                    on_output=lambda output: self._emit(job, output)), getattr(profile, 'timeout', 120))
-            job['result'] = self._redact(job['job_id'], result.get('output') or result.get('result') or '')
-            job['usage'] = _cli_usage(result.get('output') or '', result.get('usage'))
-            if result.get('error'):
-                job['error'] = self._redact(job['job_id'], result['error'])
-            final_state = result.get('state', 'completed' if result.get('returncode', 0) == 0 else 'failed')
-            if final_state not in TERMINAL:
-                final_state = 'needs_attention'
-            if result.get('validation'):
-                validation = result['validation']
-                status = 'unknown' if isinstance(validation, dict) and validation.get('status') == 'unknown' else 'reported'
-                job['validation'] = {'status': status, 'report': self._redact(job['job_id'], validation)}
+            result = (
+                await self._execute_remote(job, profile)
+                if remote
+                else await self._execute_local(job, profile, cwd, repo)
+            )
+            final_state = self._apply_execution_result(job, result)
         except asyncio.CancelledError:
             final_state = 'cancelled'
             raise
         except asyncio.TimeoutError:
             final_state, job['error'] = 'needs_attention', 'coding CLI job timed out'
             if remote:
-                try:
-                    response = await asyncio.wait_for(self._remote_call(self.remote_targets[profile.host], 'cancel',
-                        {'job_id': self._remote_ids.get(job['job_id'], job['job_id'])}), 5)
-                    if response.get('state') in {'completed', 'failed', 'cancelled'}:
-                        self._remote_inflight.discard(job['job_id'])
-                except Exception:
-                    pass
+                await self._cancel_remote_on_timeout(job, profile)
         except Exception as exc:
             final_state, job['error'] = 'failed', self._redact(job['job_id'], exc)
         finally:
             if job['worktree'] and not remote:
-                try:
-                    tree = Path(job['worktree'])
-                    # Include untracked files in the review diff without committing.
-                    await self._git(tree, 'add', '-N', '.')
-                    job['diff'] = self._redact(job['job_id'], await self._git(tree, 'diff', '--no-ext-diff', 'HEAD'))
-                    job['changed_files'] = (await self._git(tree, 'diff', '--name-only', 'HEAD')).splitlines()
-                except Exception as exc:
-                    job['error'] = self._redact(job['job_id'], exc)
-                    if final_state == 'completed':
-                        final_state = 'needs_attention'
+                final_state = await self._collect_worktree_diff(job, final_state)
             final_state = self._review_changes(job, final_state)
             job['remote_state_unknown'] = job['job_id'] in self._remote_inflight
             job['state'] = 'needs_attention' if job['remote_state_unknown'] else final_state
