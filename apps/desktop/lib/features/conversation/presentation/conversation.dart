@@ -438,7 +438,7 @@ class _ConversationPageState extends State<ConversationPage> {
             ),
           ),
         )
-      else if (!c.connected || c.error.isNotEmpty)
+      else if (!c.connected)
         _connectionNotice(context),
       if (_showWelcome) _welcome(context, height),
       ..._messageEntries(context),
@@ -749,6 +749,7 @@ class _ConversationPageState extends State<ConversationPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (c.connected && c.error.isNotEmpty) _connectionNotice(context),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: ComposerContextBar(

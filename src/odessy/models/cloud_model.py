@@ -105,7 +105,7 @@ def system_prompt() -> str:
 
     environment = environment_prompt()
     # The longer name first: encoding it removes the "terminal.run" inside it.
-    for name in ("laptop.terminal.run", "terminal.run"):
+    for name in ("laptop.terminal.run", "terminal.run", "ssh.run"):
         environment = environment.replace(name, encode_tool_name(name))
     from odessy.collaboration.context import coordinator_instructions
     from odessy.interaction.context import interaction_instructions

@@ -206,18 +206,17 @@ def environment_prompt(
     tools = set(offered) if offered is not None else set(model_tool_names(mode))
     local = local_os(source)
     here = f"{_OS_DESCRIPTIONS[local]}. {_SHELL_HINTS[local]}"
-    if mode == "single":
-        if "terminal.run" not in tools:
-            return ""
-        return (
-            f"terminal.run runs commands on the user's own computer ({here}), "
-            "which is also the laptop if the user mentions one."
-        )
     parts = []
     if "terminal.run" in tools:
-        parts.append(f"terminal.run runs commands on this machine ({here}).")
-    remote_tool = command_tool_for_laptop(mode)
-    if remote_tool in tools:
+        if mode == "single":
+            parts.append(
+                f"terminal.run runs commands on the user's own computer ({here}), "
+                "which is also the laptop if the user mentions one."
+            )
+        else:
+            parts.append(f"terminal.run runs commands on this machine ({here}).")
+    remote_tool = "laptop.terminal.run"
+    if mode == "split" and remote_tool in tools:
         laptop_raw = source.get(LAPTOP_OS_ENV, "").strip()
         laptop = ""
         if laptop_raw:
@@ -226,4 +225,18 @@ def environment_prompt(
         parts.append(
             f"{remote_tool} runs commands on the user's laptop, a separate machine{laptop}."
         )
+    if "ssh.run" in tools:
+        parts.append(
+            "For a separate SSH server, use ssh.run only with a listed target. "
+            "If the target is unclear, ask which device. If it is not listed, "
+            "explain that command access to it is unavailable."
+        )
+    elif parts:
+        parts.append(
+            "Command access to a separate SSH server is not available for this turn. "
+            "If asked about that server's status, explain that no live check was performed "
+            "and point the user to Devices for any available monitoring data."
+        )
+    if parts:
+        parts.append("Do not substitute a local shell command for a remote request.")
     return " ".join(parts)

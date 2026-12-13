@@ -10,6 +10,7 @@ from odessy.config.deployment import (
     environment_prompt,
     local_os,
     model_tool_names,
+    model_tool_scope,
     remote_tool_server_urls,
 )
 from odessy.models.ollama_model import (
@@ -121,6 +122,10 @@ def test_single_mode_tells_the_model_the_shell() -> None:
     assert "terminal.run" in text
     assert "Windows PowerShell" in text
     assert "laptop.terminal.run" not in text
+    assert "Command access to a separate SSH server is not available" in text
+    assert "no live check was performed" in text
+    assert "Do not substitute a local shell command" in text
+    assert "ssh.run" not in text
 
     text = environment_prompt(env={"ODESSY_DEPLOYMENT": "single", "ODESSY_LOCAL_OS": "linux"})
     assert "Linux; commands run in sh" in text
@@ -135,7 +140,8 @@ def test_split_mode_names_both_machines_and_the_laptop_os_when_known() -> None:
     assert "Windows PowerShell" in text
 
     unknown = environment_prompt(env={"ODESSY_DEPLOYMENT": "split", "ODESSY_LOCAL_OS": "linux"})
-    assert unknown.endswith("a separate machine.")
+    assert "a separate machine." in unknown
+    assert "Do not substitute a local shell command" in unknown
 
 
 def test_environment_sentence_names_only_offered_tools() -> None:
@@ -144,6 +150,23 @@ def test_environment_sentence_names_only_offered_tools() -> None:
     assert "this machine" not in environment_prompt(["laptop.terminal.run"], env)
     assert environment_prompt(["git.status"], env) == ""
     assert environment_prompt(["git.status"], {"ODESSY_DEPLOYMENT": "single"}) == ""
+
+
+def test_remote_status_routes_only_to_an_offered_ssh_target(monkeypatch: pytest.MonkeyPatch) -> None:
+    from odessy.tools import ssh_executor
+
+    monkeypatch.setattr(ssh_executor, "current", lambda: object())
+    with model_tool_scope(["ssh.run"]):
+        prompt = cloud_system_prompt()
+        assert "use ssh__run only with a listed target" in prompt
+        assert "If the target is unclear, ask which device" in prompt
+        assert "terminal__run runs commands" not in prompt
+        assert "ssh__run" in {t["function"]["name"] for t in cloud_tools_openai()}
+    with model_tool_scope(["terminal.run"]):
+        prompt = cloud_system_prompt()
+        assert "no live check was performed" in prompt
+        assert "point the user to Devices" in prompt
+        assert "ssh__run" not in prompt
 
 
 def test_local_prompts_carry_the_environment(single: None) -> None:

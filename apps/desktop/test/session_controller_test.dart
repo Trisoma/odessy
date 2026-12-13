@@ -111,6 +111,24 @@ void main() {
     c.dispose();
   });
 
+  test('a new voice turn clears the previous turn failure', () async {
+    final api = ReconnectApi();
+    final c = DesktopSession(api);
+    addTearDown(c.dispose);
+    await c.start();
+    api.first.add(SessionEvent(1, 'error', {'message': 'Command blocked.'}));
+    await Future<void>.delayed(Duration.zero);
+    expect(c.status, 'Failed');
+
+    api.first.add(SessionEvent(2, 'transcript', {
+      'role': 'user',
+      'text': 'Check the status of the lab server',
+    }));
+    await Future<void>.delayed(Duration.zero);
+    expect(c.error, isEmpty);
+    expect(c.status, 'Ready');
+  });
+
   test('picker labels use actual provider and model metadata', () async {
     final c = DesktopSession(MetadataApi());
     await c.start();
