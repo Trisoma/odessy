@@ -25,19 +25,25 @@ _EN = frozenset("hi hello goodbye bye thanks good morning evening please where h
                 "could would should this that these those and with from for the is are was "
                 "were you your my our have has had i i'm we do does need want find check "
                 "tell show answer reply speak explain english done ready turn start stop "
-                "open close look give make just works file permissions device now again".split())
+                "open close look give make just works file permissions device now again take there".split())
+_SHORT_ES = frozenset('hola gracias adiós enciende apaga abre cierra revisa muestra dime habla responde'.split())
+_SHORT_EN = frozenset('hi hello thanks goodbye bye'.split())
 _AMBIGUOUS = frozenset({'ok', 'okay', 'yes', 'no', 'sí', 'si', 'vale', '好', '好的', '是', '嗯', '行', '可以'})
 
 
 def _prose(text: str) -> str:
     # Code, commands and URLs can contain a different language from the prose.
     prose = re.sub(r'```[\s\S]*?```|`[^`]*`|https?://\S+', ' ', text)
-    return prose.strip().casefold().strip('.,!?;:。！？ ¿¡')
+    return prose.strip().casefold()
+
+
+def _is_ambiguous(prose: str) -> bool:
+    return prose.strip('.,!?;:。！？ ¿¡') in _AMBIGUOUS
 
 
 def detect_text(text: str) -> str | None:
     prose = _prose(text)
-    if prose in _AMBIGUOUS:
+    if _is_ambiguous(prose):
         return None
     if _KANA.search(prose):
         return 'ja'
@@ -46,15 +52,19 @@ def detect_text(text: str) -> str | None:
     if len(_HAN.findall(prose)) >= 2:
         return 'zh'
     words = {word.replace('’', "'") for word in _WORD.findall(prose)}
+    if len(words) == 1:
+        if words & _SHORT_ES:
+            return 'es'
+        if words & _SHORT_EN:
+            return 'en'
     en, es = len(words & _EN), len(words & _ES)
-    es += 2 * bool(re.search('[¿¡ñ]', prose))
-    if es > en:
+    if es and re.search('[¿¡ñ]', prose):
+        es += 2
+    # Shared words such as German "es" are not enough to force a reply language.
+    if es >= 2 and es > en:
         return 'es'
-    if en > es:
+    if en >= 2 and en > es:
         return 'en'
-    # Spanish morphology is useful for short imperative/device turns.
-    if re.search(r'\b(enciende|apaga|abre|cierra|revisa|muestra|dime|habla|responde)\b', prose):
-        return 'es'
     return None
 
 
@@ -66,7 +76,7 @@ class TurnLanguage:
 
 def resolve_language(text: str, previous: str | None = None) -> TurnLanguage:
     prose = _prose(text)
-    if not any(ch.isalpha() for ch in prose) or prose in _AMBIGUOUS:
+    if not any(ch.isalpha() for ch in prose) or _is_ambiguous(prose):
         return TurnLanguage(previous or 'und', False)
     if isinstance(text, SpokenTranscript):
         if text.language and (text.language_confidence or 0) >= 0.65:

@@ -42,12 +42,20 @@ def test_whisper_metadata_routes_unmodified_input(tmp_path, language, text, name
     assert language_instruction() == ''
 
 
-@pytest.mark.parametrize('text', ['Bonjour', 'Guten Tag', 'Привет', 'مرحبًا', 'नमस्ते'])
+@pytest.mark.parametrize('text', [
+    'Bonjour', 'Guten Tag', 'Wie geht es dir?', 'Es-tu prêt ?', 'O que posso fazer para ajudar?',
+    'Привет', 'مرحبًا', 'नमस्ते',
+])
 def test_unknown_typed_language_does_not_force_the_last_language(text):
-    with language_scope(resolve_language(text, previous='en')):
-        guidance = language_instruction()
-    assert 'language of the current user message' in guidance
-    assert 'Reply in English' not in guidance
+    turn = resolve_language(text, previous='en')
+    assert (turn.code, turn.confident) == ('und', False)
+    with language_scope(turn):
+        assert 'language of the current user message' in language_instruction()
+
+
+@pytest.mark.parametrize(('text', 'code'), [('Hi', 'en'), ('Hola', 'es'), ('你好', 'zh')])
+def test_short_typed_greeting_can_switch_languages(text, code):
+    assert resolve_language(text, previous='ja').code == code
 
 
 @pytest.mark.parametrize(('text', 'code'), [('你好', 'zh'), ('Hola', 'es'), ('Bonjour', 'fr')])
