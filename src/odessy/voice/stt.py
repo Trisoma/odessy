@@ -63,7 +63,7 @@ class WhisperCppSTT:
             completed.stderr or "", re.MULTILINE,
         )
         language, confidence = None, None
-        if detection and detection[1] in {"en", "zh", "es"}:
+        if detection:
             language, confidence = detection[1], float(detection[2])
         return STTResult(text=text, status="ok", language=language, language_confidence=confidence)
 
