@@ -251,7 +251,10 @@ class LocalTerminalService:
             try:
                 await asyncio.wait_for(process.wait(), 5)
             except asyncio.TimeoutError:
-                process.kill()
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
                 await process.wait()
         await asyncio.gather(row['pump'], return_exceptions=True)
         row['status'] = 'exited'
@@ -259,6 +262,7 @@ class LocalTerminalService:
     async def close(self, sid, tid, *, expected_revision):
         row = await self._row(sid, tid, expected_revision)
         async with row['lock']:
+            await self._row(sid, tid, expected_revision)
             await self._stop(row)
             row['revision'] += 1
             return self._wire(row)
