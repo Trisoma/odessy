@@ -20,6 +20,8 @@ Release records, planned work, and project-level notes.
    ../README
    ../agent-handoff
    ../ARCHITECTURE
+   ../repository-reference
+   ../runtime-environment
    ../ROADMAP
    ../coding-agent-worker
    ../current-status

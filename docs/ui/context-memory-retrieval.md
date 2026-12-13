@@ -1,18 +1,12 @@
 # Context, memory and retrieval
 
-The production context subsystem provides three local, offline services beside the durable
-conversation store. None of them calls a model, a network service or a subprocess; no
-embeddings, vector database or model download is used. All data lives in the same
-SQLite database as conversations, under `context_`, `memory_` and `retrieval_` tables
-versioned in `schema_extensions`. The core schema pragma remains owned by the
-conversation store.
+The desktop stores context, memory and its document index in the conversation SQLite database. Keyword retrieval and extractive summaries run locally. Hybrid retrieval can use a local ONNX encoder, and a Custom model profile can opt in to model-written compaction.
 
-## Prepared context (B04/B10)
+## Prepared context
 
 For each model turn the shared owner can ask for a bounded `PreparedContext`:
 
-1. a durable extractive summary of older completed exchanges (method
-   `extractive-v1`, clearly labelled as a baseline);
+1. a durable summary of older completed exchanges (`extractive-v1` by default, or `semantic-v1` after successful model-written compaction);
 2. explicit enabled memory facts for the conversation's project;
 3. document excerpts retrieved for the current query, with citations;
 4. the most recent completed exchanges verbatim.
@@ -29,19 +23,18 @@ new version is written when older history grows. Raw history is always preserved
 prepared for a request (summary, memory ids, citations, characters used, budget and
 method), not a preview and not an action. Opening a page never prepares context.
 
-## Explicit memory (B11)
+## Model-written compaction
 
-Facts are created only by the user, scoped to one project, and carry a revision,
-timestamps and `source: user`. They can be edited, enabled/disabled or deleted; the
-project route cannot see or change another project's facts. Disabled and deleted
-facts immediately disappear from `enabled_facts`, so the next prepared request cannot
-include them. At most 100 facts are injected, text is capped at 2,000 characters per
-fact, and injection stops at the context budget (visible in `memory_ids`).
+In **Settings → Models and connections**, enable **Model-written compaction** on a model profile and select that profile in a Custom chat. The setting is off by default. Supported profiles expose **Chat options → Compact now**. Odessy also checks after a completed turn whether the conversation is near the input budget. Compaction summarizes older completed messages; it preserves the original chat history. With a cloud profile, the compaction request goes to that profile's provider.
+
+## Saved memory
+
+Saved facts can be scoped to a project or to the user. Proposed facts are separate from saved memory and do not enter the prompt until approved. Disabled, deleted and expired facts are excluded. See [memory routes](../../src/odessy/application/memory/routes.py) for approval and scope.
 
 Chat history, application settings and long-term memory are separate stores: this
 feature never writes preferences or credentials.
 
-## Local document retrieval (B12)
+## Local document retrieval
 
 Opt-in indexing accepts user-selected relative paths inside the live authorized
 workspace, read through the existing inspector callbacks (hooks, sensitive-path
@@ -72,10 +65,10 @@ Retrieved text is untrusted data. It cannot grant authority, does not approve
 anything and is never treated as system instructions. Retrieval injection is
 supported only for the Custom engine; Harness has no continuation or context
 injection and stays read-only history.
+
 ## Try semantic search in the Windows source preview
 
-Follow the source checkout setup in [Getting started](../getting-started.md) on the
-`feat/local-hybrid-retrieval` branch. Before starting Flutter, run this in the
+Follow the source checkout setup in [Getting started](../getting-started.md). Before starting Flutter, run this in the
 checkout root, in the same PowerShell session you will use to launch the preview.
 The two explicit downloads total 135.4 MB (129.1 MiB).
 

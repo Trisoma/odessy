@@ -2,27 +2,16 @@
 
 **English** | [简体中文](README.zh-CN.md) | [Español](README.es.md)
 
-**Developer Preview · v0.5.0-alpha**
+Odessy is a Flutter desktop application backed by a local Python service. It accepts typed or spoken requests, uses a configured local or cloud model, and checks policy and approval before running tools on the laptop or an authorized device. In a Custom chat, it can request a photo or calibrated mount movement from a Raspberry Pi connected over SSH.
 
-Hi, this is Odessy, not Odyssey! ⛵
+| To do this | Start here |
+| --- | --- |
+| Run the current Windows desktop from source | [Source setup](docs/getting-started.md) |
+| Record a voice and device demonstration | [Camera and mount walkthrough](docs/devices/voice-control.md) · [Current screenshots](docs/view/README.md) |
+| Connect two or more SSH computers | [SSH setup and permissions](docs/setup/ssh-computers.md) |
+| Configure English, Mandarin Chinese, and Spanish voice | [Multilingual voice preview](docs/setup/multilingual-voice.md) |
+| Find the entry points, settings, and tests | [Repository reference](docs/repository-reference.md) · [Architecture](docs/ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) |
 
-> Curious how this started? [Read the story behind Odessy](https://github.com/Trisoma/odessy/blob/develop/Story.md).
-
-I’m building Odessy because I want to talk to my computer and ask it to do useful work, like JARVIS or FRIDAY. Today, Odessy is an experimental Windows desktop agent. It can use a local or cloud model, run approved actions on your laptop, and send a scoped command to a connected computer.
-
-The model proposes actions. Odessy’s service checks permissions before it runs them. [How it works](docs/ARCHITECTURE.md)
-
-## Try Odessy
-
-If you want to try Odessy on Windows, start with the installer. If you want to change the code, start from source.
-
-- **Install on Windows 11 x64:** [Download the alpha installer](https://github.com/Trisoma/odessy/releases/download/v0.5.0-alpha/Odessy-v0.5.0-alpha-windows-x64-setup.exe) and follow the [desktop manual](docs/GOLDEN_PATH.md). Setup includes the runtime. The [release status](docs/current-status.md) lists the security fixes that this installer predates.
-- **Run from source:** Follow [Getting started](docs/getting-started.md). The desktop starts its own local service.
-
-Typed chat is enough for the first run. Add voice when you want to speak to the agent, or SSH when the work belongs on another machine. Expect rough edges in this alpha. [Support](docs/current-status.md) · [Limits](LIMITATION.md) · [Screenshots](docs/view/README.md)
-
-## Build Odessy with us
-
-I’m looking for 3–5 volunteer collaborators who want to take a focused change from reproduction through review. Pick a problem in the [roadmap](docs/ROADMAP.md) or [GitHub issues](https://github.com/Trisoma/odessy/issues). The [contribution guide](CONTRIBUTING.md) points to the files and the first test to run. Focused CI fixes and refactors that preserve behavior are welcome.
+The [published Windows installer](https://github.com/Trisoma/odessy/releases/tag/v0.5.0-alpha) is v0.5.0-alpha. It predates the device and multilingual voice flows described above. See [release status](docs/current-status.md) for its source revision and verification record.
 
 [Apache-2.0](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md) · [Report a vulnerability](SECURITY.md)

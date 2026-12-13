@@ -2,7 +2,7 @@
 
 **English** | [简体中文](zh-CN/getting-started.md) | [Español](es/getting-started.md)
 
-**Developer Preview · v0.5.0-alpha · Windows 11 x64**
+**Desktop source preview · Windows 11 x64**
 
 ## Choose your route
 

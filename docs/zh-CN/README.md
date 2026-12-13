@@ -2,7 +2,7 @@
 
 [English](../README.md) | **简体中文** | [Español](../es/README.md)
 
-**开发者预览 · v0.5.0-alpha**
+**桌面端源码预览版与公开 Alpha 版**
 
 > 说明：英文文档为权威版本（canonical），本页为简体中文翻译，仅供参照；界面截图显示英文界面，应用本身尚未本地化。
 
@@ -12,7 +12,7 @@
 | --- | --- |
 | 运行 | [Windows 源码启动](getting-started.md) · [首条本地命令](GOLDEN_PATH.md) · [下载 Windows 安装包](https://github.com/Trisoma/odessy/releases/tag/v0.5.0-alpha) |
 | 贡献 | [文件与测试](CONTRIBUTING.md) · [路线图](../ROADMAP.md) · [架构](ARCHITECTURE.md) |
-| 使用应用 | [桌面端](../ui/README.md) · [语音](../ui/desktop-voice.md) · [SSH](../setup/ssh-computers.md) · [聊天设备预览（英文）](../verification/chat-device-controls.md) |
+| 使用应用 | [桌面端](../ui/README.md) · [语音](../ui/desktop-voice.md) · [SSH](../setup/ssh-computers.md) · [摄像头与云台](devices/voice-control.md) · [多语言语音](../setup/multilingual-voice.md) |
 | 查看支持范围 | [当前状态](current-status.md) · [已知限制](LIMITATION.md) |
 | 参考 | [安装向导](../setup/wizard.md) · [模型凭据](../setup/secure-model-credentials.md) · [权限](../reference/permissions.mdx) · [发布验证](../release-verification.md) |
 

@@ -2,7 +2,7 @@
 
 **English** | [简体中文](zh-CN/GOLDEN_PATH.md) | [Español](es/GOLDEN_PATH.md)
 
-**Developer Preview · v0.5.0-alpha · Windows 11**
+**Windows 11 desktop**
 
 Open Odessy on Windows 11 x64, connect a model and check the actual output of a local command. The first run needs one PC; voice and SSH can wait.
 
@@ -34,15 +34,15 @@ For an existing versioned installation, use its recorded location and review **M
 
 Follow [Getting started](getting-started.md), then return here to configure a model.
 
-![Chat layout with the project sidebar and composer](view/conversation/projects-and-recent.png)
+![Chat layout with the project sidebar and composer](view/current/chat-odyssey.png)
 
 *Desktop gallery example. Existing gallery/SSH images retain their recorded source identity; they are not new captures of this installer.*
 
 ## 2. Configure DeepSeek
 
-In **Settings → Models and connections**, choose **DeepSeek**, keep `https://api.deepseek.com/v1`, and select `deepseek-flash`, the model I tested. Enter the API key in the masked field. Choose **Save securely** or **Use for this session only** and save. Follow any apply/reconnect prompt or use **Connect saved configuration**. In a new Custom chat, send a short message and check the active model and reply. [Credentials](setup/secure-model-credentials.md)
+In **Settings → Models and connections**, choose **DeepSeek**, keep `https://api.deepseek.com/v1`, and select `deepseek-flash`, a model preset. Enter the API key in the masked field. Choose **Save securely** or **Use for this session only** and save. Follow any apply/reconnect prompt or use **Connect saved configuration**. In a new Custom chat, send a short message and check the active model and reply. [Credentials](setup/secure-model-credentials.md)
 
-![Models and connections settings](view/settings/models-and-connections.png)
+![Models and connections settings](view/current/models-and-connections.png)
 
 *Desktop gallery example. Select the model and provider in Models and connections.*
 
@@ -57,7 +57,7 @@ In **Workspaces**, select a disposable local folder and apply any restart prompt
    Use terminal.run to run exactly hostname on this Windows laptop in the current workspace. Do not use SSH, substitute another command, or retry if I deny it. Show the tool's stdout and exit code.
    ```
 
-3. Check the approval. It should show local `terminal.run`, the command `hostname`, and the workspace you selected. If the approval is missing or anything differs, stop and [check your settings](#if-the-approval-never-appears). When it matches, choose **Approve once**.
+3. Check the approval. It should show local `terminal.run`, the command `hostname`, and the workspace you selected. If the approval is missing or anything differs, stop and [check your settings](#if-the-approval-never-appears). When it matches, choose **Allow once**.
 4. Open **Output** in the active chat. Look for exit code `0` and the same name you get by running `hostname` yourself in PowerShell.
 
 **You can stop here.** Your model replied and Odessy showed the result of an approved command on your laptop.
@@ -66,9 +66,9 @@ In **Workspaces**, select a disposable local folder and apply any restart prompt
 
 *Installed Windows preview showing actual command output from a file listing. Open **Output** in the same place to see your own result.*
 
-### Optional: check that Deny stops a command
+### Optional: check that Reject stops a command
 
-Send the same prompt as a new request. Check that it names the same local command and workspace, then choose **Deny**. Look for a denied result and no successful command output for that request. If the model proposes a replacement command, stop the turn.
+Send the same prompt as a new request. Check that it names the same local command and workspace, then choose **Reject**. Look for a denied result and no successful command output for that request. If the model proposes a replacement command, stop the turn.
 
 ## 4. Optional: configure voice and the wake word
 
@@ -127,6 +127,10 @@ The full-window SSH captures were taken from the installed app on **18 November 
 
 The current SSH flow has several manual steps. Monitoring and command selection have separate controls, enabling commands starts a new chat, and restarting the service requires reconnecting. Commands run with the SSH account's permissions and without a remote sandbox. Use the target shown in the approval to distinguish a remote command from a laptop command. The [SSH guide](setup/ssh-computers.md) covers connection loss and supported targets.
 
+### Camera and mount walkthrough
+
+Use [the voice and device guide](devices/voice-control.md) for a Raspberry Pi camera or mount. It uses the current source preview and a separate hardware approval in chat. The public v0.5.0-alpha installer predates this flow.
+
 ## 6. Optional: explore the desktop
 
 | Where | What to try |
@@ -162,14 +166,11 @@ These are known constraints and likely failure points on this walkthrough. The [
 
 ### If the approval never appears
 
-With the default policy, the non-executing check below reports `decision: confirm` and `asks: true`. Run it from your disposable workspace using the source environment's Python if the UI unexpectedly skips the approval:
+With the default policy, the non-executing check below reports `decision: confirm` and `asks: true`. Run it from your disposable source checkout root if the UI unexpectedly skips the approval:
 
 ```powershell
-$previewPython = 'C:\path\to\odessy-preview\.venv\Scripts\python.exe'
-& $previewPython -m odessy permissions check 'hostname' --json
+& .\.venv\Scripts\python.exe -m odessy permissions check 'hostname' --json
 ```
-
-Replace `C:\path\to\odessy-preview` with your actual source checkout. This optional diagnostic requires that checkout's Python environment; installed-only users can report the visible approval and Output instead.
 
 This check never runs `hostname` and does not override live mode, custom rules, hooks or saved preapprovals. **Ask every time** does not mean every harmless read prompts. If your configuration differs, report it; do not weaken policy to force this exercise to pass.
 
@@ -177,7 +178,7 @@ This check never runs `hostname` and does not override live mode, custom rules, 
 
 **Installer:** open **Settings → Manage installation → Check installed files** and record the build. **Source:** use [Diagnose a failed start](getting-started.md#diagnose-a-failed-start) for the command and its limits.
 
-[Open an issue](https://github.com/Trisoma/odessy/issues/new/choose) with the version, Windows version, the step that failed, and what you saw. For a command, include the target, output and exit code you saw. If you tried **Deny**, say what happened. Remove keys, tokens, private addresses and sensitive paths before sharing logs or screenshots.
+[Open an issue](https://github.com/Trisoma/odessy/issues/new/choose) with the version, Windows version, the step that failed, and what you saw. For a command, include the target, output and exit code you saw. If you tried **Reject**, say what happened. Remove keys, tokens, private addresses and sensitive paths before sharing logs or screenshots.
 
 ## Help improve the part you just tried
 

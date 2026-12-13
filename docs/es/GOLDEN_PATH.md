@@ -2,7 +2,7 @@
 
 [English](../GOLDEN_PATH.md) | [简体中文](../zh-CN/GOLDEN_PATH.md) | **Español**
 
-**Vista previa para desarrolladores · v0.5.0-alpha**
+**Escritorio en Windows 11**
 
 > Nota: la versión en inglés es la versión canónica; esta traducción es solo de referencia. Las capturas muestran la interfaz en inglés; la aplicación aún no está localizada.
 
@@ -36,7 +36,7 @@ Para actualizar una instalación versionada, usa su ubicación registrada y revi
 
 Sigue [Primeros pasos](getting-started.md) y vuelve aquí para configurar un modelo.
 
-![Diseño del chat con la barra de proyectos y el compositor](../view/conversation/projects-and-recent.png)
+![Diseño del chat con la barra de proyectos y el compositor](../view/current/chat-odyssey.png)
 
 *Ejemplo de la galería. Las imágenes existentes de la galería y de SSH conservan su identidad de código original; no son capturas nuevas de este instalador.*
 
@@ -44,7 +44,7 @@ Sigue [Primeros pasos](getting-started.md) y vuelve aquí para configurar un mod
 
 En **Settings → Models and connections**, elige **DeepSeek**, conserva `https://api.deepseek.com/v1` y selecciona `deepseek-flash`, el modelo que probé. Introduce la clave en el campo oculto. Elige **Save securely** o **Use for this session only** y guarda. Sigue la indicación para aplicar o reconectar, o usa **Connect saved configuration**. Envía un mensaje breve en un chat Custom nuevo y comprueba el modelo activo y la respuesta. [Credenciales](../setup/secure-model-credentials.md)
 
-![Configuración de Models and connections](../view/settings/models-and-connections.png)
+![Configuración de Models and connections](../view/current/models-and-connections.png)
 
 *Ejemplo de la galería de escritorio. Seleccionar el modelo y el proveedor en Models and connections (Modelos y conexiones).*
 
@@ -59,7 +59,7 @@ En **Workspaces**, elige una carpeta local desechable y reinicia si la aplicaci�
    Use terminal.run to run exactly hostname on this Windows laptop in the current workspace. Do not use SSH, substitute another command, or retry if I deny it. Show the tool's stdout and exit code.
    ```
 
-3. Revisa la solicitud de aprobación. Debe indicar `terminal.run` en local, el comando `hostname` y el espacio de trabajo que elegiste. Si no aparece o algún dato es distinto, detente y [revisa la configuración](#si-no-aparece-la-solicitud-de-aprobación). Si todo coincide, elige **Approve once**.
+3. Revisa la solicitud de aprobación. Debe indicar `terminal.run` en local, el comando `hostname` y el espacio de trabajo que elegiste. Si no aparece o algún dato es distinto, detente y [revisa la configuración](#si-no-aparece-la-solicitud-de-aprobación). Si todo coincide, elige **Allow once**.
 4. Abre **Output** en el chat activo. Comprueba que el código de salida sea `0` y que el nombre coincida con el que obtienes al ejecutar `hostname` en PowerShell.
 
 **Ya puedes parar.** Tu modelo respondió y Odessy mostró el resultado de un comando que aprobaste en tu equipo.
@@ -68,9 +68,9 @@ En **Workspaces**, elige una carpeta local desechable y reinicia si la aplicaci�
 
 *Vista de la versión instalada en Windows. El panel **Output** muestra el resultado de listar archivos. Abre ese mismo panel para ver tu resultado.*
 
-### Opcional: comprueba que Deny detiene el comando
+### Opcional: comprueba que Reject detiene el comando
 
-Envía el mismo mensaje como una solicitud nueva. Comprueba que indique el mismo comando local y espacio de trabajo, y elige **Deny**. Busca una denegación y comprueba que esa solicitud no tenga una ejecución exitosa. Si el modelo propone otro comando, detén el turno.
+Envía el mismo mensaje como una solicitud nueva. Comprueba que indique el mismo comando local y espacio de trabajo, y elige **Reject**. Busca una denegación y comprueba que esa solicitud no tenga una ejecución exitosa. Si el modelo propone otro comando, detén el turno.
 
 ## 4. Opcional: configurar la voz y la palabra de activación
 
@@ -129,6 +129,10 @@ Las capturas SSH de ventana completa se tomaron de la aplicación instalada el *
 
 El flujo SSH actual tiene varios pasos manuales. El monitoreo y la selección de comandos tienen controles separados, habilitar los comandos inicia un chat nuevo y reiniciar el servicio exige volver a conectar. Los comandos se ejecutan con los permisos de la cuenta SSH y sin sandbox remoto. Usar el destino que se muestra en la aprobación para distinguir un comando remoto de un comando del portátil. La [guía de SSH](../setup/ssh-computers.md) (solo en inglés) cubre la pérdida de conexión y los destinos compatibles.
 
+### Cámara y soporte de Raspberry Pi
+
+Usa la [guía de voz y dispositivos](devices/voice-control.md) para controlar una cámara o un soporte de Raspberry Pi. Esta función está en la vista previa desde el código y pide una aprobación específica en el chat. El instalador público v0.5.0-alpha es anterior a esta función.
+
 ## 6. Opcional: explorar el escritorio
 
 | Dónde | Qué probar |
@@ -164,14 +168,11 @@ Estas son limitaciones conocidas y puntos de fallo probables en este recorrido. 
 
 ### Si no aparece la solicitud de aprobación
 
-Con la política predeterminada, la comprobación sin ejecución siguiente informa `decision: confirm` y `asks: true`. Ejecutarla desde tu espacio de trabajo desechable con el Python del entorno del código fuente si la interfaz omite inesperadamente la aprobación:
+Con la política predeterminada, la comprobación sin ejecución siguiente informa `decision: confirm` y `asks: true`. Si la interfaz omite la aprobación, ejecuta este comando desde la raíz de la copia de prueba:
 
 ```powershell
-$previewPython = 'C:\path\to\odessy-preview\.venv\Scripts\python.exe'
-& $previewPython -m odessy permissions check 'hostname' --json
+& .\.venv\Scripts\python.exe -m odessy permissions check 'hostname' --json
 ```
-
-Sustituye `C:\path\to\odessy-preview` por la ruta real de tu copia del código fuente. Este diagnóstico opcional necesita su entorno de Python; si solo usas la aplicación instalada, puedes informar de la aprobación y de Output que muestra la interfaz.
 
 Esta comprobación nunca ejecuta `hostname` y no anula el modo en vivo, las reglas personalizadas, los hooks ni las preaprobaciones guardadas. **Ask every time** no significa que toda lectura inofensiva solicite confirmación. Si tu configuración es distinta, informa de ello; no debilitar la política para forzar que este ejercicio pase.
 
@@ -179,7 +180,7 @@ Esta comprobación nunca ejecuta `hostname` y no anula el modo en vivo, las regl
 
 **Instalador:** abre **Settings → Manage installation → Check installed files** y anota la compilación. **Código fuente:** consulta [Diagnosticar un inicio fallido](getting-started.md#diagnosticar-un-inicio-fallido) para ver el comando y sus límites.
 
-[Abre un issue](https://github.com/Trisoma/odessy/issues/new/choose) con la versión, la versión de Windows, el paso que falló y lo que viste. Si probaste un comando, incluye el destino, la salida y el código que viste. Si probaste **Deny**, cuenta qué ocurrió. Quita las claves, los tokens, las direcciones privadas y las rutas sensibles antes de compartir registros o capturas.
+[Abre un issue](https://github.com/Trisoma/odessy/issues/new/choose) con la versión, la versión de Windows, el paso que falló y lo que viste. Si probaste un comando, incluye el destino, la salida y el código que viste. Si probaste **Reject**, cuenta qué ocurrió. Quita las claves, los tokens, las direcciones privadas y las rutas sensibles antes de compartir registros o capturas.
 
 ## Ayuda a mejorar la parte que acabas de probar
 

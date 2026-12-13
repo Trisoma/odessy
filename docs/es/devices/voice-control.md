@@ -2,9 +2,13 @@
 
 [English](../../devices/voice-control.md) | [简体中文](../../zh-CN/devices/voice-control.md) | **Español**
 
-## Abre el escritorio desde el código fuente
+## Abre la aplicación de escritorio
 
-En esta revisión, sigue la [guía de inicio](../getting-started.md). Usa la entrada habitual del escritorio, no `device_preview.dart`. En **Settings**, configura el modelo, la entrada y salida de voz y el modelo de activación. Prueba el audio antes de conectar la Pi. Usa los recursos de voz y las dependencias existentes: no hace falta cambiar tu instalación de Odessy.
+Usa una compilación de Windows que incluya los controles de cámara y soporte. Si tienes el instalador público v0.5.0-alpha, abre la [vista previa desde el código](../getting-started.md). En **Settings**, configura el modelo y prueba el micrófono y los altavoces. Activa la escucha con la palabra configurada. Para usar inglés, mandarín o español, consulta [Voz multilingüe](../../setup/multilingual-voice.md).
+
+![Monitor de Devices con datos de prueba](../../view/current/devices-odyssey.png)
+
+*Vista previa desde el código con datos de prueba. Consulta la [galería](../../view/README.md) para conocer el origen de la captura.*
 
 Las conexiones temporales de **Devices** usan el [monitor y el conector SSH existentes](../../setup/ssh-computers.md). Si el servicio no encuentra el monitor, indica la ruta del ejecutable compatible en `ODESSY_MONITOR_BIN` antes de abrir el escritorio. Usa una clave o un agente SSH y una entrada verificada en `known_hosts`. No aceptes una clave modificada para continuar.
 
@@ -12,11 +16,11 @@ Las conexiones temporales de **Devices** usan el [monitor y el conector SSH exis
 
 La comprobación solo lee el estado del controlador. No toma fotos, no inicia el servicio PWM y no mueve el soporte. La Pi puede seguir apagada hasta esta prueba supervisada.
 
-Copia los tres archivos al directorio existente `$HOME/.odessy-raspfan-servo-v1/`. El ejemplo usa OpenSSH, el usuario `JFan`, el equipo `RaspFan` y el puerto `22`. Ejecuta los comandos desde la raíz del repositorio en Windows y cambia `$pi` y `$port` si corresponde. Comprueba la clave del equipo por otra vía y detente si SSH la rechaza. Si falta el directorio remoto, créalo primero con ese usuario. Conserva la calibración y la base de datos de los servos.
+Copia los tres archivos al directorio existente `$HOME/.odessy-raspfan-servo-v1/`. Ejecuta los comandos de OpenSSH desde la raíz del repositorio en Windows. Introduce la dirección SSH en formato `usuario@equipo` y el puerto configurado en la Raspberry Pi. Comprueba la clave del equipo por otra vía y detente si SSH la rechaza. Si falta el directorio remoto, créalo primero con ese usuario. Conserva la calibración y la base de datos de los servos.
 
 ```powershell
-$pi = 'JFan@RaspFan'
-$port = 22
+$pi = Read-Host 'Dirección SSH (usuario@equipo)'
+$port = [int](Read-Host 'Puerto SSH')
 scp -P $port -o StrictHostKeyChecking=yes src/odessy/devices/raspfan_controller.py "${pi}:.odessy-raspfan-servo-v1/controller.py"
 scp -P $port -o StrictHostKeyChecking=yes src/odessy/devices/servo_plan.py src/odessy/devices/servo_controller.py "${pi}:.odessy-raspfan-servo-v1/"
 ```
@@ -38,6 +42,10 @@ En la Pi, comprueba que `pigs pigpv` devuelve la versión. Si no se puede conect
 4. Para comprobar el rechazo, pide otra acción y elige **Reject**. Si aparece **Unconfirmed**, comprueba el equipo en persona; Odessy no repite la acción ni cambia de dispositivo. Elige **Disable camera and mount** para revocar el acceso sin conceder ni cambiar permisos de consola SSH. La habilitación y el nombre solo duran durante la sesión del servicio. Los resultados permanecen en el chat.
 
 Con un modelo compatible con imágenes, pregunta **«¿Qué hay en esa foto?»** en el mismo chat de Custom. Odessy usa la última foto guardada que corresponda a la solicitud. Si el modelo se ejecuta en la nube, el proveedor recibe la foto para esa solicitud.
+
+## Ensaya antes de grabar
+
+En un mismo chat Custom, usa la palabra de activación para pedir una foto y luego un movimiento corto del soporte. Aprueba cada acción por separado con **Allow once**. Comprueba la foto real, el movimiento físico y, si la salida de voz está activa, la respuesta hablada. Vuelve a abrir el chat en **Recent** y confirma que ambos resultados siguen visibles. Si grabas con un segundo equipo SSH, conéctalo antes de la primera petición y comprueba que los dos siguen en **Devices**.
 
 ## Verifica sin la Pi
 

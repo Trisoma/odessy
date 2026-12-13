@@ -6,6 +6,8 @@ Connect using an ordinary SSH address. Login starts read-only computer monitorin
 You can separately enable **Custom engine SSH commands** for this service session.
 Neither login nor monitoring alone grants command execution or workspace access.
 
+For a Raspberry Pi camera or calibrated mount, use [hardware control](../devices/voice-control.md). It has a separate grant; it does not require **Use for agent commands**.
+
 ## Agent command loop (Custom preview)
 
 1. Choose the **Custom** runtime for new chats. Harness SSH execution is unsupported;
@@ -114,4 +116,4 @@ This source workflow requires matching desktop, Python service and Go helper
 builds. Source tests/screenshots do not establish delivery by an installed update.
 See [contributor interfaces](../../src/odessy/ssh/README.md),
 [experimental LAN executor](executor-preview.md) and
-[UI captures](../view/ssh-history-inspector/README.md).
+[current UI captures](../view/README.md).

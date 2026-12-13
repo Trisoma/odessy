@@ -2,9 +2,13 @@
 
 **English** | [简体中文](../zh-CN/devices/voice-control.md) | [Español](../es/devices/voice-control.md)
 
-## Launch the source desktop
+## Open the desktop
 
-From this revision, follow [Getting started](../getting-started.md#launch-with-desktop-owned-startup). Use the normal desktop entry, not `device_preview.dart`. In **Settings**, configure your model, speech input/output and wake-word model. Test audio before connecting the Pi. Use existing speech assets and dependencies; this flow does not require changing your installed Odessy.
+Use a Windows desktop build that includes the camera and mount controls. If you are using the public v0.5.0-alpha installer, use the [Windows source preview](../getting-started.md#launch-with-desktop-owned-startup) for this walkthrough. In **Settings**, configure the model and test the microphone and speaker. Enable wake listening with your configured wake model. For English, Mandarin Chinese, or Spanish input and output, see [multilingual voice](../setup/multilingual-voice.md).
+
+![Devices monitor with fixture data](../view/current/devices-odyssey.png)
+
+*Source preview with fixture data. See the [screenshot gallery](../view/README.md) for capture details.*
 
 Temporary connections in **Devices** use the existing [monitor and SSH connector](../setup/ssh-computers.md). If the source service cannot find the monitor, point `ODESSY_MONITOR_BIN` at your source-compatible monitor executable before launching the desktop. Use an SSH key or agent and a verified `known_hosts` entry. Do not accept a changed key just to proceed.
 
@@ -12,11 +16,11 @@ Temporary connections in **Devices** use the existing [monitor and SSH connector
 
 The enable check reads controller readiness. It does not take a photo, start the PWM driver or move the mount. The Pi can be off until this supervised step.
 
-Stage the three source files in the existing `$HOME/.odessy-raspfan-servo-v1/` directory. The example uses OpenSSH, the SSH user `JFan`, hostname `RaspFan` and port `22`. Run from the Windows checkout root and change `$pi` and `$port` for your device. Verify the Pi's host key independently before running this; stop if SSH refuses it. If the remote directory is missing, create it as that SSH user first. Keep the existing calibration and servo database.
+Stage the three source files in the existing `$HOME/.odessy-raspfan-servo-v1/` directory. Run the OpenSSH commands from the Windows checkout root. Enter the SSH address in `user@host` form and the port configured on the Pi. Verify the Pi's host key independently before running this; stop if SSH refuses it. If the remote directory is missing, create it as that SSH user first. Keep the existing calibration and servo database.
 
 ```powershell
-$pi = 'JFan@RaspFan'
-$port = 22
+$pi = Read-Host 'Pi SSH address (user@host)'
+$port = [int](Read-Host 'Pi SSH port')
 scp -P $port -o StrictHostKeyChecking=yes src/odessy/devices/raspfan_controller.py "${pi}:.odessy-raspfan-servo-v1/controller.py"
 scp -P $port -o StrictHostKeyChecking=yes src/odessy/devices/servo_plan.py src/odessy/devices/servo_controller.py "${pi}:.odessy-raspfan-servo-v1/"
 ```
@@ -38,6 +42,14 @@ On the Pi, check that `pigs pigpv` reports a version. If it cannot connect, rest
 4. For a rejection check, make one more request and select **Reject**. For an **Unconfirmed** job, check the device yourself; Odessy does not retry or switch devices. Select **Disable camera and mount** to revoke hardware access without granting or changing SSH shell access. Enablement and its display alias are session-only. Saved results stay in chat.
 
 With an image-capable model selected, ask **“What’s in that photo?”** in the same Custom chat. Odessy uses the latest matching saved photo. A cloud model provider receives the photo for that request.
+
+![Camera and mount capability card in the Shelf Camera fixture](../view/current/camera-and-mount.png)
+
+*The fixture exposes status and photo. Calibrated motion is unavailable.*
+
+## Rehearse before recording
+
+In one Custom chat, use the wake phrase to request a photo and then one small mount movement. Approve each separately with **Allow once**. Check the real photo, the physical movement, and the spoken result if speech output is on. Reopen the chat from **Recent** and check that both results are still visible. If the take shows a second SSH computer, connect it before the first request and confirm both devices stay listed in **Devices**.
 
 ## Verify without a Pi
 

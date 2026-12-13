@@ -1,0 +1,101 @@
+{
+  "source_revision": "079b9d8c3b805bb689b6c0f93744eabb59ea61f9",
+  "capture_date": "2026-12-13",
+  "method": "Flutter widget tests using production widgets and fixture data",
+  "scope": "No real model, SSH, microphone, camera, or servo activity",
+  "images": {
+    "chat-odyssey.png": {
+      "test": "apps/desktop/test/visual_preview_test.dart",
+      "theme": "Odyssey",
+      "width": 1200,
+      "height": 850,
+      "sha256": "163193b5a82b33fed199a6786aca71c843ce63185a5118f80ef3c62ec37b617b"
+    },
+    "chat-marble.png": {
+      "test": "apps/desktop/test/visual_preview_test.dart",
+      "theme": "Marble",
+      "width": 1200,
+      "height": 850,
+      "sha256": "8d2d9ac3286aa23e135e6bba58a24d6c59e8201f72b2da744b5d79b854e2116c"
+    },
+    "chat-trojan.png": {
+      "test": "apps/desktop/test/visual_preview_test.dart",
+      "theme": "Trojan",
+      "width": 1200,
+      "height": 850,
+      "sha256": "3e5927a060e3fa3b469412fc47d00e292ae53ee9f93e0ab7ece1767b16dd62fb"
+    },
+    "approval-dark.png": {
+      "test": "apps/desktop/test/conversation_visual_test.dart",
+      "theme": "Odyssey",
+      "width": 1440,
+      "height": 1100,
+      "sha256": "278d706d6b95b8e9fa2f20462ed75b53d3c903ddb9e0756ebe4759d2432b345d"
+    },
+    "approval-light.png": {
+      "test": "apps/desktop/test/conversation_visual_test.dart",
+      "theme": "Trojan",
+      "width": 1440,
+      "height": 1100,
+      "sha256": "163e16dff3282486cd0ed81b4efbdcb593688a699c7a27695501a21ce2ba03ba"
+    },
+    "approval-narrow.png": {
+      "test": "apps/desktop/test/conversation_visual_test.dart",
+      "theme": "Odyssey",
+      "width": 390,
+      "height": 1000,
+      "sha256": "110e982e3374f2636e6350f66c43f23b5ce5a792ecac95b12601b2b35d8acf00"
+    },
+    "devices-odyssey.png": {
+      "test": "apps/desktop/test/visual_preview_test.dart",
+      "theme": "Odyssey",
+      "width": 1200,
+      "height": 850,
+      "sha256": "3b00d613077a52dc529ba50c949d2b882e9d17cf0e8b04e48396a2e1697d290f"
+    },
+    "devices-marble.png": {
+      "test": "apps/desktop/test/visual_preview_test.dart",
+      "theme": "Marble",
+      "width": 1200,
+      "height": 850,
+      "sha256": "d419964a0f2a87fe9500cacc293abf7312b9ea0932b211b41c4f0fedf50214f3"
+    },
+    "ssh-overview.png": {
+      "test": "apps/desktop/test/ssh_connected_device_test.dart",
+      "theme": "Marble",
+      "width": 1200,
+      "height": 1000,
+      "sha256": "5fe71b566b54a01dd8f831f3972697383272d1d81505bb54bfd0dd4fce7e6cd7"
+    },
+    "ssh-details.png": {
+      "test": "apps/desktop/test/ssh_connected_device_test.dart",
+      "theme": "Marble",
+      "width": 1200,
+      "height": 1000,
+      "sha256": "ebb1b2955d4e8b8a9050af6b968ff290b7b770d093c4c926045af767732eb85d"
+    },
+    "models-and-connections.png": {
+      "test": "apps/desktop/test/settings_visual_test.dart",
+      "theme": "Odyssey",
+      "width": 1440,
+      "height": 1100,
+      "sha256": "c1d1573b5a8f811e05bafd05b8801f01f7dabf4bc5b49e4fc352023eaec63534",
+      "capture_setup": "Settings fixture with the production Jakarta, Cormorant, and Mono fonts loaded in addition to its default fonts."
+    },
+    "text-to-speech.png": {
+      "test": "apps/desktop/test/visual_preview_test.dart",
+      "theme": "Odyssey",
+      "width": 1200,
+      "height": 850,
+      "sha256": "f101c698e9888621ba50fc1faa7b039cd0b7e465e9e85e727407e1d0064ba3e9"
+    },
+    "camera-and-mount.png": {
+      "test": "apps/desktop/test/ssh_direct_connect_test.dart",
+      "theme": "Marble",
+      "width": 1100,
+      "height": 258,
+      "note": "Cropped to the capability card; app fonts loaded for legibility. Shelf Camera is a fixture; calibrated motion is unavailable.",
+      "sha256": "4169e9ce984d0c20bbb79580086244d7c15c9873f76f8befa84975eb8141eac6"
+    }
+  }
+}
