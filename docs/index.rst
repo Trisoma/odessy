@@ -9,6 +9,8 @@ you need it.
 * :doc:`Install on Windows and run your first command <GOLDEN_PATH>`
 * :doc:`Build from source <getting-started>`
 * :doc:`Find a file to change and a test to run <contributing>`
+* :doc:`Control a Pi camera and mount by voice <devices/voice-control>`
+* :doc:`View current desktop screenshots <view/README>`
 
 .. toctree::
     :maxdepth: 2

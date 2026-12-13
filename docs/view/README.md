@@ -1,23 +1,22 @@
-# Odessy desktop UI
+# Odessy desktop screenshots
 
-**Developer Preview · v0.5.0-alpha**
+## Current source preview
 
-A visual guide to the recorded production Flutter interface for developers. Click any screenshot to view it at full size. The gallery covers the main page, navigation, workspaces, history, agent tools and **all eight settings groups**. File and folder names describe screens rather than internal implementation tasks.
+These views render the production Flutter widgets at `079b9d8` with fixture data. They show the interface used in the [camera and mount walkthrough](../devices/voice-control.md); no model request, SSH login, camera capture, or servo movement was performed for these images.
 
-[Conversation](#conversation-and-history) · [Other pages](#navigation-pages) · [Settings](#settings) · [Workspace panels](#workspace-and-agent-panels) · [Verification](#capture-and-verification)
+| Screen | Screenshot |
+| --- | --- |
+| New chat, Odyssey (dark) | [![New chat in Odyssey dark theme](current/chat-odyssey.png)](current/chat-odyssey.png) |
+| New chat, Marble (light) | [![New chat in Marble light theme](current/chat-marble.png)](current/chat-marble.png) |
+| New chat, Trojan | [![New chat in Trojan theme](current/chat-trojan.png)](current/chat-trojan.png) |
+| Inline approval | [Dark](current/approval-dark.png) · [Trojan](current/approval-light.png) · [Narrow](current/approval-narrow.png) |
+| Devices monitor | [Odyssey](current/devices-odyssey.png) · [Marble](current/devices-marble.png) · [SSH fixture overview](current/ssh-overview.png) · [SSH fixture details](current/ssh-details.png) |
+| Camera and mount capabilities | [Shelf Camera fixture](current/camera-and-mount.png); calibrated motion unavailable |
+| Settings | [Models and connections](current/models-and-connections.png) · [Piper speech output](current/text-to-speech.png) |
 
-## Latest affected-screen captures
+The [capture manifest](current/manifest.json) identifies the test, dimensions and SHA-256 of each current image. The earlier [device simulation](chat-device-controls/README.md) and [saved-chat/SSH fixture captures](ssh-history-inspector/README.md) document separate snapshots.
 
-See [chat Devices, inline results and saved history](chat-device-controls/README.md)
-for the December 7 Windows source preview with two simulated devices. The receipt
-distinguishes fixture targeting from live model, microphone and hardware checks.
-
-See [SSH setup, direct saved-chat navigation and the compact inspector](ssh-history-inspector/README.md)
-for the November 17 source preview. Those images are production-widget renders
-with deterministic test APIs; their manifest explicitly distinguishes them from
-the earlier connected-service gallery below. Use them for the changed states.
-
-## Main page
+## v0.5.0-alpha archive
 
 [Odessy main conversation in dark mode](conversation/main-dark.png)
 
@@ -58,7 +57,7 @@ Additional states: [local pairing controls](settings/local-pairing.png) and the 
 | **Checkpoints - dark**<br>[![Checkpoints - dark](workspace/checkpoints-dark.png)](workspace/checkpoints-dark.png) | **Checkpoints - light**<br>[![Checkpoints - light](workspace/checkpoints-light.png)](workspace/checkpoints-light.png) |
 | **Narrow tools layout**<br>[![Narrow tools layout](workspace/narrow-tools.png)](workspace/narrow-tools.png) |  |
 
-## Capture and verification
+## Archive provenance
 
 These are actual rendered production screens, not generated mockups. Connected captures use the real authenticated local Python service with explicitly deterministic model replies and an isolated laptop workspace. No paid provider, microphone or remote device is required. Unavailable/empty states are shown honestly; screenshots do not claim live hardware, real-provider or human acceptance. The separately labeled native window capture is disconnected.
 

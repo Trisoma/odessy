@@ -1,15 +1,15 @@
 # Screenshot provenance
 
-The [screen gallery](../README.md) contains 30 recorded production renders:
+The v0.5.0-alpha archive in the [screen gallery](../README.md) contains 30 recorded production renders:
 29 connected views with deterministic provider output and one native Windows
 settings window. The images cover conversation/history, navigation, workspace
-panels and all eight settings groups. No new images were captured by this cleanup.
+panels and all eight settings groups.
 
 `manifest.json` preserves the recorded image hashes, source/build identities and
 fixture/provider scope. Its capture snapshot predates subsequent merge/review
 fixes, so the gallery is a visual reference, not final package qualification.
 
-For new captures, use the production `main.dart` entry, an isolated profile and
+The current [source preview manifest](../current/manifest.json) records Flutter widget renders separately. For connected captures, use the production `main.dart` entry, an isolated profile and
 explicitly labeled deterministic provider output. Record source hashes, window
 dimensions, theme, native/widget capture method and any unavailable capabilities.
 Review/redact private data before replacing images and update the manifest only

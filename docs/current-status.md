@@ -10,6 +10,10 @@
 
 The installer was built from application source `6f96e71` and predates the security fixes in `08efca9`. The [verification record](verification/windows-piper-installer-2026-11-18.md) identifies the EXE by checksum and records the isolated upgrade and Piper synthesis checks for that file. [Run from source](getting-started.md) to use the later fixes.
 
+## Current source preview
+
+The desktop source includes [multiple SSH connections](setup/ssh-computers.md), [Pi camera and calibrated mount operations in Custom chat](devices/voice-control.md), and [experimental English, Mandarin Chinese, and Spanish voice](setup/multilingual-voice.md). The interface remains in English. Check the microphone, speaker, and device on the build you plan to record.
+
 ## First contributor run
 
 Follow [Getting started](getting-started.md), then check one approved local command in the [manual](GOLDEN_PATH.md). See [Contributing](../CONTRIBUTING.md) for component checks.

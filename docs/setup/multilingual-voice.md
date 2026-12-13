@@ -1,6 +1,6 @@
 # Try experimental multilingual voice from source
 
-**Experimental · source preview only.** The interface stays English.
+**Experimental voice preview.** The interface stays in English. These setup steps apply to a source checkout.
 
 Start with the [managed Windows desktop preview](../getting-started.md). In the
 source profile, set **Speech input** to Whisper.cpp with the multilingual
@@ -20,7 +20,7 @@ foreach ($code in 'en', 'zh', 'es') {
     foreach ($pin in $pins.$code) {
         $path = Join-Path $root $pin.file
         if (-not (Test-Path -LiteralPath $path)) {
-            Invoke-WebRequest -Uri $pin.url -OutFile $path
+            Invoke-WebRequest -Uri $pin.url -OutFile $path -ErrorAction Stop
         }
         if ((Get-Item -LiteralPath $path).Length -ne $pin.size_bytes -or
             (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $pin.sha256) {
@@ -31,7 +31,9 @@ foreach ($code in 'en', 'zh', 'es') {
 }
 ```
 
-The app does not download these voices. This source preview does not bundle or
+![Piper text-to-speech settings](../view/current/text-to-speech.png)
+
+The preview does not download these voices automatically. This source preview does not bundle or
 redistribute them. The Mandarin Huayan model card does not identify a dataset
 license; do not treat the preview as distribution approval.
 

@@ -10,6 +10,10 @@
 
 安装包基于应用源码 `6f96e71`，早于 `08efca9` 的安全修复。[验证记录](../verification/windows-piper-installer-2026-11-18.md)列出了 EXE 的校验值，以及针对该文件的隔离升级和 Piper 合成检查。要使用之后的修复，请[从源码启动](getting-started.md)。
 
+## 当前源码预览
+
+桌面源码支持[多台 SSH 设备连接](../setup/ssh-computers.md)、[在 Custom 聊天中拍照和移动已校准的树莓派云台](devices/voice-control.md)，以及[实验性的英语、普通话和西班牙语语音](../setup/multilingual-voice.md)。界面仍为英文。请在用于录制的版本上检查麦克风、扬声器和设备。
+
 ## 首次贡献者运行
 
 先看[入门指南](getting-started.md)，再按[手册](GOLDEN_PATH.md)核对一条获批的本地命令。[贡献指南](CONTRIBUTING.md)列出了组件检查。

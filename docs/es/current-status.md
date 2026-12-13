@@ -10,6 +10,10 @@
 
 El instalador se compiló desde `6f96e71` y es anterior a las correcciones de seguridad de `08efca9`. El [registro de verificación](../verification/windows-piper-installer-2026-11-18.md) identifica el EXE mediante su suma de comprobación y documenta las pruebas de actualización aislada y síntesis con Piper para ese archivo. [Arranca desde el código](getting-started.md) para usar las correcciones posteriores.
 
+## Vista previa actual desde el código
+
+El código de escritorio permite [varias conexiones SSH](../setup/ssh-computers.md), [fotos y movimientos calibrados de la Raspberry Pi en un chat Custom](devices/voice-control.md) y [voz experimental en inglés, mandarín y español](../setup/multilingual-voice.md). La interfaz sigue en inglés. Comprueba el micrófono, los altavoces y el dispositivo en la compilación que vayas a grabar.
+
 ## Primera ejecución de un colaborador
 
 Sigue [Primeros pasos](getting-started.md) y comprueba un comando local aprobado con el [manual](GOLDEN_PATH.md). La [guía de contribución](CONTRIBUTING.md) reúne las pruebas por componente.

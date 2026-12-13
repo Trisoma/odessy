@@ -2,7 +2,7 @@
 
 [English](../getting-started.md) | **简体中文** | [Español](../es/getting-started.md)
 
-**开发者预览 · v0.5.0-alpha**
+**源码预览 · Windows 11 x64**
 
 > 说明：英文文档为权威版本（canonical），本页为简体中文翻译，仅供参照；界面截图显示英文界面，应用本身尚未本地化。
 

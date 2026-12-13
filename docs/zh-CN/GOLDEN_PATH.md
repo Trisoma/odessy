@@ -2,7 +2,7 @@
 
 [English](../GOLDEN_PATH.md) | **简体中文** | [Español](../es/GOLDEN_PATH.md)
 
-**开发者预览 · v0.5.0-alpha**
+**Windows 11 桌面端**
 
 > 说明：英文文档为权威版本（canonical），本页为简体中文翻译，仅供参照；界面截图显示英文界面，应用本身尚未本地化。
 
@@ -36,7 +36,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath '.\Odessy-v0.5.0-alpha-windows-x64-s
 
 先按[入门指南](getting-started.md)启动，再回到这里配置模型。
 
-![包含项目侧栏与输入框的聊天布局](../view/conversation/projects-and-recent.png)
+![包含项目侧栏与输入框的聊天布局](../view/current/chat-odyssey.png)
 
 *桌面图库示例。已有图库及 SSH 图片保留各自原始源码标识，并非本安装程序的新截图。*
 
@@ -44,7 +44,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath '.\Odessy-v0.5.0-alpha-windows-x64-s
 
 在 **Settings → Models and connections** 选 **DeepSeek**，保留 `https://api.deepseek.com/v1`，模型选我试过的 `deepseek-flash`。在遮蔽的输入框中填写 API 密钥，选 **Save securely** 或 **Use for this session only** 并保存。按提示应用或重新连接，也可点 **Connect saved configuration**。新建 Custom 对话，发送一条短消息，核对当前模型和回复。[凭据](../setup/secure-model-credentials.md)
 
-![模型与连接设置](../view/settings/models-and-connections.png)
+![模型与连接设置](../view/current/models-and-connections.png)
 
 *桌面截图库示例。在 Models and connections 中选择模型和提供商。*
 
@@ -59,7 +59,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath '.\Odessy-v0.5.0-alpha-windows-x64-s
    Use terminal.run to run exactly hostname on this Windows laptop in the current workspace. Do not use SSH, substitute another command, or retry if I deny it. Show the tool's stdout and exit code.
    ```
 
-3. 检查审批请求。工具应为本地的 `terminal.run`，命令应为 `hostname`，工作区应与你选的一致。如果没有出现审批请求，或任一项不符，先停下来[检查设置](#如果没有出现审批请求)。都一致后，选择 **Approve once**。
+3. 检查审批请求。工具应为本地的 `terminal.run`，命令应为 `hostname`，工作区应与你选的一致。如果没有出现审批请求，或任一项不符，先停下来[检查设置](#如果没有出现审批请求)。都一致后，选择 **Allow once**。
 4. 在当前聊天打开 **Output**。检查退出码是否为 `0`，再用 PowerShell 运行一次 `hostname`，看看名称是否相同。
 
 **到这里就可以了。** 模型已经回复，Odessy 也显示了你在这台电脑上批准执行的命令结果。
@@ -70,7 +70,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath '.\Odessy-v0.5.0-alpha-windows-x64-s
 
 ### 可选：验证拒绝后命令是否停止
 
-把同一条提示词作为新请求发送。确认命令和本地工作区都没变，再选择 **Deny**。检查这次请求是否被拒绝，以及是否没有成功执行的结果。如果模型提出其他命令，结束本轮。
+把同一条提示词作为新请求发送。确认命令和本地工作区都没变，再选择 **Reject**。检查这次请求是否被拒绝，以及是否没有成功执行的结果。如果模型提出其他命令，结束本轮。
 
 ## 4. 可选：配置语音和唤醒词
 
@@ -129,6 +129,10 @@ exit code: 0
 
 当前 SSH 流程有若干手动步骤。监控和命令选择使用不同控件，启用命令会启动新聊天，重启服务需要重新连接。命令以 SSH 账号的权限运行，且没有远程沙箱。请用批准中显示的目标来区分远程命令和笔记本命令。[SSH 指南](../setup/ssh-computers.md)（English only）涵盖连接丢失和支持的目标。
 
+### 树莓派摄像头与云台
+
+通过[语音与设备指南](devices/voice-control.md)操作树莓派摄像头或云台。此流程使用当前源码预览版，并在聊天中单独审批硬件操作。公开发布的 v0.5.0-alpha 安装包早于此功能。
+
 ## 6. 可选：探索桌面版
 
 | 位置 | 可尝试的操作 |
@@ -164,14 +168,11 @@ exit code: 0
 
 ### 如果没有出现审批请求
 
-在默认策略下，下面的非执行检查会报告 `decision: confirm` 和 `asks: true`。如果界面意外跳过了批准，请在你的一次性工作区中用源码环境的 Python 运行：
+在默认策略下，下面的非执行检查会报告 `decision: confirm` 和 `asks: true`。如果界面意外跳过了批准，请在用于测试的源码仓库根目录运行：
 
 ```powershell
-$previewPython = 'C:\path\to\odessy-preview\.venv\Scripts\python.exe'
-& $previewPython -m odessy permissions check 'hostname' --json
+& .\.venv\Scripts\python.exe -m odessy permissions check 'hostname' --json
 ```
-
-请将 `C:\path\to\odessy-preview` 替换为实际的源码目录。此可选诊断需要该源码目录的 Python 环境；仅使用安装版的用户可改为报告界面中的审批信息和 Output。
 
 该检查不会运行 `hostname`，也不会覆盖实时模式、自定义规则、钩子或已保存的预授权。**Ask every time** 并不意味着每个无害的读取都会弹出提示。如果你的配置不同，请报告它；不要为了让本练习通过而削弱策略。
 
@@ -179,7 +180,7 @@ $previewPython = 'C:\path\to\odessy-preview\.venv\Scripts\python.exe'
 
 **安装版：**打开 **Settings → Manage installation → Check installed files**，记录构建版本。**源码版：**参照[诊断启动失败](getting-started.md#诊断启动失败)中的命令和适用范围。
 
-[提交问题](https://github.com/Trisoma/odessy/issues/new/choose)时，附上构建版本、Windows 版本、失败的步骤和实际结果。如果试了命令，请附上目标、输出和退出码。如果试了 **Deny**，说说当时发生了什么。分享日志或截图前，删掉密钥、令牌、私有地址和敏感路径。
+[提交问题](https://github.com/Trisoma/odessy/issues/new/choose)时，附上构建版本、Windows 版本、失败的步骤和实际结果。如果试了命令，请附上目标、输出和退出码。如果试了 **Reject**，说说当时发生了什么。分享日志或截图前，删掉密钥、令牌、私有地址和敏感路径。
 
 ## 帮助改进你刚试过的部分
 

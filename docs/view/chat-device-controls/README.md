@@ -1,4 +1,4 @@
-# Chat connection status
+# December 7 device simulation
 
 Windows development preview, December 7, 2026. The composer shows the service's
 connected-device count, not a menu. The laptop counts when connected; disconnected
@@ -18,7 +18,7 @@ No installed-app, installer or hardware qualification is implied.
 The Go monitoring service reads independent telemetry from two fixture hosts.
 The Connect and Disconnect buttons change only the selected fixture's connection.
 Disconnect hides stale readings immediately. Reconnect waits for a fresh sample.
-The main Devices navigation still uses the existing page until the owner approves.
+This section records the separate monitor prototype as captured on December 7. See the [current gallery](../README.md) for the merged Devices layout.
 
 | Both online | Atlas disconnected |
 | --- | --- |

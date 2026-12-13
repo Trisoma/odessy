@@ -2,7 +2,7 @@
 
 [English](../getting-started.md) | [简体中文](../zh-CN/getting-started.md) | **Español**
 
-**Vista previa para desarrolladores · v0.5.0-alpha**
+**Vista previa desde el código · Windows 11 x64**
 
 > Nota: la versión en inglés es la versión canónica; esta traducción es solo de referencia. Las capturas muestran la interfaz en inglés; la aplicación aún no está localizada.
 

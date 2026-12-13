@@ -2,9 +2,13 @@
 
 [English](../../devices/voice-control.md) | **简体中文** | [Español](../../es/devices/voice-control.md)
 
-## 启动源码版桌面应用
+## 打开桌面应用
 
-从本版本的源码按[入门指南](../getting-started.md)启动正常桌面入口，不要使用 `device_preview.dart`。在 **Settings** 配置模型、语音输入和输出以及唤醒词模型。先测试音频，再连接树莓派。可以使用现有语音资源和依赖，无需修改已安装的 Odessy。
+使用包含摄像头和云台控制功能的 Windows 桌面版本。如果电脑安装的是公开发布的 v0.5.0-alpha，请按[源码入门](../getting-started.md)启动预览版。在 **Settings** 中配置模型并测试麦克风和扬声器，再启用已配置的唤醒词。英语、普通话和西班牙语的设置见[多语言语音](../../setup/multilingual-voice.md)。
+
+![使用测试数据的 Devices 监控页面](../../view/current/devices-odyssey.png)
+
+*截图来自使用测试数据的源码预览版。采集详情见[截图集](../../view/README.md)。*
 
 **Devices** 中的临时连接沿用[监控程序和 SSH 连接器](../../setup/ssh-computers.md)。如果源码服务找不到监控可执行文件，在启动桌面应用前将 `ODESSY_MONITOR_BIN` 指到与源码兼容的监控程序。使用 SSH 密钥或代理，并确认 `known_hosts` 中的主机密钥。不要为了继续操作而接受已变化的密钥。
 
@@ -12,11 +16,11 @@
 
 启用检查只读取控制器的就绪状态，不拍照、不启动 PWM 驱动，也不移动云台。在有人监督的这一步之前，树莓派可以关机。
 
-把三个源码文件放入树莓派上已有的 `$HOME/.odessy-raspfan-servo-v1/` 目录。示例使用 OpenSSH，SSH 用户为 `JFan`，主机为 `RaspFan`，端口为 `22`。在 Windows 的源码仓库根目录运行，按设备实际配置修改 `$pi` 和 `$port`。先通过独立渠道确认主机密钥；如果 SSH 拒绝连接就停止。若远端目录不存在，先以该 SSH 用户创建目录。保留原有的校准和舵机数据库。
+把三个源码文件放入树莓派上已有的 `$HOME/.odessy-raspfan-servo-v1/` 目录。在 Windows 的源码仓库根目录运行以下 OpenSSH 命令。按 `用户@主机` 格式输入 SSH 地址，并输入树莓派配置的端口。先通过独立渠道确认主机密钥；如果 SSH 拒绝连接就停止。若远端目录不存在，先以该 SSH 用户创建目录。保留原有的校准和舵机数据库。
 
 ```powershell
-$pi = 'JFan@RaspFan'
-$port = 22
+$pi = Read-Host 'SSH 地址（用户@主机）'
+$port = [int](Read-Host 'SSH 端口')
 scp -P $port -o StrictHostKeyChecking=yes src/odessy/devices/raspfan_controller.py "${pi}:.odessy-raspfan-servo-v1/controller.py"
 scp -P $port -o StrictHostKeyChecking=yes src/odessy/devices/servo_plan.py src/odessy/devices/servo_controller.py "${pi}:.odessy-raspfan-servo-v1/"
 ```
@@ -38,6 +42,10 @@ scp -P $port -o StrictHostKeyChecking=yes src/odessy/devices/servo_plan.py src/o
 4. 要验证拒绝，发出请求后选择 **Reject**。若结果是 **Unconfirmed**，到设备旁确认，Odessy 不会重试或切换设备。选择 **Disable camera and mount** 撤销硬件访问；这不会授予或更改远程命令权限。启用状态和名称仅在当前服务会话有效，已保存的结果仍保留在聊天中。
 
 选择支持图像的模型后，在同一个 Custom 聊天中问 **“那张照片里有什么？”**。Odessy 会使用符合请求的最新已保存照片。如果模型在云端运行，服务提供商会收到这张照片来处理该请求。
+
+## 录制前试跑
+
+在同一个 Custom 聊天中，用唤醒词先请求拍照，再请求云台小幅移动一次。分别点击 **Allow once**。确认照片确实来自摄像头，云台实际移动过；如果开启了语音输出，也要确认听到了结果。从 **Recent** 重新打开聊天，确认两项结果仍然可见。如果演示要展示第二台 SSH 电脑，请在发出第一个请求前连接它，然后确认两台设备始终都列在 **Devices** 中。
 
 ## 不连接树莓派验证
 
