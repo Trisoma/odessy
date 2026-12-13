@@ -58,6 +58,7 @@ func TestBinaryBootstrapSmokeWithFakeChild(t *testing.T) {
 	token := "smoketoken0123456789abcdef0123456789"
 
 	stateDir := t.TempDir()
+	sshID := "host_" + strings.Repeat("b", 64)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, monitor)
@@ -85,6 +86,12 @@ func TestBinaryBootstrapSmokeWithFakeChild(t *testing.T) {
 		Token:         token,
 		StateDir:      stateDir,
 		LinkBinary:    worker,
+		SSHTargets: []protocol.SSHConfig{{
+			Hostname: "192.0.2.10", User: "tester", Port: 2222, HostKey: fixtureKey(),
+			Binary: filepath.Join(stateDir, "unused-ssh"), Alias: "fixture-jetson", HostID: sshID,
+			DisplayName: "Fixture Jetson", FingerprintSHA256: fixtureFingerprint(),
+			Generation: "ssh:SHA256:fixture", Monitoring: false,
+		}},
 		Settings: protocol.Settings{
 			MonitoredHostIDs: []string{hostID},
 			IncludeLocal:     true,
@@ -145,6 +152,11 @@ func TestBinaryBootstrapSmokeWithFakeChild(t *testing.T) {
 	}
 	if resp, _ := do(http.MethodGet, "/internal/v1/monitoring", "wrong-token", ""); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("wrong token must fail, got %d", resp.StatusCode)
+	}
+	if resp, data := do(http.MethodGet, "/internal/v1/hosts/"+sshID, token, ""); resp.StatusCode != http.StatusOK {
+		_ = stdin.Close()
+		<-exited
+		t.Fatalf("ready must include the SSH target, got %d %s", resp.StatusCode, data)
 	}
 	if resp, data := do(http.MethodGet, "/internal/v1/hosts/"+hostID, token, ""); resp.StatusCode != http.StatusOK {
 		_ = stdin.Close()
