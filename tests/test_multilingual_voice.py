@@ -4,13 +4,14 @@ import wave
 import pytest
 
 from odessy.voice.language import language_instruction, language_scope, resolve_language
-from odessy.voice.stt import SpokenTranscript, WhisperCppSTT
+from odessy.voice.stt import SpokenTranscript, STTResult, WhisperCppSTT
 
 
 @pytest.mark.parametrize(('language', 'text', 'name'), [
     ('en', 'Turn on the office fan.', 'English'),
     ('zh', '请打开办公室的风扇。', 'Mandarin Chinese'),
     ('es', 'Enciende el ventilador de la oficina.', 'Spanish'),
+    ('fr', 'Bonjour', None),
 ])
 def test_whisper_metadata_routes_unmodified_input(tmp_path, language, text, name):
     path = tmp_path / 'captured.wav'
@@ -33,14 +34,52 @@ def test_whisper_metadata_routes_unmodified_input(tmp_path, language, text, name
     routed = resolve_language(transcript)
     assert routed.code == language and routed.confident
     with language_scope(routed):
-        assert f'Reply in {name}' in language_instruction()
-        assert 'unless the user explicitly requests another language' in language_instruction()
+        if name:
+            assert f'Reply in {name}' in language_instruction()
+            assert 'unless the user explicitly requests another language' in language_instruction()
+        else:
+            assert 'language of the current user message' in language_instruction()
     assert language_instruction() == ''
+
+
+@pytest.mark.parametrize('text', [
+    'Bonjour', 'Guten Tag', 'Wie geht es dir?', 'Es-tu prêt ?', 'O que posso fazer para ajudar?',
+    'Привет', 'مرحبًا', 'नमस्ते',
+])
+def test_unknown_typed_language_does_not_force_the_last_language(text):
+    turn = resolve_language(text, previous='en')
+    assert (turn.code, turn.confident) == ('und', False)
+    with language_scope(turn):
+        assert 'language of the current user message' in language_instruction()
+
+
+@pytest.mark.parametrize(('text', 'code'), [('Hi', 'en'), ('Hola', 'es'), ('你好', 'zh')])
+def test_short_typed_greeting_can_switch_languages(text, code):
+    assert resolve_language(text, previous='ja').code == code
+
+
+@pytest.mark.parametrize(('text', 'code'), [('你好', 'zh'), ('Hola', 'es'), ('Bonjour', 'fr')])
+def test_short_spoken_language_switch_does_not_inherit_english(text, code):
+    transcript = SpokenTranscript(STTResult(text, 'ok', language=code, language_confidence=0.97))
+    routed = resolve_language(transcript, previous='en')
+    assert (routed.code, routed.confident) == (code, True)
+
+
+def test_low_confidence_speech_uses_the_transcript_before_chat_history():
+    transcript = SpokenTranscript(STTResult('你好', 'ok', language='en', language_confidence=0.3))
+    assert resolve_language(transcript, previous='en').code == 'zh'
+
+
+def test_japanese_text_with_kanji_does_not_force_chinese():
+    with language_scope(resolve_language('今日は何をしますか？', previous='zh')):
+        assert 'Reply in Japanese' in language_instruction()
 
 
 def test_ambiguous_input_inherits_only_the_last_confident_language():
     assert resolve_language('Ok', 'es').code == 'es'
     assert not resolve_language('Ok', 'es').confident
+    with language_scope(resolve_language('Ok', 'es')):
+        assert 'Reply in Spanish' in language_instruction()
     assert resolve_language('请打开风扇', 'es').code == 'zh'
     assert resolve_language('¿Puedes apagar el ventilador?', 'zh').code == 'es'
     assert resolve_language('Please turn off the fan', 'es').code == 'en'
@@ -73,6 +112,18 @@ def test_reply_voice_stays_fixed_across_phrases():
     route = ReplyVoice(fallback='en', requested='es')
     assert route.language_for('Sí.') == 'es'
     assert route.language_for('That text is in English.') == 'es'
+
+
+def test_reply_voice_does_not_read_french_with_an_english_voice(tmp_path):
+    from odessy.voice.language import ReplyVoice
+    from odessy.voice.piper import MultilingualPiperTTS
+
+    route = ReplyVoice(fallback='fr')
+    piper = MultilingualPiperTTS('piper', 'english-model.onnx', voices={'en': 'english-model.onnx'})
+    language = route.language_for('Bonjour !')
+    assert language == 'fr'
+    result = piper.synthesize_language('Bonjour !', tmp_path / 'reply.wav', language)
+    assert result.voice_unavailable
 
 
 def test_desktop_multilingual_round_trip(tmp_path, monkeypatch):

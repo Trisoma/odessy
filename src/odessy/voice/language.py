@@ -8,8 +8,11 @@ import re
 
 from .stt import SpokenTranscript
 
-LANGUAGES = {'en': 'English', 'zh': 'Mandarin Chinese', 'es': 'Spanish'}
+LANGUAGES = {'en': 'English', 'zh': 'Mandarin Chinese', 'es': 'Spanish',
+             'ja': 'Japanese', 'ko': 'Korean'}
 _HAN = re.compile(r'[\u3400-\u9fff\uf900-\ufaff]')
+_KANA = re.compile(r'[\u3041-\u3096\u30a1-\u30fa\uff66-\uff9d]')
+_HANGUL = re.compile(r'[\u1100-\u11ff\u3131-\u318e\uac00-\ud7a3]')
 _WORD = re.compile(r"[^\W\d_]+(?:[’'][^\W\d_]+)?")
 _ES = frozenset('hola gracias buenos buenas días tardes noches por favor dónde cómo cuál '
                 'cuál es son qué quien quién cuando cuándo para con las los una unos unas del '
@@ -18,32 +21,50 @@ _ES = frozenset('hola gracias buenos buenas días tardes noches por favor dónde
                 'listo listo está están estoy soy hemos hemos puedo hacer eso bien sabes '
                 'funciona funciona buscar abre abre cierra podemos hacemos vamos archivo '
                 'permiso permisos computadora dispositivo ahora otra vez adelante correcto'.split())
-_EN = frozenset("hello thanks good morning evening please where how which what who when can "
+_EN = frozenset("hi hello goodbye bye thanks good morning evening please where how which what who when can "
                 "could would should this that these those and with from for the is are was "
                 "were you your my our have has had i i'm we do does need want find check "
                 "tell show answer reply speak explain english done ready turn start stop "
-                "open close look give make just works file permissions device now again".split())
+                "open close look give make just works file permissions device now again take there".split())
+_SHORT_ES = frozenset('hola gracias adiós enciende apaga abre cierra revisa muestra dime habla responde'.split())
+_SHORT_EN = frozenset('hi hello thanks goodbye bye'.split())
 _AMBIGUOUS = frozenset({'ok', 'okay', 'yes', 'no', 'sí', 'si', 'vale', '好', '好的', '是', '嗯', '行', '可以'})
 
 
-def detect_text(text: str) -> str | None:
+def _prose(text: str) -> str:
     # Code, commands and URLs can contain a different language from the prose.
     prose = re.sub(r'```[\s\S]*?```|`[^`]*`|https?://\S+', ' ', text)
-    prose = prose.strip().casefold().strip('.,!?;:。！？ ¿¡')
-    if prose in _AMBIGUOUS:
+    return prose.strip().casefold()
+
+
+def _is_ambiguous(prose: str) -> bool:
+    return prose.strip('.,!?;:。！？ ¿¡') in _AMBIGUOUS
+
+
+def detect_text(text: str) -> str | None:
+    prose = _prose(text)
+    if _is_ambiguous(prose):
         return None
+    if _KANA.search(prose):
+        return 'ja'
+    if _HANGUL.search(prose):
+        return 'ko'
     if len(_HAN.findall(prose)) >= 2:
         return 'zh'
     words = {word.replace('’', "'") for word in _WORD.findall(prose)}
+    if len(words) == 1:
+        if words & _SHORT_ES:
+            return 'es'
+        if words & _SHORT_EN:
+            return 'en'
     en, es = len(words & _EN), len(words & _ES)
-    es += 2 * bool(re.search('[¿¡ñ]', prose))
-    if es > en:
+    if es and re.search('[¿¡ñ]', prose):
+        es += 2
+    # Shared words such as German "es" are not enough to force a reply language.
+    if es >= 2 and es > en:
         return 'es'
-    if en > es:
+    if en >= 2 and en > es:
         return 'en'
-    # Spanish morphology is useful for short imperative/device turns.
-    if re.search(r'\b(enciende|apaga|abre|cierra|revisa|muestra|dime|habla|responde)\b', prose):
-        return 'es'
     return None
 
 
@@ -54,16 +75,14 @@ class TurnLanguage:
 
 
 def resolve_language(text: str, previous: str | None = None) -> TurnLanguage:
+    prose = _prose(text)
+    if not any(ch.isalpha() for ch in prose) or _is_ambiguous(prose):
+        return TurnLanguage(previous or 'und', False)
     if isinstance(text, SpokenTranscript):
-        stripped = text.strip().casefold().strip('.,!?;:。！？ ¿¡')
-        short = len(_HAN.findall(stripped)) < 3 and len(_WORD.findall(stripped)) < 2
-        if (text.language in LANGUAGES and (text.language_confidence or 0) >= 0.65
-                and (not short or previous is None) and stripped not in _AMBIGUOUS):
+        if text.language and (text.language_confidence or 0) >= 0.65:
             return TurnLanguage(text.language, True)
-        if previous is not None:
-            return TurnLanguage(previous, False)
     detected = detect_text(text)
-    return TurnLanguage(detected or previous or 'en', detected is not None)
+    return TurnLanguage(detected or 'und', detected is not None)
 
 
 _current = ContextVar('odessy_turn_language', default=None)
@@ -86,8 +105,15 @@ def language_instruction() -> str:
     language = current_turn_language()
     if language is None:
         return ''
-    return (f'\nReply in {LANGUAGES[language.code]} unless the user explicitly requests another language. '
-            'This applies only to your reply. Do not translate tool names, arguments, '
+    name = LANGUAGES.get(language.code)
+    if name:
+        rule = (f'Reply in {name} unless the user explicitly requests another language. '
+                'If the current user message is clearly in a different language, follow that message rather than earlier turns.')
+    else:
+        rule = ('Reply in the language of the current user message, not the language of earlier turns. '
+                'If the current message has no clear language, continue in the conversation language. '
+                'Follow any explicit request to reply in a different language.')
+    return (f'\n{rule} This applies only to your reply. Do not translate tool names, arguments, '
             'device names, approval text, or tool results.\n')
 
 

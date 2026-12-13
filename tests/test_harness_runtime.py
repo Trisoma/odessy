@@ -1071,3 +1071,37 @@ def test_a_harness_session_runs_its_turn_through_the_engine(monkeypatch, tmp_pat
     assert [kind for kind in types if kind == "selection"]
     assert snapshot["history"][-1]["assistant"] == "Hello there"
     assert snapshot["events"][1]["data"]["engine"] == "harness"
+
+
+def test_harness_session_sends_current_turn_language_and_original_text(monkeypatch, tmp_path, fake):
+    config = make_config(tmp_path, fake)
+    monkeypatch.setitem(selection_module._BACKENDS, "harness",
+                        lambda session: HarnessRuntime(session, config=config))
+    session = controller(runtime_selection="harness",
+                         profiles={"local": {"adapter": "cloud", "provider": "deepseek",
+                                              "model": "mock-model"}})
+    prompts = []
+    call = HarnessProcess.call
+
+    def capture(self, method, params, **kwargs):
+        if method == "session/prompt":
+            # ACP joins adjacent text blocks without adding whitespace.
+            prompts.append("".join(block["text"] for block in params["prompt"]))
+        return call(self, method, params, **kwargs)
+
+    monkeypatch.setattr(HarnessProcess, "call", capture)
+
+    async def flow():
+        try:
+            for text in ("Hello there", "你好", "Guten Tag"):
+                await session.run_turn(text)
+        finally:
+            await session.close()
+
+    run(flow())
+    assert prompts[0].startswith("Reply in English")
+    assert prompts[1].startswith("Reply in Mandarin Chinese")
+    assert "\n\n你好" in prompts[1] and prompts[1].endswith("你好")
+    assert "language of the current user message" in prompts[2]
+    assert "Reply in Mandarin Chinese" not in prompts[2]
+    assert prompts[2].endswith("\n\nGuten Tag")

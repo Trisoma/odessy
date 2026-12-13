@@ -201,7 +201,7 @@ class MultilingualPiperTTS(PiperTTS):
         from .language import LANGUAGES
         model = self._voices.get(language)
         if not model or not Path(model).expanduser().is_file() or not Path(str(model) + '.json').expanduser().is_file():
-            label = LANGUAGES.get(language, language)
+            label = LANGUAGES.get(language, language) if language != 'und' else 'the reply language'
             return TTSResult(Path(output_path), 'failed',
                              f'Piper voice unavailable for {label}. The text answer is still available.',
                              voice_unavailable=True)

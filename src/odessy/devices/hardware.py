@@ -231,6 +231,8 @@ _SPOKEN_OUTCOMES = {
 
 
 def spoken_job_outcome(result, *, language='en'):
+    # Keep authoritative outcomes even when no reviewed translation is available.
+    translations = _SPOKEN_OUTCOMES.get(language, _SPOKEN_OUTCOMES['en'])
     messages = []
     for observation in getattr(result, 'tool_observations', ()):
         operation = observation.request.name
@@ -249,7 +251,7 @@ def spoken_job_outcome(result, *, language='en'):
             key = 'movement'
         else:
             key = 'status'
-        messages.append(_SPOKEN_OUTCOMES[language][key].format(alias=alias))
+        messages.append(translations[key].format(alias=alias))
     return ' '.join(messages) or None
 
 

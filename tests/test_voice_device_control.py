@@ -527,3 +527,16 @@ def test_motion_readiness_updates_after_recheck(tmp_path, monkeypatch):
             fleet.close()
 
     asyncio.run(scenario())
+
+
+def test_spoken_device_result_without_translation_does_not_fail():
+    from types import SimpleNamespace
+    from odessy.devices.hardware import spoken_job_outcome
+    from odessy.runtime.types import ToolObservation
+
+    observation = ToolObservation(
+        ToolRequest('device.image', {'alias': 'Desk Camera'}),
+        {'generation': 1, 'id': 'job-1', 'alias': 'Desk Camera', 'state': 'completed'},
+    )
+    result = SimpleNamespace(tool_observations=[observation])
+    assert spoken_job_outcome(result, language='ja') == 'Desk Camera took a photo. You can see it in chat.'

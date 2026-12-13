@@ -193,6 +193,9 @@ class DesktopSession extends ChangeNotifier {
         if (event.type == 'selection') {
           route = '${event.data['profile']} · ${event.data['reason'] ?? ''}';
         }
+        if (event.type == 'transcript' && event.data['role'] == 'user') {
+          error = '';
+        }
         if (event.type == 'stopped') {
           status = 'Stopped · completed actions remain completed';
         }
@@ -205,12 +208,9 @@ class DesktopSession extends ChangeNotifier {
               ? 'The turn failed without an error detail.'
               : text.substring(0, text.length > 600 ? 600 : text.length);
           status = 'Failed';
-        }
-        await refresh(epoch: epoch);
-        if (event.type == 'error' && epoch == _epoch && !_disposed) {
-          status = 'Failed';
           _notify();
         }
+        await refresh(epoch: epoch);
       },
       onError: (Object e) => _disconnected(epoch, e),
       onDone: () => _disconnected(epoch, StateError('Closed')),

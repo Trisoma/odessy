@@ -1254,9 +1254,9 @@ class HarnessRuntime:
             try:
                 from odessy.voice.language import language_instruction
                 guidance = language_instruction().strip()
-                prompt = [{"type": "text", "text": text}]
-                if guidance:
-                    prompt.insert(0, {"type": "text", "text": guidance})
+                # ACP concatenates adjacent text blocks without adding a separator.
+                prompt_text = f"{guidance}\n\n{text}" if guidance else text
+                prompt = [{"type": "text", "text": prompt_text}]
                 reply = process.call("session/prompt", {
                     "sessionId": self._acp_session,
                     "prompt": prompt,

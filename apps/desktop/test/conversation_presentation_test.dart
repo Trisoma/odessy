@@ -833,11 +833,22 @@ void main() {
   testWidgets(
       'failed send retains the draft and pending sends disable duplicates',
       (tester) async {
-    final api = ConversationFixtureApi()..failSend = true;
+    final api = ConversationFixtureApi()
+      ..failSend = true
+      ..messages = List.generate(
+          35, (i) => ChatMessage('assistant', 'Earlier message $i'));
     final c = DesktopSession(api);
     addTearDown(c.dispose);
     await c.start();
     await mountConversation(tester, c);
+    final transcript = find.byKey(const Key('conversation-transcript'));
+    final position = tester
+        .state<ScrollableState>(find
+            .descendant(of: transcript, matching: find.byType(Scrollable))
+            .first)
+        .position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pumpAndSettle();
     final composer = find.byKey(const Key('composer'));
     await tester.enterText(composer, 'Keep this draft');
     await tester.pump();
@@ -845,7 +856,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(
         tester.widget<TextField>(composer).controller!.text, 'Keep this draft');
-    expect(find.text('Session needs attention'), findsOneWidget);
+    final notice = find.text('Session needs attention');
+    expect(notice.hitTestable(), findsOneWidget);
+    expect(tester.getRect(notice).top,
+        greaterThanOrEqualTo(tester.getRect(transcript).bottom));
     api.failSend = false;
     api.sendGate = Completer<void>();
     await tester.tap(find.byTooltip('Send message'));
