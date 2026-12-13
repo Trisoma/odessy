@@ -1,8 +1,8 @@
 """Private local history of provider-reported usage; never stores prompt content."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import sqlite3
@@ -35,25 +35,28 @@ class UsageHistory:
             except FileExistsError:
                 pass
         db = sqlite3.connect(self.path, timeout=5)
-        db.row_factory = sqlite3.Row
-        if os.name != 'nt':
-            os.chmod(self.path, 0o600)
-        if not self._ready:
-            with self._lock:
-                if not self._ready:
-                    version = db.execute('PRAGMA user_version').fetchone()[0]
-                    if version not in (0, 1):
-                        db.close()
-                        raise RuntimeError('Unsupported usage database version')
-                    db.execute('''CREATE TABLE IF NOT EXISTS usage_requests (
-                        id INTEGER PRIMARY KEY, recorded_at TEXT NOT NULL,
-                        provider TEXT, model TEXT, participant TEXT,
-                        prompt INTEGER, cached INTEGER, completion INTEGER,
-                        cost REAL, currency TEXT)''')
-                    db.execute('CREATE INDEX IF NOT EXISTS usage_time ON usage_requests(recorded_at DESC, id DESC)')
-                    db.execute('PRAGMA user_version = 1')
-                    db.commit()
-                    self._ready = True
+        try:
+            db.row_factory = sqlite3.Row
+            if os.name != 'nt':
+                os.chmod(self.path, 0o600)
+            if not self._ready:
+                with self._lock:
+                    if not self._ready:
+                        version = db.execute('PRAGMA user_version').fetchone()[0]
+                        if version not in (0, 1):
+                            raise RuntimeError('Unsupported usage database version')
+                        db.execute('''CREATE TABLE IF NOT EXISTS usage_requests (
+                            id INTEGER PRIMARY KEY, recorded_at TEXT NOT NULL,
+                            provider TEXT, model TEXT, participant TEXT,
+                            prompt INTEGER, cached INTEGER, completion INTEGER,
+                            cost REAL, currency TEXT)''')
+                        db.execute('CREATE INDEX IF NOT EXISTS usage_time ON usage_requests(recorded_at DESC, id DESC)')
+                        db.execute('PRAGMA user_version = 1')
+                        db.commit()
+                        self._ready = True
+        except BaseException:
+            db.close()
+            raise
         return db
 
     def record(self, *, provider, model, participant, prompt, cached, completion,
@@ -66,9 +69,11 @@ class UsageHistory:
                 VALUES (?,?,?,?,?,?,?,?,?)''', values)
 
     def query(self, *, days=30, provider=None, model=None, limit=50, offset=0):
-        if days not in (0, 7, 30, 90):
+        if isinstance(days, bool) or not isinstance(days, int) or days not in (0, 7, 30, 90):
             raise ValueError('Unsupported range')
-        if not 1 <= limit <= 100 or not 0 <= offset <= 100000:
+        if (isinstance(limit, bool) or not isinstance(limit, int)
+                or isinstance(offset, bool) or not isinstance(offset, int)
+                or not 1 <= limit <= 100 or not 0 <= offset <= 100000):
             raise ValueError('Invalid pagination')
         conditions, args = [], []
         if days:
