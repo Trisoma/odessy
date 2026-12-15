@@ -19,13 +19,9 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 import uuid
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from odessy.runtime.hook_rules import TurnState
-
-if TYPE_CHECKING:  # pragma: no cover - typing only
-    from odessy.runtime.hooks import HookVerdict
-    from odessy.runtime.types import ToolRequest
 
 
 @dataclass

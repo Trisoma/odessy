@@ -14,9 +14,10 @@ decision duck-style, so it can be tested without a policy engine.
 """
 from __future__ import annotations
 
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
-from odessy.tools.catalog import PROCESS_TOOLS, READ_ONLY_TOOLS
+from odessy.tools.catalog import PROCESS_TOOLS
 
 #: Tools whose effect can change workspace files or the outside world.
 #: External/MCP names are handled separately because they are user-configured.
@@ -41,9 +42,7 @@ def _is_external(name: str) -> bool:
     external and therefore potentially side-effecting.
     """
     from odessy.tools.catalog import BUILTIN_TOOLS
-    if name in BUILTIN_TOOLS:
-        return False
-    return True
+    return name not in BUILTIN_TOOLS
 
 
 def is_critical(name: Any, arguments: Any, decision: Any = None, *,
