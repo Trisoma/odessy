@@ -130,7 +130,7 @@ def read_records(path: Path, limit: int) -> list[dict[str, Any]]:
     """The last ``limit`` records in ``path``; lines that are not JSON objects are skipped."""
 
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except FileNotFoundError:
         return []
     records: list[dict[str, Any]] = []
@@ -151,8 +151,10 @@ def format_record(record: Mapping[str, Any]) -> str:
     if record.get("event") == "failover":
         where = "local" if record.get("to_local") else "cloud"
         return f"{time}  failover {record.get('from')} -> {record.get('to')} ({where}; {record.get('error_type')})"
-    sent = record.get("sent") or {}
-    tokens = record.get("tokens") or {}
+    raw_sent = record.get("sent")
+    sent = raw_sent if isinstance(raw_sent, Mapping) else {}
+    raw_tokens = record.get("tokens")
+    tokens = raw_tokens if isinstance(raw_tokens, Mapping) else {}
     parts = [
         f"{time}  {record.get('provider')}/{record.get('model')} @ {record.get('host')}",
         f"{record.get('outcome')}",
