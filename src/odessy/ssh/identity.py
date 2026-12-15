@@ -166,9 +166,14 @@ def read_identity(host: SshHost, *, ssh_keygen: str = "ssh-keygen",
     # Capture the actual trusted public key, not an unauthenticated keyscan.
     for path in files:
         for name in candidates:
-            completed = subprocess.run([ssh_keygen, '-F', name, '-f', path],
-                stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                encoding='utf-8', errors='replace', timeout=timeout, check=False)
+            try:
+                completed = subprocess.run([ssh_keygen, '-F', name, '-f', path],
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                    encoding='utf-8', errors='replace', timeout=timeout, check=False)
+            except (OSError, subprocess.SubprocessError) as error:
+                raise SshError("SSH_NOT_AVAILABLE", f"cannot run ssh-keygen: {error}") from error
+            if completed.returncode != 0:
+                continue
             for line in completed.stdout.splitlines():
                 parts = line.split()
                 if parts and parts[0] == '@revoked':
