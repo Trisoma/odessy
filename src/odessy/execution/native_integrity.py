@@ -27,6 +27,22 @@ from pathlib import Path
 __all__ = ["verify_sha256_file", "verify_receipt_hashes", "locked_package_version", "verify_package_version"]
 
 
+def _resolve_within(base: Path, rel: str) -> Path | None:
+    if not isinstance(rel, str) or not rel.strip():
+        return None
+    try:
+        candidate = Path(rel)
+        if candidate.is_absolute():
+            return None
+        base_resolved = base.resolve()
+        resolved = (base_resolved / candidate).resolve()
+    except (OSError, ValueError):
+        return None
+    if not resolved.is_relative_to(base_resolved):
+        return None
+    return resolved
+
+
 def verify_sha256_file(path: Path, expected: str) -> bool:
     """Return whether ``path`` exists, is a regular file and hashes to ``expected``.
 
@@ -63,7 +79,8 @@ def verify_receipt_hashes(entries, base: Path) -> tuple[bool, tuple[str, ...]]:
         if not isinstance(rel, str) or not isinstance(digest, str):
             failures.append(str(rel or "<malformed entry>"))
             continue
-        if not verify_sha256_file(base / rel, digest):
+        target = _resolve_within(base, rel)
+        if target is None or not verify_sha256_file(target, digest):
             failures.append(rel)
     # An empty receipt verifies nothing: report it as unusable rather than a
     # vacuous success, so a packaging mistake cannot look like a clean check.
@@ -78,8 +95,11 @@ def locked_package_version(node_modules_dir: Path, package: str) -> str | None:
     Returns ``None`` when the package or its manifest is missing/unreadable.
     Callers compare this with the version pinned in the lockfile.
     """
+    package_dir = _resolve_within(node_modules_dir, package)
+    if package_dir is None:
+        return None
     try:
-        manifest = json.loads((node_modules_dir / package / "package.json").read_text("utf-8"))
+        manifest = json.loads((package_dir / "package.json").read_text("utf-8"))
     except (OSError, ValueError, TypeError):
         return None
     version = manifest.get("version") if isinstance(manifest, dict) else None
