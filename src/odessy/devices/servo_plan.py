@@ -59,11 +59,12 @@ def validate_config(config):
     if (type(config["step_seconds"]) not in (int, float) or not .05 <= config["step_seconds"] <= .5
             or type(config["max_duration"]) not in (int, float) or not .1 <= config["max_duration"] <= 20):
         raise ValueError("Invalid movement duration limits")
-    if set(config["axes"]) != {"pan", "tilt"}:
+    if not isinstance(config["axes"], dict) or set(config["axes"]) != {"pan", "tilt"}:
         raise ValueError("Both axes must be calibrated")
     for axis, pin, directions in (("pan", 17, ("left", "right")), ("tilt", 22, ("up", "down"))):
         item = config["axes"][axis]
-        if (set(item) != {"pin", "minimum", "maximum", "step_us", "positive_direction"}
+        if (not isinstance(item, dict)
+                or set(item) != {"pin", "minimum", "maximum", "step_us", "positive_direction"}
                 or any(type(item[k]) is not int for k in ("pin", "minimum", "maximum", "step_us"))
                 or item["pin"] != pin or not 500 <= item["minimum"] < item["maximum"] <= 2500
                 or not 1 <= item["step_us"] <= 50 or item["positive_direction"] not in directions):
