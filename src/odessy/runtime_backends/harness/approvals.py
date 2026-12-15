@@ -256,6 +256,7 @@ class HarnessApprovalBridge:
                 self._session_id = str(session_id)
             self._calls = {}
             self._decided = set()
+            self._live = {}
             return self._turn
 
     def end_turn(self) -> None:
@@ -313,9 +314,18 @@ class HarnessApprovalBridge:
         """Validate one permission request and bind it to the operation on screen."""
         if not isinstance(params, Mapping):
             raise ApprovalBindError("the request params were not an object")
+        try:
+            hash(request_id)
+        except TypeError:
+            raise ApprovalBindError("the request carried an unhashable id") from None
         with self._lock:
+            if self._shutdown.is_set() or self._is_closed():
+                raise ApprovalBindError("the approval bridge is closed")
             if self._turn is None:
                 raise ApprovalBindError("no turn is running")
+            if request_id in self._live:
+                self.stats.duplicate += 1
+                raise ApprovalBindError("a request with this id is already pending")
             session_id = params.get("sessionId")
             if not isinstance(session_id, str) or not session_id:
                 raise ApprovalBindError("the request named no session")
@@ -415,9 +425,19 @@ class HarnessApprovalBridge:
             target=target, stop_epoch=int(self._epoch() or 0),
         )
         with self._lock:
-            # A Stop may have landed between the checks above and here.
+            # A Stop, close, or concurrent bind may have landed between the checks above and here.
+            if self._shutdown.is_set() or self._is_closed():
+                raise ApprovalBindError("the approval bridge is closed")
             if int(self._epoch() or 0) != bound.stop_epoch or self._turn != turn:
                 raise ApprovalBindError("the turn changed while the request was bound")
+            current = self._calls.get(call_id)
+            if (current is None or current.status in ("completed", "failed")
+                    or current.binding() != record.binding()):
+                raise ApprovalBindError("the tool call changed while the request was bound")
+            if (call_id in self._decided or request_id in self._live
+                    or any(item.record.tool_call_id == call_id for item in self._live.values())):
+                self.stats.duplicate += 1
+                raise ApprovalBindError("a decision for this tool call is already pending")
             self._live[request_id] = bound
             self.stats.bound += 1
         return bound
@@ -519,8 +539,11 @@ class HarnessApprovalBridge:
         allow is downgraded to ``cancelled`` unless the operation is *still* current at the
         instant of the write. A reject or cancel is never upgraded.
         """
-        outcome = ((response.get("result") or {}).get("outcome") or {})
-        if outcome.get("optionId") != bound.allow_option:
+        if not isinstance(response, Mapping):
+            return response
+        result = response.get("result")
+        outcome = result.get("outcome") if isinstance(result, Mapping) else None
+        if not isinstance(outcome, Mapping) or outcome.get("optionId") != bound.allow_option:
             return response
         if self._operation_current(bound, require_live=False):
             return response
