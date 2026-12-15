@@ -193,10 +193,14 @@ class HarnessQuestionBridge:
 
     def end_turn(self) -> None:
         """No new question can bind to a turn that ended; pending ones are cancelled."""
+        with self._lock:
+            self._turn = None
         self.cancel_all("turn ended")
 
     def close(self) -> None:
-        self._closed = True
+        with self._lock:
+            self._closed = True
+            self._turn = None
         self.cancel_all("session closed")
 
     @property
@@ -219,6 +223,11 @@ class HarnessQuestionBridge:
         except Exception:  # noqa: BLE001 - the pump thread must never die on an observer
             pass
 
+    def _drop_pending(self, record: PendingQuestion) -> None:
+        with self._lock:
+            if self._pending.get(record.request_id) is record:
+                self._pending.pop(record.request_id, None)
+
     def _observe(self, message: Mapping[str, Any]) -> None:
         if not isinstance(message, Mapping) or message.get("type") != "question":
             return
@@ -229,15 +238,19 @@ class HarnessQuestionBridge:
             return
         loop = self._loop()
         if loop is None or loop.is_closed() or self._closed:
+            self._drop_pending(record)
             self._refuse(record.request_id, "the session cannot ask a human")
             return
         try:
             loop.call_soon_threadsafe(self._start, record)
         except RuntimeError:
+            self._drop_pending(record)
             self._refuse(record.request_id, "the application loop is closed")
 
     def _validate(self, message: Mapping[str, Any]) -> PendingQuestion:
         with self._lock:
+            if self._closed:
+                raise QuestionFrameError("the session is closed")
             if self._turn is None:
                 raise QuestionFrameError("no turn is running")
             session_id = message.get("sessionId")
