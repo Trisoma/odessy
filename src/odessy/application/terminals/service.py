@@ -34,9 +34,14 @@ class LocalTerminalService:
         self.node, self.module_root, self.helper = map(Path, (node, module_root, helper))
         try:
             metadata = json.loads((self.module_root / 'node-pty/package.json').read_text('utf-8'))
-            if metadata.get('version') != '1.1.0' or not self.node.is_file() or not self.helper.is_file():
+            if (not isinstance(metadata, dict)
+                    or metadata.get('version') != '1.1.0'
+                    or not self.node.is_file()
+                    or not self.helper.is_file()):
                 raise ValueError('Unqualified PTY inputs')
             receipt = json.loads(self.helper.with_name('dependency-receipt.json').read_text('utf-8'))
+            if not isinstance(receipt, dict):
+                raise ValueError('Unqualified PTY receipt')
             if os.name == 'nt':
                 from odessy.execution.native_integrity import verify_receipt_hashes
                 ok, _ = verify_receipt_hashes(receipt['native_sha256'], self.module_root / 'node-pty')
@@ -93,25 +98,34 @@ class LocalTerminalService:
         try:
             while line := await row['process'].stdout.readline():
                 event = json.loads(line)
-                if event['event'] == 'output':
-                    row['buffer'] += event['text'].encode('utf-8')
+                if not isinstance(event, dict):
+                    raise ValueError('Malformed terminal event')
+                kind = event.get('event')
+                if kind == 'output':
+                    text = event.get('text')
+                    if not isinstance(text, str):
+                        raise ValueError('Malformed terminal output event')
+                    row['buffer'] += text.encode('utf-8')
                     if len(row['buffer']) > 200 * 1024:
                         excess = len(row['buffer']) - 200 * 1024
                         while excess < len(row['buffer']) and row['buffer'][excess] & 0xc0 == 0x80:
                             excess += 1
                         row['buffer'] = row['buffer'][excess:]
                         row['start'] += excess
-                elif event['event'] == 'ready':
-                    row['ready'].set_result(True)
-                elif event['event'] == 'exit':
-                    row['status'], row['exit_code'] = 'exited', event['code']
-                elif event.get('id') in row['pending']:
-                    future = row['pending'][event['id']]
-                    if not future.done():
-                        if event['event'] == 'error':
-                            future.set_exception(TerminalError(503, 'Native terminal operation failed'))
-                        else:
-                            future.set_result(True)
+                elif kind == 'ready':
+                    if not row['ready'].done():
+                        row['ready'].set_result(True)
+                elif kind == 'exit':
+                    row['status'], row['exit_code'] = 'exited', event.get('code')
+                else:
+                    event_id = event.get('id')
+                    if isinstance(event_id, str) and event_id in row['pending']:
+                        future = row['pending'][event_id]
+                        if not future.done():
+                            if kind == 'error':
+                                future.set_exception(TerminalError(503, 'Native terminal operation failed'))
+                            else:
+                                future.set_result(True)
         except (ValueError, OSError, asyncio.LimitOverrunError):
             row['status'] = 'unknown'
         finally:
