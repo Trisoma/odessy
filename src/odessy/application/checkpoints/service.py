@@ -204,8 +204,10 @@ class CheckpointService:
             data = json.loads(path.read_text('utf-8'))
         except (OSError, ValueError):
             raise CheckpointError(503, 'Checkpoint metadata is unreadable') from None
-        if (data.get('schema_version') != SCHEMA_VERSION
+        if (not isinstance(data, dict)
+                or data.get('schema_version') != SCHEMA_VERSION
                 or not isinstance(data.get('revision'), int)
+                or isinstance(data.get('revision'), bool)
                 or not isinstance(data.get('checkpoints'), list)):
             raise CheckpointError(503, 'Checkpoint metadata is invalid')
         return data
@@ -222,7 +224,9 @@ class CheckpointService:
                 refs = entry.get('hash_refs')
                 if isinstance(refs, dict):
                     for index in refs.values():
-                        if isinstance(index, int) and not isinstance(index, bool):
+                        if (isinstance(index, int)
+                                and not isinstance(index, bool)
+                                and 0 <= index < len(pool)):
                             referenced.add(index)
             if len(referenced) < len(pool):
                 remap = {old: new for new, old in enumerate(sorted(referenced))}
@@ -230,8 +234,10 @@ class CheckpointService:
                 for entry in data['checkpoints']:
                     refs = entry.get('hash_refs')
                     if isinstance(refs, dict):
-                        entry['hash_refs'] = {p: remap[i] for p, i in refs.items()
-                                              if i in remap}
+                        entry['hash_refs'] = {
+                            p: remap[i] for p, i in refs.items()
+                            if isinstance(i, int) and not isinstance(i, bool) and i in remap
+                        }
         payload = _canonical(data).encode('utf-8')
         if len(payload) > 2 * 1024 * 1024:
             raise CheckpointError(413, 'Checkpoint metadata exceeds its bound')
