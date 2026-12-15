@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Iterable
 from typing import Any, Callable, Mapping
 
 from odessy.authority.redaction import redact_text
@@ -11,12 +12,22 @@ _TERMINAL_STATUSES = frozenset({'completed', 'failed', 'cancelled', 'needs_atten
 MAX_MILESTONE_CHARS = 180
 
 
+def _normalize_changed_files(raw: Any) -> list[str]:
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        return [raw]
+    if isinstance(raw, (bytes, bytearray, Mapping)) or not isinstance(raw, Iterable):
+        return []
+    return [str(p) for p in raw]
+
+
 def summarize_job_event(event: Mapping[str, Any]) -> str:
     """Build a short, redacted, voice-friendly summary for a delegated job event."""
     participant = redact_text(str(event.get('participant') or 'agent')).strip() or 'agent'
     mode = redact_text(str(event.get('mode') or 'advice')).strip() or 'advice'
     status = str(event.get('status') or '').strip()
-    changed = [str(p) for p in (event.get('changed_files') or [])]
+    changed = _normalize_changed_files(event.get('changed_files'))
 
     if status in _START_STATUSES:
         return f'{participant} started {mode} task.'
@@ -65,9 +76,9 @@ class ProgressFold:
         status = str(event.get('status') or '').strip()
         if not job_id or not status or job_id in self._finished:
             return None
-        participant = str(event.get('participant') or 'agent')
+        participant = redact_text(str(event.get('participant') or 'agent')).strip() or 'agent'
         mode = str(event.get('mode') or 'advice')
-        changed_files = [str(p) for p in (event.get('changed_files') or [])]
+        changed_files = _normalize_changed_files(event.get('changed_files'))
 
         if status in _START_STATUSES:
             if job_id not in self._started:
