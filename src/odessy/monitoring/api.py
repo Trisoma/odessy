@@ -43,13 +43,15 @@ def register(app, monitor):
             ssh_host_id, ssh_alias = target.host_id, target.alias
             host['display_name'] = target.display_name
         trust = host.get('trust')
-        trust_state = trust if isinstance(trust, str) else (trust or {}).get('state')
+        trust_state = trust if isinstance(trust, str) else trust.get('state') if isinstance(trust, dict) else None
         if isinstance(trust, str):
             # The monitoring UI's vocabulary has no SSH trust state. The public
             # shape says unknown (not certificate-paired); the method says SSH.
             state = 'unknown' if trust == 'ssh' else trust
+            generation = host.get('generation')
+            local_revision = generation.split(':', 1)[0] or None if isinstance(generation, str) else None
             host['trust'] = {'state': state,
-                             'local_revision': host.get('generation', '').split(':', 1)[0] or None}
+                             'local_revision': local_revision}
         if isinstance(host.get('connectivity'), str):
             host['connectivity'] = {'state': host['connectivity'],
                                     'last_seen_at': host.get('last_seen_at'),
@@ -97,7 +99,8 @@ def register(app, monitor):
                 query['series'] = request.query_params.getlist('series')
             result = await monitor.request('GET', internal, query)
             if suffix == '/hosts':
-                result['hosts'] = [host_shape(host) for host in result.get('hosts', [])]
+                hosts = result.get('hosts')
+                result['hosts'] = [host_shape(host) for host in hosts] if isinstance(hosts, list) else []
             elif 'host' in result:
                 result['host'] = host_shape(result['host'])
             return JSONResponse(result, headers={'Cache-Control': 'no-store'})
@@ -125,10 +128,13 @@ def register(app, monitor):
                                      error.status if error.status in (403, 404) else 503)
             except (MonitorUnavailable, TimeoutError):
                 return await failure()
-            host = host_shape(result.get('host', {}))
-            connectivity = (host.get('connectivity') or {}).get('state', 'unknown')
+            raw_host = result.get('host') if isinstance(result, dict) else None
+            shaped_host = host_shape(raw_host if isinstance(raw_host, dict) else {})
+            host = shaped_host if isinstance(shaped_host, dict) else {}
+            connectivity_obj = host.get('connectivity') if isinstance(host.get('connectivity'), dict) else {}
+            connectivity = connectivity_obj.get('state', 'unknown')
             access = host.get('monitoring_access', 'disabled')
-            sample = host.get('sample') or {}
+            sample = host.get('sample') if isinstance(host.get('sample'), dict) else {}
             transport = bool(host.get('fingerprint_sha256')) and connectivity != 'unknown'
             capabilities = {
                 'transport': transport,
@@ -155,7 +161,7 @@ def register(app, monitor):
                         'connectivity': connectivity,
                         'monitoring_access': access,
                         'observed_at': sample.get('observed_at'),
-                        'latency_ms': (host.get('connectivity') or {}).get('latency_ms'),
+                        'latency_ms': connectivity_obj.get('latency_ms'),
                         'stale_groups': host.get('stale_groups') or [],
                         'error': None,
                     },
