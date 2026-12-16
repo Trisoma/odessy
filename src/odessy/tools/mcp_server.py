@@ -172,6 +172,7 @@ def build_odessy_mcp_server(
                         f"{', '.join(supplied)} cannot be supplied per call"
                     ),
                 )
+        verdict: Any = None
         if authorize is not None:
             verdict = authorize("terminal.run", {
                 "command": command, "cwd": cwd, "timeout": timeout,
@@ -223,6 +224,8 @@ def build_odessy_mcp_server(
                 hidden_paths=hidden_paths,
                 extra_writable=extra_writable,
                 limits=limits,
+                on_spawn=on_spawn,
+                before_spawn=dispatch_guard,
             )
         except (ProviderError, ValueError) as exc:
             # A refusal is RETURNED, not raised. Raising would let it cross the MCP
