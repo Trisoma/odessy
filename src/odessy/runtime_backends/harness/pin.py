@@ -106,6 +106,9 @@ def verify_version(
     that reports the right version but is not the reviewed artifact is refused rather
     than accepted as "unverified". Returns the identity recorded for diagnostics.
     """
+    if not command:
+        raise RuntimeUnavailable(engine, "no executable command was configured")
+
     argv = [*command, "--version"]
     try:
         completed = subprocess.run(
@@ -172,5 +175,5 @@ def verify_version(
         "command": list(command),
         "sha256": digest,
         "size": size,
-        "artifact": "pinned" if digest == PINNED_EXECUTABLE_SHA256 else "unverified",
+        "artifact": "pinned" if expected_sha256 is not None and digest == expected_sha256 else "unverified",
     }
