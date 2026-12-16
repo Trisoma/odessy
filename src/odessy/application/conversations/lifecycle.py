@@ -88,7 +88,7 @@ class ConversationRecorder:
 
     def public_event(self, event_type: str, data: Mapping[str, Any]) -> None:
         """Retain only already-public bounded metadata, never tool arguments/results."""
-        if self.turn_id is None:
+        if self.turn_id is None or not isinstance(data, Mapping):
             return
         if event_type == 'delta':
             self.delta(str(data.get('text') or '')[:16384])
@@ -150,10 +150,11 @@ class ConversationRecorder:
 
     def command_output(self, output: Mapping[str, Any]) -> dict[str, Any]:
         """Persist the existing public command projection, never raw observations."""
-        safe = {key: output.get(key) for key in
+        source = output if isinstance(output, Mapping) else {}
+        safe = {key: source.get(key) for key in
                 ('session_id', 'turn_id', 'call_id', 'tool_name', 'state', 'exit_code', 'truncated')}
         for key in ('stdout', 'stderr'):
-            raw = _public_text(output.get(key) or '').encode('utf-8')
+            raw = _public_text(source.get(key) or '').encode('utf-8')
             safe['truncated'] = bool(safe['truncated'] or len(raw) > 16384)
             safe[key] = raw[:16384].decode('utf-8', errors='ignore')
         identity = hashlib.sha256(str(safe['call_id']).encode()).hexdigest()
@@ -236,23 +237,27 @@ def settle_after_restart(store: ConversationStore, *, clock=utc_now,
         last_delta_at = -1
         last_stream_settlement = -1
         for index, event in enumerate(events):
+            payload = event.get('payload')
+            if not isinstance(payload, Mapping):
+                payload = {}
             if event['kind'] == 'assistant_delta':
-                partial.append(str(event['payload'].get('text') or ''))
+                partial.append(str(payload.get('text') or ''))
                 open_stream = True
                 last_delta_at = index
             elif event['kind'] == 'assistant' or event['kind'] == 'user':
                 partial.clear()
                 open_stream = False
             elif event['kind'] == 'tool_call':
-                call_id = event['payload'].get('call_id')
+                call_id = payload.get('call_id')
                 if isinstance(call_id, str):
                     open_tools[call_id] = event
             elif event['kind'] == 'tool_result':
-                open_tools.pop(str(event['payload'].get('call_id') or ''), None)
+                open_tools.pop(str(payload.get('call_id') or ''), None)
             elif event['kind'] == 'interrupted':
-                reported_tools.update(str(call) for call in
-                                      (event['payload'].get('tool_calls') or []))
-                if event['payload'].get('text'):
+                tool_calls = payload.get('tool_calls')
+                if isinstance(tool_calls, (list, tuple, set)):
+                    reported_tools.update(str(call) for call in tool_calls)
+                if isinstance(payload.get('text'), str):
                     last_stream_settlement = index
         open_tools = {call: event for call, event in open_tools.items()
                       if call not in reported_tools}
