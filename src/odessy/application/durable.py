@@ -34,6 +34,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -161,6 +162,7 @@ class SessionStore:
         self.projection_limit = projection_limit
         self.projection_bytes = projection_bytes
         self.turn_limit = turn_limit
+        self._lock = threading.RLock()
 
     # ------------------------------------------------------------------ paths
 
@@ -271,16 +273,17 @@ class SessionStore:
                 handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())
-            if path.exists():
-                # The previous record stays readable if the new one turns out to be wrong, and a
-                # migration (none is implemented here) would have something to fall back to.
-                # Copied, not moved: moving it first meant a crash between the two renames left
-                # *no* main record, so `load` reported the session missing and the listing hid it.
-                try:
-                    shutil.copyfile(path, self._backup_path(session))
-                except OSError:
-                    pass
-            os.replace(temporary, path)
+            with self._lock:
+                if path.exists():
+                    # The previous record stays readable if the new one turns out to be wrong, and a
+                    # migration (none is implemented here) would have something to fall back to.
+                    # Copied, not moved: moving it first meant a crash between the two renames left
+                    # *no* main record, so `load` reported the session missing and the listing hid it.
+                    try:
+                        shutil.copyfile(path, self._backup_path(session))
+                    except OSError:
+                        pass
+                _replace_file(temporary, path)
         except BaseException:
             try:
                 temporary.unlink(missing_ok=True)
@@ -350,6 +353,17 @@ class SessionStore:
 
 def _size(events: Iterable[Mapping[str, Any]]) -> int:
     return len(json.dumps(list(events), ensure_ascii=False))
+
+
+def _replace_file(src: Path, dst: Path) -> None:
+    for attempt in range(10):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == 9:
+                raise
+            time.sleep(0.005 * (attempt + 1))
 
 
 def _is_int(value: Any) -> bool:
