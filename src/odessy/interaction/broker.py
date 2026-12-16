@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import asyncio
-import math
-import os
 from collections import OrderedDict
 from copy import deepcopy
+import math
+import os
 import time
 import uuid
 
@@ -168,13 +168,16 @@ class InteractionBroker:
         if self._questions >= self.max_questions:
             return self._question_result(None, 'limit_reached', reason='Clarification limit reached')
         self._questions += 1
+        normalized_choices = [choice.strip() for choice in choices] if choices is not None else []
         details = {'question': question.strip(), 'prompt': question.strip(),
-                   'choices': choices or [], 'allow_free_text': allow_free_text, 'risk': 'low'}
+                   'choices': normalized_choices, 'allow_free_text': allow_free_text, 'risk': 'low'}
         if detail is not None:
             details['detail'] = detail
         if header is not None:
             details['header'] = header
-        result, _ = await self._request('question', details)
+        result, reason = await self._request('question', details)
+        if reason in ('closed', 'busy'):
+            self._questions -= 1
         return result
 
     async def request_approval(self, details, *, with_reason=False, audit=None):
