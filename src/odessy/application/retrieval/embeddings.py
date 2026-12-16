@@ -76,9 +76,13 @@ def pack(vector: Iterable[float]) -> bytes:
 
 
 def unpack(blob: bytes, dims: int) -> list[float]:
+    if dims < 0 or not isinstance(blob, (bytes, bytearray, memoryview)):
+        return []
     values = array('f')
+    if len(blob) != dims * values.itemsize:
+        return []
     values.frombytes(blob)
-    return values.tolist() if len(values) == dims else []
+    return values.tolist()
 
 
 def dot(query: Sequence[float], vectors: Sequence[Sequence[float]]) -> list[float]:
