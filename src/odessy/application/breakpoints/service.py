@@ -16,6 +16,7 @@ import asyncio
 import hashlib
 import inspect
 import json
+import math
 import os
 import time
 import uuid
@@ -83,6 +84,18 @@ def _argument_projection(arguments: Any) -> dict[str, Any]:
             continue
         projection[name] = {'type': type(value).__name__, 'len': len(value) if hasattr(value, '__len__') else None}
     return projection
+
+
+def _safe_str_list(value: Any, *, max_items: int, max_len: int | None = None) -> list[str]:
+    if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple, set, frozenset)):
+        return []
+    out: list[str] = []
+    for item in value:
+        if len(out) >= max_items:
+            break
+        entry = str(item)
+        out.append(entry[:max_len] if max_len is not None else entry)
+    return out
 
 
 def _hash_files(files: Mapping[str, str] | None) -> dict[str, str]:
@@ -162,11 +175,13 @@ class BreakpointService:
             'workspace': self._workspace_payload(workspace),
             'cursor': self._cursor_payload(cursor),
             'resume': {
-                'continuation': self._safe_choice((resume or {}).get('continuation'),
-                                                  ('continuable', 'history_only'), 'history_only'),
-                'engine': self._safe_choice((resume or {}).get('engine'),
-                                            ENGINES, DEFAULT_ENGINE),
-                'undo_boundaries': [str(x)[:80] for x in (undo_boundaries or [])][:64],
+                'continuation': self._safe_choice(
+                    (resume if isinstance(resume, Mapping) else {}).get('continuation'),
+                    ('continuable', 'history_only'), 'history_only'),
+                'engine': self._safe_choice(
+                    (resume if isinstance(resume, Mapping) else {}).get('engine'),
+                    ENGINES, DEFAULT_ENGINE),
+                'undo_boundaries': _safe_str_list(undo_boundaries, max_items=64, max_len=80),
             },
         }
         event = self.store.append(conversation_id, event_id=bp_id, kind='breakpoint',
@@ -191,8 +206,8 @@ class BreakpointService:
     @staticmethod
     def _completed_payload(completed: Mapping[str, Any] | None) -> dict[str, Any]:
         completed = completed if isinstance(completed, Mapping) else {}
-        calls = [str(x)[:80] for x in (completed.get('ok_tool_calls') or [])][:200]
-        files = [str(x) for x in (completed.get('files_changed') or [])][:MAX_FILES]
+        calls = _safe_str_list(completed.get('ok_tool_calls'), max_items=200, max_len=80)
+        files = _safe_str_list(completed.get('files_changed'), max_items=MAX_FILES)
         return {
             'settled_turns': _check_int(completed.get('settled_turns', 0), 'settled_turns', 0),
             'ok_tool_calls': calls,
@@ -206,7 +221,7 @@ class BreakpointService:
     def _pending_payload(pending: Mapping[str, Any] | None) -> dict[str, Any]:
         pending = pending if isinstance(pending, Mapping) else {}
         return {
-            'in_flight_tool_calls': [str(x)[:80] for x in (pending.get('in_flight_tool_calls') or [])][:200],
+            'in_flight_tool_calls': _safe_str_list(pending.get('in_flight_tool_calls'), max_items=200, max_len=80),
             'unsettled_delta_chars': _check_int(pending.get('unsettled_delta_chars', 0),
                                                  'unsettled_delta_chars', 0),
             'pending_approvals': bool(pending.get('pending_approvals', False)),
@@ -272,9 +287,11 @@ class BreakpointService:
         if anchor is None or anchor['kind'] != 'breakpoint':
             raise NotFound('Breakpoint not found')
         payload = anchor['payload']
-        if payload.get('version') != BREAKPOINT_SCHEMA:
+        version = payload.get('version')
+        if isinstance(version, bool) or version != BREAKPOINT_SCHEMA:
             raise Unsupported('This breakpoint schema cannot be undone')
-        boundaries = (payload.get('resume') or {}).get('undo_boundaries') or []
+        resume_data = payload.get('resume') if isinstance(payload.get('resume'), Mapping) else {}
+        boundaries = _safe_str_list(resume_data.get('undo_boundaries'), max_items=64, max_len=80)
         baseline = anchor
         if boundaries:
             candidate = self.store.event_by_id(cid, boundaries[0])
@@ -290,8 +307,15 @@ class BreakpointService:
             user = self.store.event_by_id(cid, f'{turn_id}:user')
             if user is not None and user['kind'] == 'user' and user['sequence'] <= start:
                 start = user['sequence']
-        undone_ranges = [(e['invalidates_from_sequence'], e['invalidates_through_sequence'])
-                         for e in undo_events if 'invalidates_from_sequence' in e]
+        undone_ranges = [
+            (e['invalidates_from_sequence'], e['invalidates_through_sequence'])
+            for e in undo_events
+            if isinstance(e, Mapping)
+            and isinstance(e.get('invalidates_from_sequence'), int)
+            and not isinstance(e.get('invalidates_from_sequence'), bool)
+            and isinstance(e.get('invalidates_through_sequence'), int)
+            and not isinstance(e.get('invalidates_through_sequence'), bool)
+        ]
         if any(e['sequence'] > baseline['sequence']
                and ((e['kind'] == 'breakpoint' and e['payload'].get('kind') == 'task-start')
                     or (e['kind'] == 'user' and e['event_id'].endswith(':user')))
@@ -424,6 +448,12 @@ class BreakpointHook:
         self.session_id = session_id
         self._get_context = get_context or (lambda: {})
         self._snapshot_fn = snapshot_fn
+        if (
+            isinstance(timer_seconds, bool)
+            or not isinstance(timer_seconds, (int, float))
+            or not math.isfinite(timer_seconds)
+        ):
+            raise ValueError('timer_seconds must be a finite number')
         self._timer_seconds = max(1.0, float(timer_seconds))
         self._clock = clock or time.monotonic
         self._last_breakpoint_at = self._clock()
@@ -626,7 +656,7 @@ class BreakpointHook:
         context.setdefault('undo_boundaries', self._undo_boundaries())
         return self._write(
             kind='timer', completed=self._completed(ctx),
-            pending=self._pending(ctx, ctx.get('in_flight') or []),
+            pending=self._pending(ctx, _safe_str_list(ctx.get('in_flight'), max_items=200, max_len=80)),
             workspace=self._workspace(ctx), cursor=self._cursor(ctx),
             resume=ctx.get('resume'), **context)
 
@@ -640,9 +670,9 @@ class BreakpointHook:
     def _completed(self, ctx: Mapping[str, Any]) -> dict[str, Any]:
         return {
             'settled_turns': ctx.get('settled_turns', 0),
-            'ok_tool_calls': list(ctx.get('ok_tool_calls') or []),
+            'ok_tool_calls': _safe_str_list(ctx.get('ok_tool_calls'), max_items=200, max_len=80),
             'assistant_text_through_sequence': ctx.get('last_sequence', 0),
-            'files_changed': list(ctx.get('files_changed') or []),
+            'files_changed': _safe_str_list(ctx.get('files_changed'), max_items=MAX_FILES),
         }
 
     def _pending(self, ctx: Mapping[str, Any], in_flight: list[str]) -> dict[str, Any]:
