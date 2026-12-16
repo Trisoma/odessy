@@ -56,7 +56,7 @@ def _python_spans(text):
 
     try:
         tree = ast.parse(text)
-    except SyntaxError:
+    except (SyntaxError, ValueError):
         return [(1, _line_count(text), None)]
     spans, cursor = [], 1
     for node in tree.body:

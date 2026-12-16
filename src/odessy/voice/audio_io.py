@@ -33,13 +33,23 @@ class CommandAudioIO:
         with self._process_lock:
             processes = tuple(self._processes.values())
         for process in processes:
-            if process.poll() is None:
+            if process.poll() is not None:
+                continue
+            try:
                 process.terminate()
+            except OSError:
+                continue
+            try:
+                process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                try:
+                    process.kill()
+                except OSError:
+                    continue
                 try:
                     process.wait(timeout=1)
                 except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=1)
+                    pass
 
     def _run(self, argv, *, timeout, action):
         process = None

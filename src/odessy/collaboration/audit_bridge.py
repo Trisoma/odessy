@@ -1,10 +1,13 @@
 """Bridge delegation job lifecycle events into breakpoints, durable logs, and milestones."""
 from __future__ import annotations
 
-from typing import Any, Callable, Mapping
+from collections.abc import Callable, Mapping
+import logging
+from typing import Any
 
 from odessy.collaboration.progress import ProgressFold
 
+_logger = logging.getLogger(__name__)
 _START_STATUSES = frozenset({'queued', 'running'})
 _TERMINAL_STATUSES = frozenset({'completed', 'failed', 'cancelled', 'needs_attention'})
 
@@ -15,6 +18,14 @@ def _status_for_breakpoint(job_status: str) -> str:
     if job_status == 'cancelled':
         return 'interrupted'
     return 'error'
+
+
+def _safe_invoke(label: str, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
+    """Invoke a best-effort observer callback without letting failures disrupt callers."""
+    try:
+        fn(*args, **kwargs)
+    except Exception:
+        _logger.debug('DelegationAuditBridge ignored error during %s', label, exc_info=True)
 
 
 class DelegationAuditBridge:
@@ -55,50 +66,47 @@ class DelegationAuditBridge:
 
         milestone = self._progress.fold(event)
         if milestone is not None and callable(self._on_milestone):
-            try:
-                self._on_milestone(milestone)
-            except Exception:
-                pass
+            _safe_invoke('on_milestone', self._on_milestone, milestone)
 
         if status in _START_STATUSES and job_id not in self._started:
             self._started.add(job_id)
             if bp_hook is not None:
-                try:
-                    bp_hook.before_tool(name='agent.delegate', arguments=arguments, call_id=job_id)
-                except Exception:
-                    pass
+                _safe_invoke(
+                    'breakpoint.before_tool',
+                    bp_hook.before_tool,
+                    name='agent.delegate',
+                    arguments=arguments,
+                    call_id=job_id,
+                )
             if recorder is not None:
-                try:
-                    recorder.activity(
-                        f'Delegated {mode} job {job_id} to {participant}',
-                        name='delegation_started',
-                    )
-                except Exception:
-                    pass
+                _safe_invoke(
+                    'recorder.delegation_started',
+                    recorder.activity,
+                    f'Delegated {mode} job {job_id} to {participant}',
+                    name='delegation_started',
+                )
             return
 
         if status in _TERMINAL_STATUSES and job_id not in self._finished:
             self._finished.add(job_id)
             changed = [str(p) for p in (event.get('changed_files') or [])]
             if bp_hook is not None:
-                try:
-                    bp_hook.after_tool(
-                        name='agent.delegate',
-                        arguments=arguments,
-                        call_id=job_id,
-                        status=_status_for_breakpoint(status),
-                    )
-                except Exception:
-                    pass
+                _safe_invoke(
+                    'breakpoint.after_tool',
+                    bp_hook.after_tool,
+                    name='agent.delegate',
+                    arguments=arguments,
+                    call_id=job_id,
+                    status=_status_for_breakpoint(status),
+                )
             if recorder is not None:
-                try:
-                    detail = f' ({len(changed)} files changed)' if changed else ''
-                    recorder.activity(
-                        f'Delegated job {job_id} ({participant}) {status}{detail}',
-                        name='delegation_finished',
-                    )
-                except Exception:
-                    pass
+                detail = f' ({len(changed)} files changed)' if changed else ''
+                _safe_invoke(
+                    'recorder.delegation_finished',
+                    recorder.activity,
+                    f'Delegated job {job_id} ({participant}) {status}{detail}',
+                    name='delegation_finished',
+                )
 
 
 def attach_delegation_bridge(
@@ -117,10 +125,7 @@ def attach_delegation_bridge(
     def sink(event: Mapping[str, Any]) -> None:
         if callable(previous):
             previous(event)
-        try:
-            bridge.handle(event)
-        except Exception:
-            pass
+        _safe_invoke('bridge.handle', bridge.handle, event)
 
     jobs.event_sink = sink
     return bridge

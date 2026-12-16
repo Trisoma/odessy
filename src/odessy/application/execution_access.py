@@ -39,6 +39,7 @@ def configure(token, workspace) -> None:
         raise ValueError('an execution secret is required')
     _session['token'] = token
     _session['workspace'] = str(workspace) if workspace else ''
+    _grants.clear()
 
 
 def configured() -> bool:
@@ -85,6 +86,8 @@ def validate(credential, *, workspace=None, now=None) -> bool:
 
 def grant_for(credential) -> dict | None:
     """The recorded scope, for a caller that has already validated the secret."""
+    if not isinstance(credential, str):
+        return None
     return dict(_grants[credential]) if credential in _grants else None
 
 

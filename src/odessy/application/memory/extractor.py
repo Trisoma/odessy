@@ -156,8 +156,11 @@ def parse_llm_candidates(raw: Any, *, min_confidence: float = DEFAULT_MIN_CONFID
         kind = str(item.get('kind') or 'fact').strip().lower()
         if kind not in CANDIDATE_KINDS:
             kind = 'fact'
+        raw_confidence = item.get('confidence', 0.7)
+        if isinstance(raw_confidence, bool):
+            continue
         try:
-            confidence = float(item.get('confidence', 0.7))
+            confidence = float(raw_confidence)
         except (TypeError, ValueError):
             continue
         if not 0.0 <= confidence <= 1.0 or confidence < min_confidence:
