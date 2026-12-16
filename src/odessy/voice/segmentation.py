@@ -33,10 +33,29 @@ class SegmenterConfig:
     speech_start_timeout_ms: int = 10_000
 
     def __post_init__(self) -> None:
-        if self.frame_ms < 1:
+        if isinstance(self.frame_ms, bool) or not isinstance(self.frame_ms, int) or self.frame_ms < 1:
             raise ValueError("frame_ms must be positive")
-        if self.min_speech_ms < 0 or self.silence_end_ms < 1:
+        if (
+            isinstance(self.min_speech_ms, bool)
+            or not isinstance(self.min_speech_ms, int)
+            or self.min_speech_ms < 0
+            or isinstance(self.silence_end_ms, bool)
+            or not isinstance(self.silence_end_ms, int)
+            or self.silence_end_ms < 1
+        ):
             raise ValueError("silence_end_ms must be positive and min_speech_ms non-negative")
+        if (
+            isinstance(self.max_utterance_ms, bool)
+            or not isinstance(self.max_utterance_ms, int)
+            or self.max_utterance_ms < 1
+        ):
+            raise ValueError("max_utterance_ms must be positive")
+        if (
+            isinstance(self.speech_start_timeout_ms, bool)
+            or not isinstance(self.speech_start_timeout_ms, int)
+            or self.speech_start_timeout_ms < 1
+        ):
+            raise ValueError("speech_start_timeout_ms must be positive")
 
 
 @dataclass
@@ -80,6 +99,8 @@ class UtteranceSegmenter:
                 self._captured_ms += frame_ms
                 self._speech_ms += frame_ms
                 self._silence_run_ms = 0
+                if self._captured_ms >= self.config.max_utterance_ms:
+                    self.state = "ended" if self._speech_ms >= self.config.min_speech_ms else "no_speech"
                 return self.state
             self._waiting_ms += frame_ms
             if self._waiting_ms >= self.config.speech_start_timeout_ms:
