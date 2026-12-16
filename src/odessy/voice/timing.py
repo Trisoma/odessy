@@ -34,6 +34,13 @@ def _ms(earlier: float | None, later: float | None) -> float | None:
     return round((later - earlier) * 1000, 3)
 
 
+def _first_not_none(*values: float | None) -> float | None:
+    for value in values:
+        if value is not None:
+            return value
+    return None
+
+
 @dataclass
 class VoiceTiming:
     """One voice turn's phase marks. Mutable, reused per turn, never persisted."""
@@ -139,11 +146,12 @@ class VoiceTiming:
         # A phase whose predecessor never happened is measured from the last point that
         # did, so a text-only turn still reports first text without pretending it had a
         # capture or a recognition step.
-        text_from = self.stt_done or self.capture_end or self.started
+        text_from = _first_not_none(self.stt_done, self.capture_end, self.started)
+        stt_from = _first_not_none(self.capture_end, self.started)
         return {
             "turn": self.turn,
             "capture_ms": _ms(self.started, self.capture_end),
-            "stt_ms": _ms(self.capture_end or self.started, self.stt_done),
+            "stt_ms": _ms(stt_from, self.stt_done),
             "first_text_ms": _ms(text_from, self.first_text),
             "first_text_source": self.first_text_source or None,
             "first_audio_ms": _ms(self.first_text, self.first_audio),
