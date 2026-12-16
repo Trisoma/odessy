@@ -206,6 +206,11 @@ class HarnessProcess:
             except Exception as exc:  # noqa: BLE001 - a failed guard must never authorize
                 self._add_diagnostic(f"response guard failed: {type(exc).__name__}")
                 checked = None
+            if checked is not None and not isinstance(checked, Mapping):
+                self._add_diagnostic(
+                    f"response guard returned non-mapping: {type(checked).__name__}"
+                )
+                checked = None
             guarded = {"jsonrpc": "2.0", "id": request_id}
             guarded.update(dict(_FAIL_CLOSED_ANSWER if checked is None else checked))
             return guarded
@@ -321,10 +326,12 @@ class HarnessProcess:
             raise (self._dead or HarnessTransportError(str(reply[_TRANSPORT_FAILURE])))
         if "error" in reply and reply.get("error") is not None:
             error = reply.get("error")
-            detail = error.get("message") if isinstance(error, Mapping) else str(error)
+            raw_detail = error.get("message") if isinstance(error, Mapping) else error
+            detail = raw_detail if isinstance(raw_detail, str) else str(raw_detail or "")
             code = error.get("code") if isinstance(error, Mapping) else None
+            rpc_code = code if isinstance(code, int) and not isinstance(code, bool) else None
             raise HarnessProtocolError(f"{method} was refused ({code}): {detail}",
-                                       rpc_code=code if isinstance(code, int) else None,
+                                       rpc_code=rpc_code,
                                        remote_detail=detail)
         result = reply.get("result")
         if not isinstance(result, dict):
@@ -398,9 +405,32 @@ class HarnessProcess:
     def _dispatch(self, message: dict[str, Any]) -> None:
         """Route a validated JSON-RPC message to its waiter, observer or refusal handler."""
         if "method" in message:
+            method = message.get("method")
+            if not isinstance(method, str) or not method:
+                self._malformed += 1
+                self._add_diagnostic(f"frame with invalid method: {_clip(json.dumps(message))}")
+                return
             if "id" in message:
-                self._on_server_request(message.get("id"), str(message.get("method")),
-                                        message.get("params") or {})
+                request_id = message.get("id")
+                if isinstance(request_id, bool) or not isinstance(request_id, (str, int)):
+                    self._malformed += 1
+                    self._add_diagnostic(
+                        f"server request with unusable id: {_clip(json.dumps(message))}"
+                    )
+                    return
+                raw_params = message.get("params")
+                if raw_params is None:
+                    params: Mapping[str, Any] = {}
+                elif isinstance(raw_params, Mapping):
+                    params = raw_params
+                else:
+                    self._malformed += 1
+                    self._add_diagnostic(
+                        f"server request with non-object params: {_clip(json.dumps(message))}"
+                    )
+                    self.refuse(request_id, method)
+                    return
+                self._on_server_request(request_id, method, params)
                 return
             else:
                 with self._state_lock:
@@ -410,7 +440,7 @@ class HarnessProcess:
         if "id" not in message:
             return
         reply_id = message.get("id")
-        if not isinstance(reply_id, int):
+        if isinstance(reply_id, bool) or not isinstance(reply_id, int):
             self._malformed += 1
             self._add_diagnostic(f"reply with unusable id: {_clip(json.dumps(message))}")
             return
