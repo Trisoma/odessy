@@ -25,6 +25,12 @@ _COMMAS = "，,、"
 DEFAULT_MAX_SENTENCE_CHARS = 160
 
 
+def _validate_max_chars(max_chars: int) -> int:
+    if isinstance(max_chars, bool) or not isinstance(max_chars, int) or max_chars < 2:
+        raise ValueError("max_chars must be at least 2")
+    return max_chars
+
+
 class SpeechStream:
     """Splits streamed model text into sentences and emits each one once.
 
@@ -38,7 +44,7 @@ class SpeechStream:
         self._emit = emit
         self.on_text = on_text
         self._spoken_raw: list[str] = []
-        self._max = max_chars
+        self._max = _validate_max_chars(max_chars)
         self._buffer = ""
         self._reply: list[str] = []
         self._held = False
@@ -143,8 +149,7 @@ def speech_phrases(text: str, *, max_chars: int = DEFAULT_MAX_SENTENCE_CHARS) ->
     startup overhead matter. Inspect only the bounded prefix even if a later
     sentence ending exists in the complete answer.
     """
-    if max_chars < 2:
-        raise ValueError("max_chars must be at least 2")
+    _validate_max_chars(max_chars)
     remaining = text.strip()
     while remaining:
         cut = _sentence_end(remaining[:max_chars + 1], max_chars)
