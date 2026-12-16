@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from types import SimpleNamespace
 
@@ -15,14 +16,17 @@ def _make_service(tmp_path):
     node.write_text("", encoding="utf-8")
     helper = tmp_path / "helper.js"
     helper.write_text("", encoding="utf-8")
-    helper.with_name("dependency-receipt.json").write_text(
-        json.dumps({"native_sha256": {}}),
-        encoding="utf-8",
-    )
     mod_dir = tmp_path / "modules" / "node-pty"
     mod_dir.mkdir(parents=True)
     (mod_dir / "package.json").write_text(
         json.dumps({"version": "1.1.0"}),
+        encoding="utf-8",
+    )
+    native_binary = mod_dir / "conpty.node"
+    native_binary.write_bytes(b"test-conpty")
+    digest = hashlib.sha256(b"test-conpty").hexdigest()
+    helper.with_name("dependency-receipt.json").write_text(
+        json.dumps({"native_sha256": [{"path": "conpty.node", "sha256": digest}]}),
         encoding="utf-8",
     )
     return LocalTerminalService(
