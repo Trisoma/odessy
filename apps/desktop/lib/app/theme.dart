@@ -1,6 +1,12 @@
 import 'package:flutter/material.dart';
 
-ThemeData odessyTheme(Brightness brightness, {bool trojan = false}) {
+enum RacingGreenFinish { satin, brushed }
+
+ThemeData odessyTheme(
+  Brightness brightness, {
+  bool trojan = false,
+  RacingGreenFinish? racingGreen,
+}) {
   final dark = brightness == Brightness.dark;
   final maritime = ColorScheme.fromSeed(
     seedColor: const Color(0xff1f6fa8),
@@ -41,12 +47,20 @@ ThemeData odessyTheme(Brightness brightness, {bool trojan = false}) {
     outline: dark ? const Color(0xff7891a7) : const Color(0xff627888),
     outlineVariant: dark ? const Color(0xff354a5d) : const Color(0xffc2d1d9),
   );
-  final scheme = trojan && dark ? _trojanScheme(maritime) : maritime;
-  final texture = !dark
-      ? OdessyTexture.marble
-      : trojan
-          ? OdessyTexture.stone
-          : OdessyTexture.sea;
+  final texture = switch ((dark, racingGreen, trojan)) {
+    (false, _, _) => OdessyTexture.marble,
+    (true, RacingGreenFinish.satin, _) => OdessyTexture.satinGreen,
+    (true, RacingGreenFinish.brushed, _) => OdessyTexture.brushedGreen,
+    (true, null, true) => OdessyTexture.stone,
+    _ => OdessyTexture.sea,
+  };
+  final scheme = switch (texture) {
+    OdessyTexture.stone => _trojanScheme(maritime),
+    OdessyTexture.satinGreen ||
+    OdessyTexture.brushedGreen =>
+      _racingGreenScheme(maritime),
+    _ => maritime,
+  };
   final actions = VoyageActions.forTexture(texture);
   final base = ThemeData(brightness: brightness).textTheme.apply(
       fontFamily: 'OdessyJakarta', fontFamilyFallback: const ['OdessySans']);
@@ -73,8 +87,9 @@ ThemeData odessyTheme(Brightness brightness, {bool trojan = false}) {
     brightness: brightness,
     extensions: [
       OdessySurfaceStyle(texture,
-          highlight:
-              trojan && dark ? const Color(0xffc9a24b) : scheme.tertiary),
+          highlight: texture == OdessyTexture.stone
+              ? const Color(0xffc9a24b)
+              : scheme.tertiary),
       actions,
     ],
     scaffoldBackgroundColor: scheme.surface,
@@ -210,7 +225,41 @@ ColorScheme _trojanScheme(ColorScheme base) => base.copyWith(
       outlineVariant: const Color(0xff594837),
     );
 
-enum OdessyTexture { sea, marble, stone }
+ColorScheme _racingGreenScheme(ColorScheme base) => base.copyWith(
+      primary: const Color(0xff79edb6),
+      onPrimary: const Color(0xff0b100e),
+      primaryContainer: const Color(0xff192e25),
+      onPrimaryContainer: const Color(0xfff0ede7),
+      secondary: const Color(0xff88d5b4),
+      onSecondary: const Color(0xff0b100e),
+      secondaryContainer: const Color(0xff29463a),
+      onSecondaryContainer: const Color(0xffd3e8da),
+      tertiary: const Color(0xffdfc58d),
+      onTertiary: const Color(0xff0b100e),
+      tertiaryContainer: const Color(0xff42371c),
+      onTertiaryContainer: const Color(0xfffae9bd),
+      error: const Color(0xfff1aa91),
+      surface: const Color(0xff0b100e),
+      onSurface: const Color(0xfff0ede7),
+      onSurfaceVariant: const Color(0xffb7bbb1),
+      surfaceContainerLowest: const Color(0xff0b100e),
+      surfaceContainerLow: const Color(0xff151c18),
+      surfaceContainer: const Color(0xff1a201c),
+      surfaceContainerHigh: const Color(0xff252b29),
+      surfaceContainerHighest: const Color(0xff2c3731),
+      outline: const Color(0xff66746a),
+      outlineVariant: const Color(0xff313c34),
+    );
+
+enum OdessyTexture {
+  sea,
+  marble,
+  stone,
+  satinGreen,
+  brushedGreen;
+
+  bool get isRacingGreen => this == satinGreen || this == brushedGreen;
+}
 
 extension VoyageTextColors on ThemeData {
   Color get voyageHighlight =>
@@ -254,6 +303,10 @@ class VoyageActions extends ThemeExtension<VoyageActions> {
             Color(0xff185a8a), Color(0xff12476d), Color(0xfff7f5ef)),
         OdessyTexture.stone => const VoyageActions(Color(0xffb8864b),
             Color(0xffca975a), Color(0xffad7941), Color(0xff1a1714)),
+        OdessyTexture.satinGreen ||
+        OdessyTexture.brushedGreen =>
+          const VoyageActions(Color(0xff79edb6), Color(0xff9affce),
+              Color(0xff88d5b4), Color(0xff0b100e)),
       };
 
   final Color base, hover, pressed, ink;
@@ -299,26 +352,30 @@ class OdessySurfaceStyle extends ThemeExtension<OdessySurfaceStyle> {
   OdessySurfaceStyle(this.texture, {required this.highlight})
       : _sea = texture == OdessyTexture.sea ? 1 : 0,
         _marble = texture == OdessyTexture.marble ? 1 : 0,
-        _stone = texture == OdessyTexture.stone ? 1 : 0;
+        _stone = texture == OdessyTexture.stone ? 1 : 0,
+        _satinGreen = texture == OdessyTexture.satinGreen ? 1 : 0,
+        _brushedGreen = texture == OdessyTexture.brushedGreen ? 1 : 0;
 
-  const OdessySurfaceStyle._blend(
-      this.texture, this.highlight, this._sea, this._marble, this._stone);
+  const OdessySurfaceStyle._blend(this.texture, this.highlight, this._sea,
+      this._marble, this._stone, this._satinGreen, this._brushedGreen);
 
   final OdessyTexture texture;
   final Color highlight;
-  final double _sea, _marble, _stone;
+  final double _sea, _marble, _stone, _satinGreen, _brushedGreen;
 
   double weightOf(OdessyTexture layer) => switch (layer) {
         OdessyTexture.sea => _sea,
         OdessyTexture.marble => _marble,
         OdessyTexture.stone => _stone,
+        OdessyTexture.satinGreen => _satinGreen,
+        OdessyTexture.brushedGreen => _brushedGreen,
       };
 
   @override
   OdessySurfaceStyle copyWith({OdessyTexture? texture, Color? highlight}) =>
       texture == null || texture == this.texture
-          ? OdessySurfaceStyle._blend(
-              this.texture, highlight ?? this.highlight, _sea, _marble, _stone)
+          ? OdessySurfaceStyle._blend(this.texture, highlight ?? this.highlight,
+              _sea, _marble, _stone, _satinGreen, _brushedGreen)
           : OdessySurfaceStyle(texture, highlight: highlight ?? this.highlight);
 
   @override
@@ -332,6 +389,8 @@ class OdessySurfaceStyle extends ThemeExtension<OdessySurfaceStyle> {
       _sea + (other._sea - _sea) * t,
       _marble + (other._marble - _marble) * t,
       _stone + (other._stone - _stone) * t,
+      _satinGreen + (other._satinGreen - _satinGreen) * t,
+      _brushedGreen + (other._brushedGreen - _brushedGreen) * t,
     );
   }
 }

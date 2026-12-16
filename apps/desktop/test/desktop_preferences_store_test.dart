@@ -37,6 +37,22 @@ void main() {
     expect(document, isNot(contains('token')));
   });
 
+  test('each built-in theme reopens under its stored value', () async {
+    var revision = 0;
+    for (final theme in DesktopTheme.values) {
+      final next = await store.save(
+        DesktopPreferences(
+            theme: theme, textScale: 1.4, reduceTransparency: true),
+        revision: revision,
+      );
+      final reloaded = await LocalPreferencesStore(directory).load();
+      expect(reloaded.value.theme, theme);
+      expect(reloaded.value.textScale, 1.4);
+      expect(reloaded.value.reduceTransparency, isTrue);
+      revision = next.revision;
+    }
+  });
+
   test('stale or concurrent writer cannot overwrite a successful save',
       () async {
     await store.save(const DesktopPreferences(theme: DesktopTheme.light),

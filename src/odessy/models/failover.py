@@ -210,7 +210,9 @@ class FailoverModel:
         return self._continue("respond_to_observations", user_text, observations)
 
     def finalize_observations(self, observations: Any) -> None:
-        return self._continue("finalize_observations", observations)
+        finalize = getattr(self._active[1], "finalize_observations", None)
+        if callable(finalize):
+            self._continue("finalize_observations", observations)
 
     def prepare_final_call(self) -> None:
         prepare = getattr(self._active[1], "prepare_final_call", None)
