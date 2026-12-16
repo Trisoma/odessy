@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -53,7 +54,7 @@ def test_undo_plan_rejects_boolean_schema_version_and_tolerates_partial_undo_eve
     bp_id = bp['id']
 
     # Corrupt stored breakpoint version to True (which equals 1 in Python).
-    with sqlite3.connect(store.path) as db:
+    with closing(sqlite3.connect(store.path)) as db:
         row = db.execute(
             'SELECT payload_json FROM conversation_events WHERE conversation_id = ? AND event_id = ?',
             (CID, bp_id),
@@ -71,7 +72,7 @@ def test_undo_plan_rejects_boolean_schema_version_and_tolerates_partial_undo_eve
         service.undo(CID, bp_id, expected_revision=rev)
 
     # Restore valid version=1 and insert a partial undo event missing invalidates_through_sequence.
-    with sqlite3.connect(store.path) as db:
+    with closing(sqlite3.connect(store.path)) as db:
         payload['version'] = 1
         db.execute(
             'UPDATE conversation_events SET payload_json = ? WHERE conversation_id = ? AND event_id = ?',
