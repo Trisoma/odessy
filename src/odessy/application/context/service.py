@@ -238,12 +238,18 @@ class ContextService:
                 'SELECT sequence, event_id, kind, created_at, payload_json '
                 'FROM conversation_events WHERE conversation_id = ? ORDER BY sequence',
                 (conversation_id,)).fetchall()
-            events = tuple(
-                {'sequence': r['sequence'], 'event_id': r['event_id'],
-                 'kind': r['kind'], 'created_at': r['created_at'],
-                 'payload': json.loads(r['payload_json'])}
-                for r in raw_rows
-            )
+            parsed_events = []
+            for r in raw_rows:
+                try:
+                    payload = json.loads(r['payload_json'])
+                except (ValueError, TypeError):
+                    payload = {}
+                parsed_events.append(
+                    {'sequence': r['sequence'], 'event_id': r['event_id'],
+                     'kind': r['kind'], 'created_at': r['created_at'],
+                     'payload': payload}
+                )
+            events = tuple(parsed_events)
             turns = _turns_from_events(events)
             older, _ = _split_turns(turns, keep_recent)
             if not older:
@@ -333,6 +339,8 @@ class ContextService:
 
     def near_input_budget(self, conversation_id, *, input_tokens):
         """Estimate settled history against 80% of the available input budget."""
+        _check_id(conversation_id)
+        input_tokens = _check_int(input_tokens, 'input_tokens', 1)
         from odessy.context_budget.estimator import MESSAGE_OVERHEAD_TOKENS, count_tokens
 
         turns = _turns_from_events(self.store.raw_events(conversation_id))
@@ -421,6 +429,8 @@ class ContextService:
             else:
                 summary_text = ''
                 summary_row = None
+        else:
+            summary_row = None
         facts = []
         for fact in self.memory.select_for_query(row['project_id'], query):
             piece = FACT_LABEL + fact['text']
