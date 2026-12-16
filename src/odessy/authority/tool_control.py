@@ -121,8 +121,9 @@ class ToolControl:
                 try:
                     approved, reason = future.result(timeout=.1)
                     with self.lock:
-                        approved = approved is True and self.active and self.epoch == epoch
-                    return {'approved': approved, 'reason': reason if approved else 'cancelled'}
+                        still_live = self.active and self.epoch == epoch
+                        approved = approved is True and still_live
+                    return {'approved': approved, 'reason': reason if still_live else 'cancelled'}
                 except concurrent.futures.TimeoutError:
                     continue
             return {'approved': False, 'reason': 'timeout'}

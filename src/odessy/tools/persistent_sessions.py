@@ -19,10 +19,10 @@ revocation is enforced independently of connection reuse.
 
 from __future__ import annotations
 
-import asyncio
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from typing import Any, AsyncIterator, Callable, Iterator, Mapping
+from typing import Any
 
 from odessy.tools.external_tools import ExternalSessions
 from odessy.tools.mcp_client import (
@@ -30,6 +30,20 @@ from odessy.tools.mcp_client import (
     connection_fingerprint,
     credential_fingerprint,
 )
+
+
+async def _close_all(sessions: list[Any]) -> None:
+    """Close every session even if an earlier close raises; re-raise the first error."""
+
+    first_error: Exception | None = None
+    for session in sessions:
+        try:
+            await session.close()
+        except Exception as exc:  # noqa: BLE001
+            if first_error is None:
+                first_error = exc
+    if first_error is not None:
+        raise first_error
 
 
 class PersistentSessions:
@@ -61,7 +75,6 @@ class PersistentSessions:
         conn_fp = connection_fingerprint(config)
         cred_fp = credential_fingerprint(config, environ)
         base_key = f"{config.name}:{conn_fp}"
-        key = f"{base_key}:{cred_fp}"
 
         previous = self._credential_by_key.get(base_key)
         if previous is not None and previous != cred_fp:
@@ -97,21 +110,25 @@ class PersistentSessions:
 
         conn_fp = connection_fingerprint(config)
         base_key = f"{config.name}:{conn_fp}"
-        cred_fp = self._credential_by_key.pop(base_key, None)
-        if cred_fp is not None:
-            await self._sessions.discard(config.name, fingerprint=f"{conn_fp}:{cred_fp}")
-        # Also clear any other generation that might linger.
-        await self._sessions.discard(config.name, fingerprint=conn_fp)
+        self._credential_by_key.pop(base_key, None)
+        prefix = f"{base_key}:"
+        matching_keys = [
+            key for key in list(self._sessions._sessions.keys())
+            if key == base_key or key.startswith(prefix)
+        ]
+        sessions = [
+            session for key in matching_keys
+            if (session := self._sessions._sessions.pop(key, None)) is not None
+        ]
+        await _close_all(sessions)
 
     async def revoke_all(self) -> None:
         """Close all currently kept sessions while keeping this owner open for future calls."""
 
         self._credential_by_key.clear()
-        keys = list(self._sessions._sessions.keys())
-        for key in keys:
-            session = self._sessions._sessions.pop(key, None)
-            if session is not None:
-                await session.close()
+        sessions = list(self._sessions._sessions.values())
+        self._sessions._sessions.clear()
+        await _close_all(sessions)
 
     def active_sessions(self) -> int:
         """How many live sessions this owner holds. Diagnostics only."""
@@ -124,7 +141,7 @@ class PersistentSessions:
         self._credential_by_key.clear()
         await self._sessions.aclose()
 
-    async def __aenter__(self) -> "PersistentSessions":
+    async def __aenter__(self) -> PersistentSessions:
         return self
 
     async def __aexit__(self, *exc: object) -> None:

@@ -63,11 +63,24 @@ class RuntimeObservationSink:
                 self.queue.task_done()
 
     async def close(self):
+        if self.closed:
+            return
         self.closed = True
+        timed_out = False
         try:
             await asyncio.wait_for(self.queue.join(), timeout=2)
         except asyncio.TimeoutError:
-            self.dropped += self.queue.qsize()
+            timed_out = True
         if self.task:
-            self.task.cancel()
-            await asyncio.gather(self.task, return_exceptions=True)
+            task = self.task
+            self.task = None
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        if timed_out:
+            while True:
+                try:
+                    self.queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                self.queue.task_done()
+                self.dropped += 1

@@ -175,6 +175,8 @@ def update_env_values(path: Path, values: Mapping[str, str],
             if key in drop:
                 continue
             if key in normalized:
+                if key in seen:
+                    continue
                 output.append(f'{key}={normalized[key]}')
                 seen.add(key)
             else:

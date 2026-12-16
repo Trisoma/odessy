@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
-import os
 from pathlib import Path
 import secrets
 import socket
@@ -213,21 +212,24 @@ async def run(settings, *, host=None):
     execution_access.configure(secret, str(settings.workspace))
     print(f'Odessy execution host: {settings.name}\nDevice ID: {settings.device_id}\nWorkspace: {settings.workspace}', flush=True)
     print('Experimental trusted-LAN mode (unencrypted). Only approve requests you expect. Close this terminal or press Ctrl+C to stop sharing.', flush=True)
-    async with NodeToolServerHttp(settings.workspace, host=address, extra_env={'ODESSY_MCP_TOKEN': secret}) as url:
-        server = create_listener(settings, TerminalApproval(), secret, url, host=address, networks=networks)
-        app = SimpleNamespace(state=SimpleNamespace())
-        try:
-            registered = await asyncio.to_thread(register_mdns, app, server.server_address[1],
-                instance=f'{settings.name}-{settings.device_id[:8]}', address=address, device_id=settings.device_id)
-            if registered is None:
-                raise RuntimeError('Could not announce this execution host. Check multicast/discovery dependencies.')
-            print('Ready. On the coordinator, open Devices and click Connect beside this host.', flush=True)
-            await asyncio.Event().wait()
-        finally:
-            if getattr(app.state, 'zeroconf', None):
-                await asyncio.to_thread(app.state.zeroconf.close)
-            await asyncio.to_thread(server.shutdown)
-            server.server_close()
+    try:
+        async with NodeToolServerHttp(settings.workspace, host=address, extra_env={'ODESSY_MCP_TOKEN': secret}) as url:
+            server = create_listener(settings, TerminalApproval(), secret, url, host=address, networks=networks)
+            app = SimpleNamespace(state=SimpleNamespace())
+            try:
+                registered = await asyncio.to_thread(register_mdns, app, server.server_address[1],
+                    instance=f'{settings.name}-{settings.device_id[:8]}', address=address, device_id=settings.device_id)
+                if registered is None:
+                    raise RuntimeError('Could not announce this execution host. Check multicast/discovery dependencies.')
+                print('Ready. On the coordinator, open Devices and click Connect beside this host.', flush=True)
+                await asyncio.Event().wait()
+            finally:
+                if getattr(app.state, 'zeroconf', None):
+                    await asyncio.to_thread(app.state.zeroconf.close)
+                await asyncio.to_thread(server.shutdown)
+                server.server_close()
+    finally:
+        execution_access.reset()
 
 
 def main(argv=None):

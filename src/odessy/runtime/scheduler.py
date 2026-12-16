@@ -6,7 +6,7 @@ import os
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from odessy.runtime.types import ToolBatch, ToolCall, ToolObservation
+from odessy.runtime.types import ToolBatch, ToolCall, ToolObservation, ToolRequest
 
 SAFE_TOOLS = frozenset({'time.now', 'calculator.eval', 'filesystem.read', 'filesystem.list', 'project.find', 'project.grep'})
 
@@ -22,8 +22,15 @@ def concurrency_from_env() -> int:
     return limit
 
 
-def is_concurrency_safe(request) -> bool:
+def is_concurrency_safe(request: ToolRequest) -> bool:
     return request.name in SAFE_TOOLS
+
+
+def _is_parallel_safe(safe: Callable[[ToolCall], bool], call: ToolCall) -> bool:
+    try:
+        return safe(call) is True
+    except Exception:
+        return False
 
 
 async def schedule_calls(
@@ -37,31 +44,42 @@ async def schedule_calls(
     """Exclusive calls are barriers. Only dispatch overlaps, results stay ordered."""
     if not 1 <= limit <= 8:
         raise ValueError('concurrency must be from 1 to 8')
-    running: dict[asyncio.Task, int] = {}
+    running: dict[asyncio.Task[dict[str, Any]], int] = {}
     results: dict[int, dict[str, Any]] = {}
     next_index = 0
-    reason = None
+    reason: str | None = None
     watcher = asyncio.create_task(stop.wait()) if stop is not None else None
+
+    def should_stop(*, prefer_user_stop: bool = False) -> bool:
+        nonlocal reason
+        if prefer_user_stop and stop is not None and stop.is_set():
+            reason = 'stopped by user'
+            return True
+        if reason is not None:
+            return True
+        if stop is not None and stop.is_set():
+            reason = 'stopped by user'
+            return True
+        return False
 
     async def collect(*, one: bool = False) -> None:
         nonlocal reason
-        if not running:
-            return
-        waiting = set(running)
-        if watcher is not None:
-            waiting.add(watcher)
-        done, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
-        for task in done.intersection(running):
-            index = running.pop(task)
-            try:
-                results[index] = task.result()
-            except PermissionError as exc:
-                results[index] = {'status': 'denied', 'reason': str(exc)}
-                reason = str(exc)
-            except Exception as exc:
-                results[index] = {'status': 'error', 'error': str(exc)}
-        if not one and running and not (stop is not None and stop.is_set()):
-            await collect()
+        while running:
+            waiting: set[asyncio.Task[Any]] = set(running)
+            if watcher is not None:
+                waiting.add(watcher)
+            done, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+            for task in done.intersection(running):
+                index = running.pop(task)
+                try:
+                    results[index] = task.result()
+                except PermissionError as exc:
+                    results[index] = {'status': 'denied', 'reason': str(exc)}
+                    reason = str(exc)
+                except Exception as exc:
+                    results[index] = {'status': 'error', 'error': str(exc)}
+            if one or (stop is not None and stop.is_set()):
+                return
 
     async def drain() -> None:
         if not running:
@@ -81,37 +99,22 @@ async def schedule_calls(
 
     try:
         while next_index < len(batch.calls):
-            if reason is not None:
-                break
-            if stop is not None and stop.is_set():
-                reason = 'stopped by user'
+            if should_stop():
                 break
             call = batch.calls[next_index]
-            try:
-                parallel = safe(call) is True
-            except Exception:
-                parallel = False
+            parallel = _is_parallel_safe(safe, call)
             if not parallel:
                 await collect()
             elif len(running) >= limit:
                 await collect(one=True)
-            if stop is not None and stop.is_set():
-                reason = 'stopped by user'
-                break
-            if reason is not None:
+            if should_stop(prefer_user_stop=True):
                 break
             # Admission may have changed while a pool slot was awaited.
-            try:
-                still_parallel = safe(call) is True
-            except Exception:
-                still_parallel = False
+            still_parallel = _is_parallel_safe(safe, call)
             if parallel and not still_parallel:
                 await collect()
                 parallel = False
-            if reason is not None:
-                break
-            if stop is not None and stop.is_set():
-                reason = 'stopped by user'
+            if should_stop():
                 break
             try:
                 args = await prepare(call)
