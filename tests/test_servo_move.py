@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import json
+import threading
 import time
 import uuid
 
@@ -219,20 +220,40 @@ def test_http_approval_binds_order_and_identity(tmp_path,monkeypatch,mutation):
     asyncio.run(scenario())
 
 
-def test_chat_stop_waits_for_confirmed_partial_cancellation(tmp_path):
+def test_chat_stop_waits_for_confirmed_partial_cancellation(tmp_path, monkeypatch):
+    from odessy.devices.servo_simulation import SimulatedServoClient
+
+    first_step = threading.Event()
+    cancel_received = threading.Event()
+    original_cancel = SimulatedServoClient.cancel
+
+    def cancel(client, operation_id):
+        original_cancel(client, operation_id)
+        cancel_received.set()
+
+    def hold_first_step(_seconds):
+        first_step.set()
+        assert cancel_received.wait(5), 'servo cancellation was not delivered'
+
+    monkeypatch.setattr(SimulatedServoClient, 'cancel', cancel)
+
     async def scenario():
         fleet=ServoSimulationFleet(tmp_path/'jobs.sqlite',tmp_path/'mount')
         try:
+            fleet.connection.controller.sleep = hold_first_step
             server=RaspFanServer(fleet,lambda:'session')
             task=asyncio.create_task(server.call_tool('servo.move',{'device_id':'raspfan','moves':MOVES},before_dispatch=lambda:None))
-            while len(fleet.driver.pulses)<1:
-                await asyncio.sleep(.005)
+            # Hold motion until the real cancellation path has reached the device.
+            assert await asyncio.to_thread(first_step.wait, 5)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
             assert fleet.jobs[-1].state=='cancelled'
             assert fleet.jobs[-1].result['pwm_off_confirmed']
+            assert fleet.jobs[-1].result['completed_steps'] == 1
+            assert len(fleet.driver.pulses) == 1
         finally:
+            cancel_received.set()
             fleet.close()
     asyncio.run(scenario())
 
