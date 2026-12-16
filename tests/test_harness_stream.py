@@ -24,6 +24,7 @@ import pytest
 from odessy.runtime_backends import RuntimeCapabilityUnavailable
 from odessy.runtime_backends.harness import HarnessRuntime
 from odessy.runtime_backends.harness.bridge import BridgeError, LiveBridge, free_port
+from odessy.runtime_backends.harness.process import HarnessProcess
 from odessy.runtime_backends.harness.stream import Delta, TurnStream
 
 from test_harness_runtime import FAKE_RUNTIME, FakeSession, make_config
@@ -618,9 +619,41 @@ def test_a_late_chunk_after_settlement_changes_nothing(tmp_path, fake, monkeypat
         run(runtime.close())
 
 
-def test_a_retry_keeps_the_partial_attempt_visible(tmp_path, fake, monkeypatch):
-    """Verify a retry keeps the partial attempt visible."""
-    runtime = bridged_runtime(tmp_path, fake, monkeypatch, bridge="retry")
+@pytest.mark.parametrize("bridge_after_reply", [False, True])
+def test_a_retry_keeps_the_partial_attempt_visible(tmp_path, fake, monkeypatch, bridge_after_reply):
+    """Settle only after this fixture's retry frames have reached the translator."""
+    prompt_replied = threading.Event()
+    retry_ended = threading.Event()
+    original_call = HarnessProcess.call
+    original_feed = TurnStream.feed
+    original_read = LiveBridge._read_loop
+
+    def feed(stream, message):
+        events = original_feed(stream, message)
+        if (isinstance(message, dict)
+                and isinstance(message.get("frame"), dict)
+                and message["frame"].get("type") == "end"
+                and message["frame"].get("attempt") == 2):
+            retry_ended.set()
+        return events
+
+    def call(process, method, *args, **kwargs):
+        reply = original_call(process, method, *args, **kwargs)
+        if method == "session/prompt":
+            prompt_replied.set()
+            # ACP stdout and the live socket have independent reader threads.
+            assert retry_ended.wait(5), "retry frames were not consumed"
+        return reply
+
+    def read(bridge):
+        if bridge_after_reply:
+            assert prompt_replied.wait(5), "prompt did not settle"
+        return original_read(bridge)
+
+    monkeypatch.setattr(HarnessProcess, "call", call)
+    monkeypatch.setattr(TurnStream, "feed", feed)
+    monkeypatch.setattr(LiveBridge, "_read_loop", read)
+    runtime = bridged_runtime(tmp_path, fake, monkeypatch, bridge="retry", delay_ms=0)
     session = runtime._session
     try:
         run(runtime.run_turn("hello"))
