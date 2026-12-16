@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../../app/preferences/desktop_preferences.dart';
-import '../../../app/theme.dart';
 import '../controllers/desktop_preferences_controller.dart';
 
 /// Real, durable appearance preferences for the Settings "General" section.
@@ -29,8 +28,11 @@ class _AppearancePreferencesState extends State<AppearancePreferences> {
   @override
   void initState() {
     super.initState();
-    final controller = widget.controller;
-    if (!controller.loaded && !controller.loading) controller.load();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final controller = widget.controller;
+      if (!controller.loaded && !controller.loading) controller.load();
+    });
   }
 
   void _edit(DesktopPreferences next) {
@@ -207,66 +209,39 @@ class _ThemePicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final actions = theme.extension<VoyageActions>();
-    final highContrast = MediaQuery.highContrastOf(context);
-    final animate = !MediaQuery.disableAnimationsOf(context) && !highContrast;
-    final duration =
-        animate ? const Duration(milliseconds: 140) : Duration.zero;
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: scheme.surface,
-        shape: StadiumBorder(side: BorderSide(color: scheme.outlineVariant)),
-      ),
-      child: SegmentedButton<DesktopTheme>(
-        key: const Key('ui-preferences-theme'),
-        showSelectedIcon: false,
-        style: ButtonStyle(
-          animationDuration: duration,
-          padding:
-              const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 2)),
-          side: const WidgetStatePropertyAll(BorderSide.none),
-          backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
-        ),
-        segments: [
-          for (final option in const [
-            DesktopTheme.dark,
-            DesktopTheme.trojan,
-            DesktopTheme.light,
-            DesktopTheme.system,
-          ])
-            ButtonSegment(
-              value: option,
-              label: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: AnimatedContainer(
-                  key: ValueKey('theme-pill-${option.name}'),
-                  duration: duration,
-                  curve: Curves.easeOutCubic,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                  decoration: ShapeDecoration(
-                    shape: StadiumBorder(
-                      side: highContrast && selected == option
-                          ? BorderSide(
-                              color: actions?.ink ?? scheme.onPrimary, width: 2)
-                          : BorderSide.none,
-                    ),
-                    color: selected == option && onChanged != null
-                        ? (actions?.base ?? scheme.primary)
-                        : Colors.transparent,
-                  ),
-                  child: Text(option.label, textAlign: TextAlign.center),
-                ),
-              ),
+    final scheme = Theme.of(context).colorScheme;
+    return Wrap(
+      key: const Key('ui-preferences-theme'),
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final option in const [
+          DesktopTheme.light,
+          DesktopTheme.trojan,
+          DesktopTheme.dark,
+          DesktopTheme.britishRacingGreen,
+          DesktopTheme.britishRacingGreenProMax,
+          DesktopTheme.system,
+        ])
+          ChoiceChip(
+            key: ValueKey('theme-pill-${option.name}'),
+            label: Text(option.label),
+            selected: option == selected,
+            showCheckmark: true,
+            checkmarkColor: scheme.onSecondaryContainer,
+            selectedColor: scheme.secondaryContainer,
+            labelStyle: TextStyle(
+              color: option == selected
+                  ? scheme.onSecondaryContainer
+                  : scheme.onSurface,
             ),
-        ],
-        selected: {selected},
-        onSelectionChanged: onChanged == null
-            ? null
-            : (selection) => onChanged!(selection.first),
-      ),
+            onSelected: onChanged == null
+                ? null
+                : (value) {
+                    if (value) onChanged!(option);
+                  },
+          ),
+      ],
     );
   }
 }

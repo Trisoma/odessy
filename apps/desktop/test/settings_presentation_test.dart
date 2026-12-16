@@ -433,7 +433,7 @@ void main() {
         devices: () => devices++,
         management: () => management++,
         toggleTheme: () => themes++);
-    await tester.tap(find.text('Use Trojan'));
+    await tester.tap(find.text('Use Trojan Legacy'));
     await selectSettingsSection(tester, SettingsSections.models);
     await tester.ensureVisible(find.text('Configure a model'));
     await tester.pumpAndSettle();

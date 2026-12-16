@@ -262,7 +262,7 @@ void main() {
     await tester.pumpWidget(OdessyApp(api: DemoApi()));
     await tester.pumpAndSettle();
     final button = find.byKey(const Key('workspace-theme-switch'));
-    expect(tester.widget<IconButton>(button).tooltip, 'Use Trojan');
+    expect(tester.widget<IconButton>(button).tooltip, 'Use Trojan Legacy');
     expect(
         tester
             .widget<VoyageIcon>(

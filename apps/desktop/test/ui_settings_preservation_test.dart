@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odessy_desktop/app/preferences/desktop_preferences.dart';
 import 'package:odessy_desktop/app/session_controller.dart';
@@ -60,21 +61,17 @@ void main() {
     expect(find.byKey(const Key('ui-preferences-unsaved')), findsNothing);
     expect(store.saves, 0);
 
-    await tester.tap(find.text('Marble'));
+    await tester.tap(find.text('Greek Marble'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('ui-preferences-unsaved')), findsOneWidget);
     expect(store.saves, 0);
     expect(controller.value.theme, DesktopTheme.light);
-    final selected = tester.widget<AnimatedContainer>(
-        find.byKey(const ValueKey('theme-pill-light')));
-    final deselected = tester.widget<AnimatedContainer>(
-        find.byKey(const ValueKey('theme-pill-dark')));
-    final theme = Theme.of(
-        tester.element(find.byKey(const ValueKey('theme-pill-light'))));
-    expect((selected.decoration as ShapeDecoration).color,
-        theme.extension<VoyageActions>()!.base);
-    expect(
-        (deselected.decoration as ShapeDecoration).color, Colors.transparent);
+    final selected = tester
+        .widget<ChoiceChip>(find.byKey(const ValueKey('theme-pill-light')));
+    final deselected = tester
+        .widget<ChoiceChip>(find.byKey(const ValueKey('theme-pill-dark')));
+    expect(selected.selected, isTrue);
+    expect(deselected.selected, isFalse);
 
     await tester.tap(find.byKey(const Key('ui-preferences-save')));
     await tester.pumpAndSettle();
@@ -84,13 +81,52 @@ void main() {
     expect(find.byKey(const Key('ui-preferences-status')), findsOneWidget);
   });
 
+  testWidgets(
+      'appearance offers five built-in themes plus System at narrow widths',
+      (tester) async {
+    final store = _Store();
+    final controller = DesktopPreferencesController(store);
+    addTearDown(controller.dispose);
+    await _pumpAppearance(tester, controller, size: const Size(360, 1000));
+
+    for (final name in [
+      'Greek Marble',
+      'Trojan Legacy',
+      'Odyssey',
+      'British Racing Green',
+      'British Racing Green Pro Max',
+      'System'
+    ]) {
+      expect(find.widgetWithText(ChoiceChip, name), findsOneWidget);
+    }
+    final proMax =
+        find.widgetWithText(ChoiceChip, 'British Racing Green Pro Max');
+    final width =
+        tester.getSize(find.byKey(const Key('ui-preferences-theme'))).width;
+    expect(tester.getSize(proMax).width, lessThanOrEqualTo(width));
+    final focus = tester.widget<ChoiceChip>(proMax);
+    expect(focus.selected, isFalse);
+    await tester.tap(proMax);
+    await tester.pumpAndSettle();
+    expect(controller.value.theme, DesktopTheme.britishRacingGreenProMax);
+    expect(store.saves, 0);
+
+    for (var index = 0; index < 6; index++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(controller.value.theme, DesktopTheme.system);
+    expect(store.saves, 0);
+  });
+
   testWidgets('conflict is reported and the draft is kept', (tester) async {
     final store = _Store();
     final controller = DesktopPreferencesController(store);
     addTearDown(controller.dispose);
     await _pumpAppearance(tester, controller);
 
-    await tester.tap(find.text('Marble'));
+    await tester.tap(find.text('Greek Marble'));
     await tester.pumpAndSettle();
     store.saveError = const PreferencesConflict();
     await tester.tap(find.byKey(const Key('ui-preferences-save')));
@@ -176,6 +212,17 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    final rail = find.byKey(const Key('settings-navigation-surface'));
+    final railFilter =
+        find.descendant(of: rail, matching: find.byType(BackdropFilter));
+    expect(railFilter, findsOneWidget);
+    await tester.tap(find.byKey(const Key('ui-preferences-transparency')));
+    await tester.pumpAndSettle();
+    expect(railFilter, findsNothing);
+    await tester.tap(find.byKey(const Key('ui-preferences-transparency')));
+    await tester.pumpAndSettle();
+    expect(railFilter, findsOneWidget);
+
     await open(SettingsSections.models);
     expect(find.text('Set up a model'), findsOneWidget);
     expect(find.text('Saved profiles'), findsOneWidget);
@@ -213,7 +260,7 @@ void main() {
                 controller: session, preferencesController: controller))));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Marble'));
+    await tester.tap(find.text('Greek Marble'));
     await tester.pumpAndSettle();
     expect(controller.dirty, isTrue);
 

@@ -227,7 +227,7 @@ class _OdessyAppState extends State<OdessyApp> {
   ThemeMode get preferenceMode => switch (preferences.value.theme) {
         DesktopTheme.system => ThemeMode.system,
         DesktopTheme.light => ThemeMode.light,
-        DesktopTheme.dark || DesktopTheme.trojan => ThemeMode.dark,
+        _ => ThemeMode.dark,
       };
   void _toggleTheme() {
     unawaited(preferences.saveTheme(
@@ -916,8 +916,16 @@ class _OdessyAppState extends State<OdessyApp> {
           title: 'Odessy',
           debugShowCheckedModeBanner: false,
           theme: odessyTheme(Brightness.light),
-          darkTheme: odessyTheme(Brightness.dark,
-              trojan: preferences.value.theme == DesktopTheme.trojan),
+          darkTheme: odessyTheme(
+            Brightness.dark,
+            trojan: preferences.value.theme == DesktopTheme.trojan,
+            racingGreen: switch (preferences.value.theme) {
+              DesktopTheme.britishRacingGreen => RacingGreenFinish.satin,
+              DesktopTheme.britishRacingGreenProMax =>
+                RacingGreenFinish.brushed,
+              _ => null,
+            },
+          ),
           themeAnimationStyle:
               MediaQuery.maybeDisableAnimationsOf(context) == true
                   ? AnimationStyle.noAnimation

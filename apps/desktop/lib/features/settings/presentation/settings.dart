@@ -247,47 +247,72 @@ class _SettingsPageState extends State<SettingsPage> {
     super.dispose();
   }
 
-  Widget _rail(BuildContext context) => SizedBox(
-      width: 206,
+  Widget _rail(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return SizedBox(
+      width: 230,
       child: ListView(
-          key: const Key('settings-section-list'),
-          shrinkWrap: true,
-          children: [
+        key: const Key('settings-section-list'),
+        padding: const EdgeInsets.fromLTRB(12, 20, 12, 12),
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+            child: Semantics(
+              header: true,
+              child: Text('Preferences', style: theme.textTheme.labelMedium),
+            ),
+          ),
+          for (final name in SettingsSections.all)
             Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 0, 18),
-                child: Semantics(
-                    header: true,
-                    child: Text('Preferences',
-                        style: Theme.of(context).textTheme.bodySmall))),
-            for (final name in SettingsSections.all)
-              ListTile(
-                  key: ValueKey('settings-section-$name'),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-                  selected: section == name,
-                  selectedTileColor:
-                      Theme.of(context).colorScheme.secondaryContainer,
-                  selectedColor:
-                      Theme.of(context).colorScheme.onSecondaryContainer,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10)),
-                  minVerticalPadding: 18,
-                  leading: Icon(
-                      switch (name) {
-                        SettingsSections.general => Icons.tune,
-                        SettingsSections.models => Icons.hub_outlined,
-                        SettingsSections.stt => Icons.hearing_outlined,
-                        SettingsSections.tts =>
-                          Icons.record_voice_over_outlined,
-                        SettingsSections.voice => Icons.mic_none,
-                        SettingsSections.devices => Icons.shield_outlined,
-                        SettingsSections.advanced => Icons.code,
-                        _ => Icons.inventory_2_outlined
-                      },
-                      size: 19),
-                  title:
-                      Text(name, style: Theme.of(context).textTheme.labelLarge),
-                  onTap: () => _selectSection(name)),
-          ]));
+              padding: const EdgeInsets.only(bottom: 2),
+              child: ListTile(
+                key: ValueKey('settings-section-$name'),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                selected: section == name,
+                selectedTileColor: scheme.secondaryContainer.withValues(
+                  alpha: MediaQuery.highContrastOf(context) ? 1 : .65,
+                ),
+                selectedColor: scheme.onSecondaryContainer,
+                textColor: scheme.onSurfaceVariant,
+                iconColor: scheme.onSurfaceVariant,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(OdessyTokens.radiusSmall),
+                ),
+                minVerticalPadding: 8,
+                minTileHeight: 44,
+                minLeadingWidth: 18,
+                horizontalTitleGap: 10,
+                leading: Icon(
+                  switch (name) {
+                    SettingsSections.general => Icons.tune,
+                    SettingsSections.models => Icons.hub_outlined,
+                    SettingsSections.stt => Icons.hearing_outlined,
+                    SettingsSections.tts => Icons.record_voice_over_outlined,
+                    SettingsSections.voice => Icons.mic_none,
+                    SettingsSections.devices => Icons.shield_outlined,
+                    SettingsSections.advanced => Icons.code,
+                    _ => Icons.inventory_2_outlined,
+                  },
+                  size: 17,
+                ),
+                title: Text(
+                  name,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: section == name
+                        ? scheme.onSecondaryContainer
+                        : scheme.onSurfaceVariant,
+                    fontWeight:
+                        section == name ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                ),
+                onTap: () => _selectSection(name),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _narrowPicker(BuildContext context) => KeyedSubtree(
       key: const Key('settings-section-picker'),
@@ -351,6 +376,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) => ListenableBuilder(
       listenable: Listenable.merge([
         form,
+        if (widget.preferencesController != null) widget.preferencesController!,
         if (components != null) components!,
         if (widget.readiness != null) widget.readiness!
       ]),
@@ -358,6 +384,8 @@ class _SettingsPageState extends State<SettingsPage> {
           title: section,
           description: DesktopCopy.settingsDescription,
           navigation: _rail(context),
+          reduceTransparency:
+              widget.preferencesController?.value.reduceTransparency ?? false,
           compactNavigation: _narrowPicker(context),
           child: _content(context)));
 
