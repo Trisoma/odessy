@@ -1,6 +1,7 @@
 """Regression tests for WorkspaceInspector tree resilience, ReviewedWrite.capture, and recorded_outputs."""
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -32,8 +33,7 @@ class _FlakyEntryPolicy:
         return PolicyDecision('allow', 'test_allow', 'low')
 
 
-@pytest.mark.asyncio
-async def test_tree_skips_entry_when_policy_raises_permission_error(tmp_path):
+def test_tree_skips_entry_when_policy_raises_permission_error(tmp_path):
     (tmp_path / 'visible.txt').write_text('ok', encoding='utf-8')
     (tmp_path / 'forbidden.txt').write_text('nope', encoding='utf-8')
     policy = _FlakyEntryPolicy(tmp_path)
@@ -48,12 +48,11 @@ async def test_tree_skips_entry_when_policy_raises_permission_error(tmp_path):
     )
     inspector = WorkspaceInspector(lambda _sid: binding)
 
-    result = await inspector.tree('s1', '.')
+    result = asyncio.run(inspector.tree('s1', '.'))
     names = [entry['name'] for entry in result['entries']]
     assert names == ['visible.txt']
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ('request_id', 'arguments'),
     [
@@ -64,7 +63,7 @@ async def test_tree_skips_entry_when_policy_raises_permission_error(tmp_path):
         (True, {'path': 'a.txt', 'content': 'hi'}),
     ],
 )
-async def test_reviewed_write_capture_rejects_malformed_arguments_and_request_id(
+def test_reviewed_write_capture_rejects_malformed_arguments_and_request_id(
     tmp_path, request_id, arguments
 ):
     policy = _FlakyEntryPolicy(tmp_path)
@@ -81,7 +80,7 @@ async def test_reviewed_write_capture_rejects_malformed_arguments_and_request_id
     req = SimpleNamespace(name='filesystem.write', arguments=arguments)
 
     with pytest.raises(InspectorError) as exc_info:
-        await ReviewedWrite.capture(inspector, 's1', request_id, req)
+        asyncio.run(ReviewedWrite.capture(inspector, 's1', request_id, req))
     assert exc_info.value.status == 400
 
 
