@@ -132,7 +132,7 @@ class PairedServer:
                 f"{self.host.alias} was re-enrolled (certificate changed); a new approval is required"
             )
         revision = details.get("grant_revision")
-        if not isinstance(revision, int) or revision != self.host.grant_revision:
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision != self.host.grant_revision:
             raise PairedTrustError(
                 f"local permission revision changed ({self.host.grant_revision} -> {revision}); "
                 "a new approval is required"
@@ -186,7 +186,7 @@ def paired_host(env: Mapping[str, str] | None = None, *, prober=None) -> PairedH
         )
     fingerprint = details.get("fingerprint_sha256")
     revision = details.get("grant_revision")
-    if not isinstance(fingerprint, str) or not isinstance(revision, int):
+    if not isinstance(fingerprint, str) or isinstance(revision, bool) or not isinstance(revision, int):
         raise PairedConfigError(
             "the trust registry did not report a certificate fingerprint and revision; "
             "approvals cannot be bound, so paired mode will not start"
@@ -299,7 +299,17 @@ def probe(host: PairedHost, *, timeout: float = PROBE_SECONDS) -> dict[str, obje
     except json.JSONDecodeError as error:
         result.update(ok=False, detail=f"peers list returned unreadable JSON: {error}")
         return result
-    peers = listing.get("peers") or []
+    if not isinstance(listing, dict):
+        result.update(ok=False, detail="peers list JSON must be an object")
+        return result
+    raw_peers = listing.get("peers")
+    if raw_peers is None:
+        peers = []
+    elif isinstance(raw_peers, list):
+        peers = [peer for peer in raw_peers if isinstance(peer, dict)]
+    else:
+        result.update(ok=False, detail="peers list field 'peers' must be a list")
+        return result
     enrolled = next((peer for peer in peers if peer.get("alias") == host.alias), None)
     result.update(
         ok=True,
