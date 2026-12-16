@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:odessy_client/odessy_client.dart';
 import 'package:odessy_desktop/app/app.dart';
 import 'package:odessy_desktop/app/preferences/desktop_preferences.dart';
+import 'package:odessy_desktop/app/theme.dart';
 
 import 'component_settings_test.dart' show SavedComponents;
 
@@ -137,7 +138,7 @@ void main() {
     await capturePalette('trojan');
     await tester.tap(find.byKey(const ValueKey('settings-section-General')));
     await settle();
-    await tester.tap(find.text('Marble'));
+    await tester.tap(find.text('Greek Marble'));
     await settle();
     final saveAppearance = find.byKey(const Key('ui-preferences-save'));
     await tester.ensureVisible(saveAppearance);
@@ -162,6 +163,47 @@ void main() {
     await settle();
     await settle();
     expect(find.byKey(const Key('conversation-activity-track')), findsNothing);
+    for (final (label, name, texture) in [
+      (
+        'British Racing Green',
+        'british-racing-green',
+        OdessyTexture.satinGreen
+      ),
+      (
+        'British Racing Green Pro Max',
+        'british-racing-green-pro-max',
+        OdessyTexture.brushedGreen
+      ),
+    ]) {
+      await open('Settings');
+      final picker = find.text(label);
+      await tester.ensureVisible(picker);
+      await tester.tap(picker);
+      await settle();
+      expect(
+          Theme.of(tester.element(picker))
+              .extension<OdessySurfaceStyle>()
+              ?.texture,
+          texture);
+      await tester.ensureVisible(saveAppearance);
+      await tester.tap(saveAppearance);
+      await settle();
+      await Scrollable.ensureVisible(
+          tester.element(find.byKey(const Key('ui-preferences-theme'))),
+          alignment: .26);
+      await settle();
+      await tester.runAsync(() => capture('appearance-$name-settings'));
+      await open('Assistant');
+      final tile = tester
+          .widget<TextButton>(find.byKey(const ValueKey('nav-Assistant')));
+      expect(tile.style?.backgroundColor?.resolve({}), const Color(0xff29463a));
+      expect(
+          find.descendant(
+              of: find.byKey(const Key('project-chat-sidebar')),
+              matching: find.byType(BackdropFilter)),
+          findsOneWidget);
+      await tester.runAsync(() => capture('appearance-$name-chat'));
+    }
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

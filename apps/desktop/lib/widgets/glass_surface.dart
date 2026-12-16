@@ -28,7 +28,13 @@ class GlassSurface extends StatelessWidget {
     final opaque = reduceTransparency ||
         (media?.highContrast ?? false) ||
         (media?.disableAnimations ?? false);
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    // Diffuse the brushed canvas grain without making the satin panel opaque.
+    final satinBlur = theme.extension<OdessySurfaceStyle>()?.texture ==
+            OdessyTexture.brushedGreen
+        ? 16.0
+        : 3.0;
     final base = scheme.surfaceContainer;
     final panel = DecoratedBox(
       decoration: BoxDecoration(
@@ -70,7 +76,8 @@ class GlassSurface extends StatelessWidget {
           ? panel
           : BackdropFilter(
               filter: ImageFilter.blur(
-                  sigmaX: satin ? 3 : 10, sigmaY: satin ? 3 : 10),
+                  sigmaX: satin ? satinBlur : 10,
+                  sigmaY: satin ? satinBlur : 10),
               child: panel,
             ),
     );

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app/theme.dart';
+import 'glass_surface.dart';
 
 /// Responsive settings rail. Forms and their draft ownership remain feature-owned.
 class SettingsScaffold extends StatelessWidget {
@@ -11,10 +12,12 @@ class SettingsScaffold extends StatelessWidget {
       required this.navigation,
       required this.compactNavigation,
       required this.child,
-      this.breakpoint = 760});
+      this.breakpoint = 760,
+      this.reduceTransparency = false});
   final String title, description;
   final Widget navigation, compactNavigation, child;
   final double breakpoint;
+  final bool reduceTransparency;
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
         final narrow = box.maxWidth < breakpoint;
@@ -50,11 +53,13 @@ class SettingsScaffold extends StatelessWidget {
                         ]))));
         if (narrow) return body;
         return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Material(
-              color: Theme.of(context).colorScheme.surfaceContainerLow,
-              child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 24, 12, 12),
-                  child: navigation)),
+          GlassSurface(
+            key: const Key('settings-navigation-surface'),
+            satin: true,
+            radius: 0,
+            reduceTransparency: reduceTransparency,
+            child: navigation,
+          ),
           Expanded(child: body),
         ]);
       });

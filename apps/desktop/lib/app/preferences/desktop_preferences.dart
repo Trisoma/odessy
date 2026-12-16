@@ -3,15 +3,19 @@ enum DesktopTheme {
   system,
   light,
   dark,
-  trojan;
+  trojan,
+  britishRacingGreen,
+  britishRacingGreenProMax;
 
   DesktopTheme get alternateVoyage => this == trojan ? dark : trojan;
 
   String get label => switch (this) {
         system => 'System',
-        light => 'Marble',
+        light => 'Greek Marble',
         dark => 'Odyssey',
-        trojan => 'Trojan',
+        trojan => 'Trojan Legacy',
+        britishRacingGreen => 'British Racing Green',
+        britishRacingGreenProMax => 'British Racing Green Pro Max',
       };
 }
 

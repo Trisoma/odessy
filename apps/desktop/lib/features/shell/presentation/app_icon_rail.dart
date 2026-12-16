@@ -27,10 +27,17 @@ class AppIconRail extends StatelessWidget {
     );
     final label = item.label == 'Assistant' ? 'Chat' : item.label;
     final theme = Theme.of(context);
-    final actions = theme.extension<VoyageActions>();
+    final scheme = theme.colorScheme;
+    final mutedSelection =
+        theme.extension<OdessySurfaceStyle>()?.texture.isRacingGreen == true &&
+            !MediaQuery.highContrastOf(context);
+    final actions = mutedSelection
+        ? const VoyageActions(Color(0xff29463a), Color(0xff335347),
+            Color(0xff233c31), Color(0xffd3e8da))
+        : theme.extension<VoyageActions>();
     final selectedStyle = item.selected
         ? actions?.filled(
-            theme.colorScheme,
+            scheme,
             reduceMotion: MediaQuery.disableAnimationsOf(context),
           )
         : null;
@@ -44,11 +51,10 @@ class AppIconRail extends StatelessWidget {
           style: (selectedStyle ??
                   TextButton.styleFrom(
                     foregroundColor: item.selected
-                        ? theme.colorScheme.onSecondaryContainer
-                        : theme.colorScheme.onSurfaceVariant,
-                    backgroundColor: item.selected
-                        ? theme.colorScheme.secondaryContainer
-                        : null,
+                        ? scheme.onSecondaryContainer
+                        : scheme.onSurfaceVariant,
+                    backgroundColor:
+                        item.selected ? scheme.secondaryContainer : null,
                   ))
               .copyWith(
             shape: WidgetStatePropertyAll(

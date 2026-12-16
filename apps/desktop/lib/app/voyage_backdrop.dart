@@ -169,6 +169,10 @@ class _VoyageTexturePainter extends CustomPainter {
 
   void _drawTexture(
       Canvas canvas, Rect bounds, OdessyTexture texture, double weight) {
+    if (texture.isRacingGreen) {
+      _drawRacingGreen(canvas, bounds, texture, weight);
+      return;
+    }
     final (primaryGlow, secondaryGlow) = switch (texture) {
       OdessyTexture.sea => (const Color(0x381f6fa8), const Color(0x1f5fb3b3)),
       OdessyTexture.marble => (
@@ -176,6 +180,10 @@ class _VoyageTexturePainter extends CustomPainter {
           const Color(0x245fb3b3)
         ),
       OdessyTexture.stone => (const Color(0x29b8864b), const Color(0x1ab5533c)),
+      OdessyTexture.satinGreen || OdessyTexture.brushedGreen => (
+          Colors.transparent,
+          Colors.transparent
+        ),
     };
     for (final (center, tint) in [
       (const Alignment(-1, -1), primaryGlow),
@@ -202,6 +210,67 @@ class _VoyageTexturePainter extends CustomPainter {
         _drawMarble(canvas, bounds, weight);
       case OdessyTexture.stone:
         _drawStone(canvas, bounds, weight);
+      case OdessyTexture.satinGreen || OdessyTexture.brushedGreen:
+        break;
+    }
+  }
+
+  void _drawRacingGreen(
+      Canvas canvas, Rect bounds, OdessyTexture texture, double weight) {
+    if (texture == OdessyTexture.satinGreen) {
+      canvas.drawRect(
+          bounds,
+          Paint()
+            ..shader = RadialGradient(
+              center: const Alignment(-.85, .9),
+              radius: 1.05,
+              colors: [
+                const Color(0xff193328).withValues(alpha: weight),
+                const Color(0xff0b100e).withValues(alpha: weight)
+              ],
+            ).createShader(bounds));
+      return;
+    }
+    canvas.drawRect(
+        bounds,
+        Paint()
+          ..shader = LinearGradient(
+            begin: const Alignment(-1, -.8),
+            end: const Alignment(.85, .8),
+            colors: const [
+              Color(0xff2b4036),
+              Color(0xff16221d),
+              Color(0xff0d1512),
+              Color(0xff1a2c23)
+            ].map((color) => color.withValues(alpha: weight)).toList(),
+            stops: const [0, .30, .69, 1],
+          ).createShader(bounds));
+    canvas.drawRect(
+        bounds,
+        Paint()
+          ..shader = LinearGradient(
+            begin: const Alignment(.9, -1),
+            end: const Alignment(-.35, 1),
+            colors: [
+              Colors.transparent,
+              const Color(0xffd4ebdc).withValues(alpha: .065 * weight),
+              Colors.transparent
+            ],
+            stops: const [.16, .44, .73],
+          ).createShader(bounds));
+    final grain = Paint()..strokeWidth = .7;
+    for (var y = 1; y < bounds.height; y++) {
+      for (var x = (y * 61) % 103 - 103; x < bounds.width;) {
+        final seed = (x * 982451653 ^ y * 961748941) & 0xffff;
+        final length = 35 + seed % 143;
+        final alpha = ((2 + seed % 7) * weight).round();
+        grain.color = (seed & 4) == 0
+            ? Color.fromARGB(alpha, 209, 235, 217)
+            : Color.fromARGB(alpha, 5, 11, 8);
+        canvas.drawLine(Offset(x.toDouble(), y + .5),
+            Offset((x + length).toDouble(), y + .5), grain);
+        x += length + 7 + seed % 41;
+      }
     }
   }
 
