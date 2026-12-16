@@ -36,6 +36,7 @@ class HarnessMemoryInjector:
         prefix = prepared.get('prefix') or ''
         fingerprint = prepared.get('fingerprint') or ''
         if not prefix or not fingerprint:
+            self._fingerprints.pop(conversation_id, None)
             return user_text
         if self._fingerprints.get(conversation_id) == fingerprint:
             return user_text
@@ -55,8 +56,11 @@ def wrap_harness_runtime(runtime: Any, injector: HarnessMemoryInjector, conversa
         return
 
     async def _run_turn_with_memory(text: str, *args: Any, **kwargs: Any) -> Any:
+        previous_fingerprint = injector._fingerprints.get(conversation_id)
+        injected = False
         try:
             prompt = await asyncio.to_thread(injector.format_turn_text, conversation_id, text)
+            injected = prompt != text
         except Exception:
             logger.warning(
                 'Harness memory injection failed for conversation %s; proceeding without memory prefix',
@@ -64,7 +68,15 @@ def wrap_harness_runtime(runtime: Any, injector: HarnessMemoryInjector, conversa
                 exc_info=True,
             )
             prompt = text
-        return await original_run_turn(prompt, *args, **kwargs)
+        try:
+            return await original_run_turn(prompt, *args, **kwargs)
+        except BaseException:
+            if injected:
+                if previous_fingerprint is None:
+                    injector.invalidate(conversation_id)
+                else:
+                    injector._fingerprints[conversation_id] = previous_fingerprint
+            raise
 
     runtime.run_turn = _run_turn_with_memory
     runtime._odessy_memory_wrapped = True

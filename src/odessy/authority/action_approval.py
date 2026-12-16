@@ -17,7 +17,7 @@ from odessy.tools.external_tools import external_tool
 
 
 def _plain(value: Any) -> Any:
-    if is_dataclass(value):
+    if is_dataclass(value) and not isinstance(value, type):
         return {field.name: _plain(getattr(value, field.name)) for field in fields(value)}
     if isinstance(value, Mapping):
         if any(not isinstance(key, str) for key in value):
@@ -121,6 +121,8 @@ def build_action_approval(request, decision, policy, *, call_id: str, execution_
     if not isinstance(host, str) or not re.fullmatch(r'[A-Za-z0-9_.:/@ -]{1,160}', host):
         raise ValueError('Invalid approval host')
     args = _plain(request.arguments)
+    if not isinstance(args, dict):
+        raise ValueError('Approval arguments must be a mapping')
     external = external_tool(request.name)
     external_binding = None if external is None else _plain(external)
     paths = {}
@@ -157,9 +159,13 @@ def build_action_approval(request, decision, policy, *, call_id: str, execution_
         prompt = f'Read device status for {device_label}. Risk: {decision.risk}.'
     elif request.name == 'servo.move':
         from odessy.devices.servo_plan import sequence_label
-        prompt = f'{device_label} · {sequence_label(args["moves"])}. Risk: {decision.risk}.'
+        prompt = f'{device_label} · {sequence_label(args.get("moves"))}. Risk: {decision.risk}.'
     elif request.name == 'servo.gesture':
-        prompt = f'{device_label} · {args["gesture"].title()} × {args["repeats"]}. Risk: {decision.risk}.'
+        gesture = args.get('gesture')
+        repeats = args.get('repeats')
+        if not isinstance(gesture, str) or not gesture or type(repeats) is not int:
+            raise ValueError('Invalid servo.gesture approval arguments')
+        prompt = f'{device_label} · {gesture.title()} × {repeats}. Risk: {decision.risk}.'
     display_paths = paths or {key: value for key, value in args.items() if key in PATH_ARGUMENTS and isinstance(value, str)}
     for key, value in sorted(display_paths.items()):
         prompt += f' {key}: {_display(value)}.'

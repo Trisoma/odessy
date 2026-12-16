@@ -289,12 +289,12 @@ def adopt_live_session(service: ConversationService, *, project_id: str, session
     """
     conversation_id = hashlib.sha256(f'live:{session_id}'.encode()).hexdigest()[:32]
     try:
-        row = service.store.get(conversation_id)
+        service.store.get(conversation_id)
     except StorageError as exc:
         if getattr(exc, 'code', '') != 'not_found':
             raise
-        row = service.store.create(conversation_id=conversation_id, project_id=project_id,
-                                   engine=engine, profile=profile, title=title)
+        service.store.create(conversation_id=conversation_id, project_id=project_id,
+                             engine=engine, profile=profile, title=title)
     for index, turn in enumerate(turns):
         user = turn.get('user') if isinstance(turn, Mapping) else None
         assistant = turn.get('assistant') if isinstance(turn, Mapping) else None

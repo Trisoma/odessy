@@ -19,7 +19,7 @@ _BASELINES: dict[str, str] = {}
 
 def _fingerprint(path: Path) -> str:
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        return hashlib.sha256(path.expanduser().read_bytes()).hexdigest()
     except FileNotFoundError:
         return "missing"
     except OSError:
@@ -35,14 +35,18 @@ class ConfigGuard:
 
     def __init__(self, paths: Iterable[Path]) -> None:
         self.paths = tuple(Path(path) for path in paths)
+        self._baselines: dict[str, str] = {}
         for path in self.paths:
-            _BASELINES.setdefault(_key(path), _fingerprint(path))
+            key = _key(path)
+            self._baselines[key] = _BASELINES.setdefault(key, _fingerprint(path))
 
     def changed(self) -> str | None:
         """Why this agent can no longer be trusted, or None."""
 
         for path in self.paths:
-            if _fingerprint(path) != _BASELINES[_key(path)]:
+            key = _key(path)
+            baseline = _BASELINES.get(key, self._baselines[key])
+            if _fingerprint(path) != baseline:
                 return f"{path.name} changed after Odessy read it; restart Odessy to load it again"
         return None
 

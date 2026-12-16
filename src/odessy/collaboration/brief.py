@@ -36,10 +36,11 @@ def build_task_brief(
     if clean_summary:
         cap = max(128, max_chars // 3)
         piece = f'Conversation summary: {clean_summary[:cap]}'
-        if used + len(piece) + 1 <= max_chars:
+        if used + len(piece) <= max_chars:
             sections.append(piece)
-            used += len(piece) + 1
+            used += len(piece)
 
+    facts_header = 'Approved project memory:\n'
     fact_lines: list[str] = []
     for item in facts:
         raw_text = item.get('text') if isinstance(item, Mapping) else item
@@ -47,25 +48,36 @@ def build_task_brief(
         if not text:
             continue
         line = f'- {text}'
-        if used + len(line) + 1 > max_chars:
+        extra = (
+            (1 if sections else 0) + len(facts_header) + len(line)
+            if not fact_lines
+            else 1 + len(line)
+        )
+        if used + extra > max_chars:
             break
         fact_lines.append(line)
-        used += len(line) + 1
+        used += extra
     if fact_lines:
-        sections.append('Approved project memory:\n' + '\n'.join(fact_lines))
+        sections.append(facts_header + '\n'.join(fact_lines))
 
+    constraints_header = 'Constraints:\n'
     constraint_lines: list[str] = []
     for item in constraints:
         text = redact_text(str(item or '')).strip()
         if not text:
             continue
         line = f'- {text}'
-        if used + len(line) + 1 > max_chars:
+        extra = (
+            (1 if sections else 0) + len(constraints_header) + len(line)
+            if not constraint_lines
+            else 1 + len(line)
+        )
+        if used + extra > max_chars:
             break
         constraint_lines.append(line)
-        used += len(line) + 1
+        used += extra
     if constraint_lines:
-        sections.append('Constraints:\n' + '\n'.join(constraint_lines))
+        sections.append(constraints_header + '\n'.join(constraint_lines))
 
     if not sections:
         return base_task
@@ -83,6 +95,7 @@ def memory_brief_provider(
     max_chars: int = DEFAULT_MAX_BRIEF_CHARS,
 ) -> Callable[[str], str]:
     """Return a ``task -> enriched_task`` callable backed by approved ``MemoryService`` facts."""
+    frozen_constraints = tuple(constraints)
 
     def provide(task: str) -> str:
         project_id = resolve_project_id()
@@ -102,7 +115,7 @@ def memory_brief_provider(
             task,
             facts=facts,
             summary=summary,
-            constraints=constraints,
+            constraints=frozen_constraints,
             max_chars=max_chars,
         )
 
