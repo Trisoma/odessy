@@ -7,8 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:odessy_client/odessy_client.dart';
 import 'package:odessy_desktop/app/setup/native_picker.dart';
 import 'package:odessy_desktop/app/theme.dart';
-import 'package:odessy_desktop/features/devices/presentation/pairing_page.dart';
 import 'package:odessy_desktop/features/setup/controllers/maintenance_controller.dart';
+import 'package:odessy_desktop/features/setup/presentation/maintenance_page.dart';
 import 'package:odessy_desktop/features/settings/presentation/provider_probe_panel.dart';
 
 class AcceptanceBackend implements SetupBackend {
@@ -104,22 +104,28 @@ void main() {
     expect(t.takeException(), isNull);
   });
   testWidgets(
-      'paired trust is distinct from connectivity and editing invalidates revocation review',
+      'verified pairing separates grants from connectivity and editing invalidates review',
       (t) async {
     viewport(t, const Size(1000, 950));
     final c = MaintenanceController(AcceptanceBackend());
-    await t.pumpWidget(
-        MaterialApp(home: Scaffold(body: PairingPage(controller: c))));
+    await t.pumpWidget(MaterialApp(
+        theme: odessyTheme(Brightness.dark),
+        home: Scaffold(body: MaintenancePage(controller: c, pairing: true))));
     await t.pumpAndSettle();
-    expect(find.textContaining('Trust: Revoked'), findsOneWidget);
-    expect(find.textContaining('Connection: unknown'), findsNWidgets(2));
-    await t.tap(find.text('Review revocation').first);
+    await t.tap(find.text('Inspect enrolled peers'));
     await t.pumpAndSettle();
-    await t.ensureVisible(find.text('Review operation'));
-    await t.tap(find.text('Review operation'));
+    expect(find.text('Telemetry grant: Not present'), findsOneWidget);
+    expect(find.text('Telemetry grant: Present'), findsOneWidget);
+    expect(find.text('Execution grant: Not present'), findsNWidgets(2));
+    expect(find.text('Address: Not reported'), findsNWidgets(2));
+    expect(find.text('Workspace: Not reported'), findsNWidgets(2));
+    await t.ensureVisible(find.text('Use peer laptop'));
+    await t.tap(find.text('Use peer laptop'));
+    await t.pumpAndSettle();
+    expect(c.fields['alias'], 'laptop');
+    await c.review('pair:grant-telemetry');
     await t.pumpAndSettle();
     expect(c.canApply, true);
-    expect(c.fields['alias'], 'laptop');
     c.update({...c.fields, 'alias': 'edge'});
     await t.pumpAndSettle();
     expect(c.canApply, false);
@@ -135,11 +141,22 @@ void main() {
         theme: odessyTheme(Brightness.dark),
         home: MediaQuery(
             data: const MediaQueryData(textScaler: TextScaler.linear(2)),
-            child: Scaffold(body: PairingPage(controller: c)))));
+            child: Scaffold(
+                body: MaintenancePage(controller: c, pairing: true)))));
     await t.pumpAndSettle();
-    await t.scrollUntilVisible(find.text('Review operation'), 500,
+    await t.scrollUntilVisible(find.text('Inspect enrolled peers'), 500,
+        scrollable: find.byType(Scrollable).first);
+    await t.tap(find.text('Inspect enrolled peers'));
+    await t.pumpAndSettle();
+    await t.scrollUntilVisible(find.text('Use peer laptop'), 500,
         scrollable: find.byType(Scrollable).first);
     expect(t.takeException(), isNull);
+    await c.review('pair:grant-telemetry');
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('pending-operation')), findsOneWidget);
+    expect(
+        find.text('Pending operation: pair:grant-telemetry'), findsOneWidget);
+    expect(c.canApply, true);
     await t.pumpWidget(const SizedBox());
     c.dispose();
   });
@@ -180,7 +197,9 @@ void main() {
                 picker: const UnavailablePicker())),
         'provider-tests');
     final c = MaintenanceController(AcceptanceBackend());
-    await capture(PairingPage(controller: c), 'device-pairing');
+    await c.inspect('pair:list');
+    await capture(
+        MaintenancePage(controller: c, pairing: true), 'device-pairing');
     await t.pumpWidget(const SizedBox());
     c.dispose();
   });
