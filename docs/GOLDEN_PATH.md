@@ -141,7 +141,7 @@ Use [the voice and device guide](devices/voice-control.md) for a Raspberry Pi ca
 | **Context, memory and documents** | Inspect context used by a turn, review project memory, or opt in to document indexing and follow retrieval citations. Availability depends on runtime and configuration. |
 | **Checkpoints** | Review or preview recorded workspace checkpoints. Windows supports checkpoint creation, listing, preview and restoration with handle-anchored protection. |
 | **Activity & usage** | Check recorded activity and model usage for this installation. |
-| **Devices, Jobs and Handoffs** | Check available hosts, then inspect recorded jobs or handoffs when the corresponding feature has activity. |
+| **Devices and Jobs** | Check available hosts, then inspect recorded jobs when the job list has activity. |
 | **Settings** | Explore general appearance, models and connections, speech to text, text to speech, voice, devices and tool access, advanced settings and installation maintenance. |
 
 [Browse the illustrated desktop gallery](view/README.md) · [Current limitations](../LIMITATION.md)

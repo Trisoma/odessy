@@ -10,7 +10,7 @@ Use [Getting started](../getting-started.md) for desktop-managed source startup 
 
 The project/chat sidebar contains Odessy, New chat, Projects with nested chats,
 and Recent. The outer navigation keeps Activity & usage, Devices, Workspaces,
-Jobs, Handoffs and Settings reachable. Tools and installation management belong
+Jobs and Settings reachable. Tools and installation management belong
 in Settings, not as additional project-sidebar sections. Inspector panels keep
 advanced details out of the conversation/composer.
 

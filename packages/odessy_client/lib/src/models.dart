@@ -25,7 +25,6 @@ class Session {
     this.contextCompactionEnabled = false,
     List<String>? availableProfiles,
     this.engine,
-    this.handoffsAvailable = true,
     List<ChatMessage> messages = const [],
     List<Json> pending = const [],
     List<SessionEvent> events = const [],
@@ -54,7 +53,6 @@ class Session {
   /// Which backend runs this session and what it can actually do. Null for an older
   /// service; diagnostics only — a conversation must render without it.
   final EngineInfo? engine;
-  final bool handoffsAvailable;
   final List<ChatMessage> messages;
   final List<Json> pending;
   final List<SessionEvent> events;
@@ -167,7 +165,6 @@ class Session {
               Map<String, dynamic>.from(json['engine'] as Map),
             )
           : null,
-      handoffsAvailable: json['handoffs_available'] != false,
       pending: List<Json>.unmodifiable([
         ...(json['pending_approvals'] as List? ?? []).map(
           (e) => Map<String, dynamic>.from(e),
@@ -280,7 +277,6 @@ Session reduceSessionSnapshot(Session? current, Session incoming) {
     messages: incoming.messages,
     pending: incoming.pending,
     engine: incoming.engine,
-    handoffsAvailable: incoming.handoffsAvailable,
     events: events,
   );
 }

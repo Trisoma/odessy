@@ -129,9 +129,12 @@ and automatic mutation retries are refused; bounded errors remain visible.
 `SSH_NO_SHELL` with `authenticated=true` is transport authentication to a Git-only
 endpoint, not a monitorable computer. See [SSH setup](../setup/ssh-computers.md).
 
-The Handoffs client and `/runs` routes remain for compatibility. A standard
-session reports `handoffs_available: false` and rejects run requests with HTTP 503.
-Seeing a route in the registry or a page in a demo does not enable a runner.
+Older clients may still request `/runs*` and `/plan-runs*`. Those routes return
+HTTP 503 for valid requests to a known session; they never start a job. `/plan`
+returns the historical planning-unavailable error object for valid requests.
+Missing sessions still return HTTP 404 for valid requests, and malformed POST
+bodies still return HTTP 400 for known sessions. Session snapshots keep
+`handoffs_available: false` so older clients hide the retired page.
 
 The backend assigns response-channel identity. The client never sends a channel,
 risk, permission, action modification or model-written authorization. Interaction

@@ -155,7 +155,6 @@ class SessionController:
         #: agent loop that establishes ``audit_scope``, so its approval broker is handed
         #: this log explicitly; without one, nothing is recorded (never a fake record).
         self.audit = audit
-        self.runs = None
         self.memory = memory if memory is not None else ConversationMemory()
         self.selected_profile = selected_profile or next(iter(profiles))
         self.active_profile = None
@@ -512,7 +511,9 @@ class SessionController:
                 # surface, not conversation content; a client must not depend on it to render
                 # a turn.
                 'engine': self.engine_public(),
-                'handoffs_available': self.runs is not None,
+                # Protocol compatibility: older desktop clients treat a missing
+                # field as true and would show the retired Handoffs page.
+                'handoffs_available': False,
                 'events': [event.public() for event in self.runtime.events()]}
 
     def _validate_profile_name(self, name):
@@ -823,11 +824,7 @@ class SessionController:
     async def confirm_action(self, details):
         if self._stop.is_set() or self._closed:
             return False
-        approved = await self.interactions.request_approval(details)
-        if not approved and self.runs is not None and details.get('operation') == 'agent.run_continue':
-            # A refused handoff ends the run, which would otherwise keep its repository.
-            self.runs.decline(details['target_identity']['run_id'])
-        return approved
+        return await self.interactions.request_approval(details)
 
     async def _screen_direct(self, name, arguments, risk):
         """Screen a request that does not pass through the agent loop (a desktop job).
@@ -863,8 +860,7 @@ class SessionController:
         """
         from collections.abc import Mapping
         from odessy.authority.policy import collaboration_decision
-        jobs = getattr(self.runs, 'jobs', None) if name != 'agent.delegate' else None
-        participants = getattr(jobs or self.jobs, 'profiles', None)
+        participants = getattr(self.jobs, 'profiles', None)
         if not isinstance(participants, Mapping):
             return None
         settings = getattr(getattr(self.collaboration, 'config', None), 'settings', None)
@@ -881,22 +877,12 @@ class SessionController:
         risk = decision_value.get('risk', 'high')
         if name == 'agent.delegate' and not hasattr(self.jobs, 'preflight_submission'):
             await self._screen_direct(name, arguments, risk)
-        plan_run = name in {'agent.plan_run', 'agent.plan_continue'} and getattr(self, 'plan_runs', None) is not None
-        handoff = name in {'agent.run', 'agent.run_continue'} and self.runs is not None
-        if handoff or plan_run or (name == 'agent.delegate' and hasattr(self.jobs, 'preflight_submission')):
+        if name == 'agent.delegate' and hasattr(self.jobs, 'preflight_submission'):
             from pathlib import Path
             from odessy.authority.action_approval import build_action_approval
             from odessy.authority.policy import OdessyPolicy
             from odessy.runtime.types import PolicyDecision
             def target():
-                if name == 'agent.run':
-                    return self.runs.preflight_start(**arguments)
-                if name == 'agent.run_continue':
-                    return self.runs.preflight_continue(**arguments)
-                if name == 'agent.plan_run':
-                    return self.plan_runs.preflight_plan(arguments['steps'], arguments.get('workspace'))
-                if name == 'agent.plan_continue':
-                    return self.plan_runs.preflight_continue(**arguments)
                 return self.jobs.preflight_submission(arguments.get('participant'), arguments.get('task'),
                     mode=arguments.get('mode', 'advice'), workspace=arguments.get('workspace'))
             # The job manager's preflight first, for its specific messages; then the same
@@ -938,11 +924,6 @@ class SessionController:
 
     def answer_question(self, question_id, answer, *, channel='authenticated_ui'):
         return self.interactions.resolve_question(question_id, answer, channel=channel)
-
-    async def submit_plan(self, intent, workspace=''):
-        """Multi-step handoff planning has been removed; return an explicit error."""
-        del intent, workspace
-        return {'status': 'error', 'reason': 'multi-step handoff planning is unavailable'}
 
     async def _consult_participant(self, participant, text):
         """One explicit consultation, on the engine-independent product path.

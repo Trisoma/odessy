@@ -273,7 +273,7 @@ async def run_attempt(
         collaboration = None
         interaction_broker = None
         if case.participants:
-            collaboration_server, collaboration, jobs, runs = build_collaboration(workspace, recorder)
+            collaboration_server, collaboration, jobs = build_collaboration(workspace, recorder)
             externals.append(collaboration_server)
         if case.interactions:
             interaction_server, interaction_broker = build_interactions(recorder)
@@ -299,7 +299,6 @@ async def run_attempt(
         )
         if case.participants:
             agent._delegation_jobs = jobs
-            agent._delegation_runs = runs
         if case.access_mode:
             # Modes stay off the regression core. Approving a write here only lets
             # it reach the recorder inside this temporary workspace.

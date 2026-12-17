@@ -122,8 +122,8 @@ existing authorized SSH/stdio MCP mechanism. This worker is stdio-only; the
 launching operator trusts the stdio connection. The submitting Odessy still
 confirms delegation. It does not expose an unauthenticated network listener.
 
-Two-step handoff runs are no longer available in standard sessions. The
-[historical handoff page](../agent-handoff.md) explains the removal.
+Built-in multi-step handoff is retired. Use `agent.delegate` to start one
+job at a time; the coordinator does not automatically chain job results.
 
 ## HTTP service and UI diagnostic client
 

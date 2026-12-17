@@ -18,7 +18,6 @@ Release records, planned work, and project-level notes.
 
    ../contributing
    ../README
-   ../agent-handoff
    ../ARCHITECTURE
    ../repository-reference
    ../runtime-environment

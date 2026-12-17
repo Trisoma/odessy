@@ -138,10 +138,6 @@ class _DemoSidebarState extends State<DemoSidebar> {
                 entry(Icons.work_outline, 'Jobs',
                     selected: widget.destination == DemoDestination.jobs,
                     onTap: () => widget.onDestination(DemoDestination.jobs)),
-                entry(Icons.swap_horiz, 'Handoffs',
-                    selected: widget.destination == DemoDestination.handoffs,
-                    onTap: () =>
-                        widget.onDestination(DemoDestination.handoffs)),
                 DemoSectionLabel('Projects',
                     trailing: IconButton(
                         tooltip: 'About demo projects',
