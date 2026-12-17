@@ -245,7 +245,7 @@ decision = "deny"
     agent = make_agent(workspace, model, rules=rules)
     with pytest.raises(PermissionError, match="no-second"):
         await agent.run_turn("after")
-    assert agent._turn_state.taints == {"saw-secret"}
+    assert agent._turn.hooks.taints == {"saw-secret"}
 
 
 # --- what a hook is told, and the escalation event -----------------------------

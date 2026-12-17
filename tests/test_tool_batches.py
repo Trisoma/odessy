@@ -125,6 +125,8 @@ async def test_runtime_batch_uses_policy_and_mcp(tmp_path):
     assert result.final_text == 'done'
     assert len(result.tool_observations) == 2
     assert result.tool_request.name == 'calculator.eval'
+    assert result.tool_result is not None
+    assert result.tool_result['result'] == 3
 
 @pytest.mark.anyio
 async def test_preflight_denial_never_discovers(tmp_path):

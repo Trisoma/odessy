@@ -5,10 +5,9 @@ single turn: the hook verdicts, the hook state (taints/counts/stop), the turn id
 the user's text and the call index. Keeping them as loose attributes meant every
 turn reset five of them by hand; forgetting one leaked state across turns.
 
-``TurnContext`` groups those fields so a turn owns one object instead. This step
-only changes ownership — the agent reads the same values through aliases — so
-behavior is unchanged. Later steps can pass the context explicitly to the gate,
-hooks and dispatcher instead of reading it off ``self``.
+``TurnContext`` groups those fields so a turn owns one object instead. The
+orchestration stages take the context explicitly, so a concurrent turn cannot
+change what an in-flight turn reads.
 
 ``TurnState`` stays in :mod:`odessy.runtime.hook_rules`: hooks and their tests
 import it from there, and moving it would change that public import path.
