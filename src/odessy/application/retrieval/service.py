@@ -333,9 +333,7 @@ class RetrievalService:
 
     async def ingest(self, project_id, *, session_id, service_instance_id, path):
         path = _validate_path(path)
-        await_binding = self.project_workspace
-        binding = await_binding(project_id, session_id, service_instance_id)
-        conversation_id = self._conversation(session_id)
+        binding, conversation_id = self._authorize(project_id, session_id, service_instance_id)
         value = await self.read_file(conversation_id, path)
         current, current_cid = self._authorize(project_id, session_id, service_instance_id)
         identity = lambda value: value.identity() if hasattr(value, 'identity') else value
@@ -353,13 +351,17 @@ class RetrievalService:
         now = self.clock()
         chunks = chunk_document(redact_text(text), suffix=PurePosixPath(path).suffix.casefold())
         # CPU inference must leave both the event loop and the store writer free.
-        vectors = []
+        packed_vectors = []
         if self.embeddings is not None and chunks:
             try:
-                vectors = await asyncio.to_thread(self.embeddings, [chunk['text'] for chunk in chunks])
+                raw_vectors = await asyncio.to_thread(
+                    self.embeddings, [chunk['text'] for chunk in chunks])
+                if (isinstance(raw_vectors, (list, tuple))
+                        and len(raw_vectors) == len(chunks)):
+                    packed_vectors = [pack(vector) for vector in raw_vectors]
             except Exception:
                 # Commit the current keyword index even if the encoder is unavailable.
-                pass
+                packed_vectors = []
             current, current_cid = self._authorize(project_id, session_id, service_instance_id)
             if current_cid != conversation_id or identity(current) != identity(binding):
                 raise Conflict('Indexing authority changed during embedding')
@@ -376,7 +378,7 @@ class RetrievalService:
                 (project_id, path)).fetchone()
             count = db.execute('SELECT COUNT(*) FROM retrieval_documents WHERE project_id = ?',
                                (project_id,)).fetchone()[0]
-            if (existing is None or existing['status'] == 'error') and count >= MAX_FILES:
+            if existing is None and count >= MAX_FILES:
                 raise Conflict('This project already has the maximum of 100 indexed documents')
             total = db.execute('SELECT COALESCE(SUM(size),0) FROM retrieval_documents '
                                'WHERE project_id = ? AND id != ?',
@@ -416,14 +418,14 @@ class RetrievalService:
                     db.execute('INSERT INTO retrieval_chunks_trigram '
                                '(chunk_id, project_id, document_id, text) VALUES (?,?,?,?)',
                                (cursor.lastrowid, project_id, document_id, chunk['text']))
-                if vectors:
+                if packed_vectors:
                     # The vector row is the only marker that this chunk was embedded,
                     # so a model change leaves them out instead of mismatching them.
                     db.execute('INSERT INTO retrieval_chunk_vectors '
                                '(chunk_id, model_id, dims, vector, created_at) '
                                'VALUES (?,?,?,?,?)',
                                (cursor.lastrowid, self.embeddings.model_id,
-                                self.embeddings.dims, pack(vectors[index]), now))
+                                self.embeddings.dims, packed_vectors[index], now))
             return self._wire(db.execute('SELECT * FROM retrieval_documents WHERE id = ?',
                                          (document_id,)).fetchone())
 
