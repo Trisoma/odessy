@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:odessy_client/odessy_client.dart';
 import '../../../app/execution_hosts_controller.dart';
 import '../../../app/ssh_connection_controller.dart';
+import 'ssh_device_controls.dart';
 
 class ExecutionHostsPage extends StatefulWidget {
   const ExecutionHostsPage(
@@ -336,37 +337,16 @@ class _SshSectionState extends State<_SshSection> {
           if (!connectOnly && c.hasTarget) _targetCard(context, c, c.status),
           if (!connectOnly &&
               c.hardwareAvailable &&
-              (c.hasTarget ||
-                  c.hardwareDevices.isNotEmpty ||
-                  c.hardwareError.isNotEmpty))
-            _hardwareCard(context, c),
-          if (!connectOnly && c.hasTarget && c.api is SshExecutionApi)
-            Card(
-                child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                              c.selectedExecution == null
-                                  ? 'Remote agent commands'
-                                  : 'SSH command target: ${c.selectedExecution!['target']}',
-                              style: Theme.of(context).textTheme.titleMedium),
-                          const SizedBox(height: 8),
-                          const Text(
-                              'Custom engine preview · POSIX shell commands run as the SSH user WITHOUT a remote sandbox. Every exact command needs approval. Stop closes the SSH channel; detached remote processes may survive. No remote file inspector or interactive terminal.'),
-                          const SizedBox(height: 8),
-                          FilledButton.icon(
-                              key: const Key('ssh-execution'),
-                              onPressed: c.busy
-                                  ? null
-                                  : () => c.setSelectedExecution(
-                                      c.selectedExecution == null),
-                              icon: const Icon(Icons.terminal),
-                              label: Text(c.selectedExecution == null
-                                  ? 'Use for agent commands'
-                                  : 'Disconnect agent commands')),
-                        ]))),
+              (c.targetHostId != null || c.hardwareError.isNotEmpty))
+            SshHardwareCard(
+                controller: c,
+                hostId: c.targetHostId ?? '',
+                deviceName:
+                    '${c.target?['target']?['display_name'] ?? c.target?['target']?['alias'] ?? ''}'),
+          if (!connectOnly &&
+              c.targetHostId != null &&
+              c.api is SshExecutionApi)
+            SshExecutionCard(controller: c, hostId: c.targetHostId!),
           ExpansionTile(
               title: const Text('Advanced: SSH aliases and host identity'),
               children: [
@@ -419,167 +399,6 @@ class _SshSectionState extends State<_SshSection> {
               ]),
         ]);
       });
-  Future<void> _enableHardware(BuildContext context, String hostId) async {
-    final service = controller.api;
-    final name =
-        '${controller.target?['target']?['display_name'] ?? controller.target?['target']?['alias']}';
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Enable camera and mount for $name?'),
-        content: const Text(
-          'Odessy will check which controls are available. Each action still needs approval in Chat.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Enable'),
-          ),
-        ],
-      ),
-    );
-    if (mounted &&
-        confirmed == true &&
-        identical(service, controller.api) &&
-        controller.targetHostId == hostId) {
-      await controller.enableHardware(hostId);
-    }
-  }
-
-  Future<void> _renameHardware(BuildContext context, Json device) async {
-    final service = controller.api;
-    final form = GlobalKey<FormState>();
-    var alias = device['alias'] as String;
-    final updated = await showDialog<String>(
-      context: context,
-      builder: (context) {
-        void submit() {
-          if (form.currentState?.validate() == true) {
-            Navigator.pop(context, alias.trim());
-          }
-        }
-
-        return AlertDialog(
-          title: const Text('Rename device'),
-          content: Form(
-            key: form,
-            child: TextFormField(
-              autofocus: true,
-              initialValue: alias,
-              maxLength: 120,
-              decoration: const InputDecoration(labelText: 'Device name'),
-              validator: (value) => value == null || value.trim().isEmpty
-                  ? 'Enter a device name.'
-                  : null,
-              onChanged: (value) => alias = value,
-              onFieldSubmitted: (_) => submit(),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(onPressed: submit, child: const Text('Rename')),
-          ],
-        );
-      },
-    );
-    if (mounted && updated != null && identical(service, controller.api)) {
-      await controller.renameHardware(device['id'] as String, updated);
-    }
-  }
-
-  Widget _hardwareCard(BuildContext context, SshConnectionController c) {
-    final hostId = c.targetHostId;
-    final selected = c.selectedHardware;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Camera and mount',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Use an enabled device by name in a Custom chat. Approve each action in Chat.',
-            ),
-            if (c.hardwareError.isNotEmpty)
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  c.hardwareError,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-            if (c.busyAction == 'hardware') const LinearProgressIndicator(),
-            if (hostId != null && c.target?['target']?['connected'] != false)
-              FilledButton.icon(
-                key: const Key('ssh-enable-hardware'),
-                onPressed:
-                    c.busy ? null : () => _enableHardware(context, hostId),
-                icon: const Icon(Icons.videocam_outlined),
-                label: Text(
-                  selected == null
-                      ? 'Enable camera and mount'
-                      : 'Recheck capabilities',
-                ),
-              ),
-            for (final device in c.hardwareDevices) ...[
-              const Divider(),
-              Text(
-                device['alias'] as String,
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-              Wrap(
-                spacing: 18,
-                runSpacing: 8,
-                children: [
-                  for (final (label, capability) in const [
-                    ('Status', 'device.status'),
-                    ('Photo', 'device.image'),
-                    ('Calibrated motion', 'servo.move'),
-                  ])
-                    _capability(
-                      context,
-                      label,
-                      (device['capabilities'] as List?)?.contains(capability) ==
-                              true
-                          ? 'available'
-                          : 'unavailable',
-                    ),
-                ],
-              ),
-              Wrap(
-                spacing: 8,
-                children: [
-                  TextButton(
-                    onPressed:
-                        c.busy ? null : () => _renameHardware(context, device),
-                    child: const Text('Rename'),
-                  ),
-                  TextButton(
-                    onPressed: c.busy
-                        ? null
-                        : () => c.disableHardware(device['id'] as String),
-                    child: const Text('Disable camera and mount'),
-                  ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
   String _fingerprints(Object? value) =>
       value is List && value.isNotEmpty ? value.join(', ') : 'none';
 
@@ -698,25 +517,25 @@ class _SshSectionState extends State<_SshSection> {
                 style: TextStyle(color: Theme.of(context).colorScheme.error)),
           const SizedBox(height: 10),
           Wrap(spacing: 18, runSpacing: 8, children: [
-            _capability(
-                context,
-                'Transport',
-                capabilities?['transport'] == true && c.statusError.isEmpty
-                    ? 'verified'
-                    : 'not verified'),
-            _capability(
-                context,
-                'Monitoring',
-                capabilities?['monitoring'] == true && c.statusError.isEmpty
-                    ? 'read-only'
-                    : 'unavailable'),
-            _capability(
-                context,
-                'Agent commands',
-                c.selectedExecution == null
+            SshCapability(
+                label: 'Transport',
+                value:
+                    capabilities?['transport'] == true && c.statusError.isEmpty
+                        ? 'verified'
+                        : 'not verified'),
+            SshCapability(
+                label: 'Monitoring',
+                value:
+                    capabilities?['monitoring'] == true && c.statusError.isEmpty
+                        ? 'read-only'
+                        : 'unavailable'),
+            SshCapability(
+                label: 'Agent commands',
+                value: c.selectedExecution == null
                     ? 'not selected'
                     : 'exact approval required'),
-            _capability(context, 'Workspace', 'not required for status'),
+            const SshCapability(
+                label: 'Workspace', value: 'not required for status'),
           ]),
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 8, children: [
@@ -758,17 +577,4 @@ class _SshSectionState extends State<_SshSection> {
       ),
     );
   }
-
-  Widget _capability(BuildContext context, String label, String value) =>
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(fontSize: 10)),
-          Text(value),
-        ],
-      );
 }
