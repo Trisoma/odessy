@@ -87,6 +87,16 @@ class ToolTimeoutPolicy:
 
         return self.timeouts.get(tool_name)
 
+    def clamp(self, tool_name: str, requested: int | None) -> int | None:
+        """Clamp a model-requested timeout to the tool's declared budget."""
+
+        budget = self.budget_for(tool_name)
+        if budget is None:
+            return requested
+        if requested is None:
+            return budget
+        return min(max(1, requested), budget)
+
     def classify(
         self,
         *,

@@ -165,6 +165,11 @@ class HarnessProcess:
         with self._state_lock:
             return list(self._refused)
 
+    def answered_requests(self) -> list[Any]:
+        """Ids this process answered, in order. Evidence, never authority."""
+        with self._state_lock:
+            return list(self._answered)
+
     # ------------------------------------------------------------ server requests
 
     def respond(self, request_id: Any, payload: Mapping[str, Any], *,
@@ -590,3 +595,13 @@ class HarnessProcess:
             process.wait(timeout=5.0)
         except subprocess.TimeoutExpired:
             pass
+
+    def wait_for_exit(self, timeout: float) -> int | None:
+        """Wait up to the caller bound and return the observed child exit code."""
+        process = self._process
+        if process is None:
+            return None
+        try:
+            return process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return None
