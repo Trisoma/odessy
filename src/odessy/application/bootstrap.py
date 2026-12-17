@@ -66,8 +66,6 @@ class ManagedController(SessionController):
 
     async def close(self):
         await super().close()
-        if getattr(self, 'runs', None) is not None:
-            await self.runs.close()
         if self.jobs is not None:
             await self.jobs.close()
         await self.resources.aclose()
