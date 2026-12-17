@@ -5,6 +5,7 @@ import pytest
 from odessy.runtime.agent_loop import OdessyAgent
 from odessy.models.ollama_model import (
     OllamaModel,
+    _OllamaToolsUnsupported,
     _parse_model_action,
     _system_prompt,
 )
@@ -328,3 +329,61 @@ async def test_valid_tool_request_denied_by_policy_does_not_trigger_repair(tmp_p
     # One proposal and one reply to the refusal, with no repair call between them.
     assert result.final_text == "That file is off limits."
     assert len(model.prompts) == 2
+
+
+def test_ollama_model_records_each_attempt_and_provider_usage(monkeypatch) -> None:
+    model = OllamaModel()
+    calls = []
+
+    def chat(self, messages, tools=None):
+        calls.append(tools)
+        if len(calls) == 1:
+            return {
+                "message": {
+                    "content": '{"type":"tool","name":"terminal.run","arguments":[]}'
+                },
+                "prompt_eval_count": 10,
+                "eval_count": 2,
+                "load_duration": 2_000_000,
+            }
+        return {
+            "message": {"content": '{"type":"final","text":"done"}', "thinking": "hidden"},
+            "prompt_eval_count": 4,
+            "eval_count": 3,
+            "load_duration": 3_000_000,
+        }
+
+    monkeypatch.setattr(OllamaModel, "_chat", chat)
+
+    action = model.propose("run pwd")
+
+    assert isinstance(action, FinalResponse)
+    assert action.text == "done"
+    assert len(calls) == 2
+    diagnostics = model.last_turn_diagnostics
+    assert diagnostics.model_call_count == 2
+    assert diagnostics.prompt_tokens == 14
+    assert diagnostics.completion_tokens == 5
+    assert diagnostics.model_load_duration_ms == pytest.approx(5.0)
+    assert diagnostics.thinking_exposed is True
+
+
+def test_ollama_model_tools_unsupported_fallback_counts_each_call(monkeypatch) -> None:
+    model = OllamaModel()
+    calls = []
+
+    def chat(self, messages, tools=None):
+        calls.append(tools)
+        if tools is not None:
+            raise _OllamaToolsUnsupported("does not support tools")
+        return {"message": {"content": '{"type":"final","text":"fallback ok"}'}}
+
+    monkeypatch.setattr(OllamaModel, "_chat", chat)
+
+    action = model.propose("say hi")
+
+    assert isinstance(action, FinalResponse)
+    assert action.text == "fallback ok"
+    assert len(calls) == 2
+    assert calls[0] is not None and calls[1] is None
+    assert model.last_turn_diagnostics.model_call_count == 2
