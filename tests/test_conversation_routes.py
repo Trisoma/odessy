@@ -113,6 +113,23 @@ def test_contract_errors_are_coded_and_bounded(tmp_path):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("limit", ["0", "101", "1.5", "true", "abc", "-1"])
+def test_conversation_paging_rejects_invalid_integers(tmp_path, limit):
+    app, _ = build(tmp_path)
+
+    async def run():
+        async with client_for(app) as client:
+            project = (await client.post('/v1/projects', json={'label': 'Work'})).json()
+            row = (await client.post('/v1/conversations',
+                                     json={'project_id': project['id']})).json()
+            response = await client.get(f'/v1/conversations/{row["id"]}/messages',
+                                        params={'limit': limit})
+            assert response.status_code == 400
+            assert response.json()['detail']['code'] == 'invalid'
+
+    asyncio.run(run())
+
+
 def test_resume_reports_history_only_and_real_continuation(tmp_path):
     calls = []
 

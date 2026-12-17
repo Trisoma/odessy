@@ -2,25 +2,13 @@
 import asyncio
 
 from .service import MemoryService
-from ..context.wire import detail, only
-from ..conversations.store import Invalid, StorageError
+from ..conversations.store import StorageError
+from ..wire import fail, invalid, json_body, only
 
 
 def register(app, dependencies, *, service: MemoryService) -> None:
-    from fastapi import HTTPException, Request
+    from fastapi import Request
     from fastapi.responses import Response
-
-    def fail(exc: StorageError):
-        return HTTPException(status_code=exc.status, detail=detail(exc))
-
-    async def json_body(request: Request):
-        try:
-            data = await request.json()
-        except (ValueError, UnicodeDecodeError):
-            raise HTTPException(400, {'code': 'invalid', 'message': 'Expected a JSON object'})
-        if not isinstance(data, dict):
-            raise HTTPException(400, {'code': 'invalid', 'message': 'Expected a JSON object'})
-        return data
 
     async def call(function, *args, **kwargs):
         try:
@@ -38,12 +26,9 @@ def register(app, dependencies, *, service: MemoryService) -> None:
     @app.post('/v1/projects/{project_id}/memory', status_code=201)
     async def create_memory(project_id: str, request: Request):
         data = await json_body(request)
-        try:
-            only(data, {'text', 'kind', 'expires_at'})
-        except Invalid as exc:
-            raise fail(exc) from None
+        only(data, {'text', 'kind', 'expires_at'})
         if 'text' not in data:
-            raise HTTPException(400, {'code': 'invalid', 'message': 'text is required'})
+            raise invalid('text is required')
         return await call(service.create, project_id, data['text'],
                           kind=data.get('kind', 'fact'),
                           expires_at=data.get('expires_at'))
@@ -56,12 +41,9 @@ def register(app, dependencies, *, service: MemoryService) -> None:
     @app.post('/v1/projects/{project_id}/memory/candidates', status_code=201)
     async def propose_candidate(project_id: str, request: Request):
         data = await json_body(request)
-        try:
-            only(data, {'text', 'kind', 'confidence', 'conversation_id', 'expires_at'})
-        except Invalid as exc:
-            raise fail(exc) from None
+        only(data, {'text', 'kind', 'confidence', 'conversation_id', 'expires_at'})
         if 'text' not in data:
-            raise HTTPException(400, {'code': 'invalid', 'message': 'text is required'})
+            raise invalid('text is required')
         return await call(service.propose, project_id, data['text'],
                           kind=data.get('kind', 'fact'),
                           confidence=data.get('confidence', 0.7),
@@ -74,10 +56,7 @@ def register(app, dependencies, *, service: MemoryService) -> None:
         mode = 'create'
         if raw.strip():
             data = await json_body(request)
-            try:
-                only(data, {'mode'})
-            except Invalid as exc:
-                raise fail(exc) from None
+            only(data, {'mode'})
             mode = data.get('mode', 'create')
         return await call(service.approve, project_id, candidate_id, mode=mode)
 
@@ -88,13 +67,9 @@ def register(app, dependencies, *, service: MemoryService) -> None:
     @app.post('/v1/projects/{project_id}/memory/candidates/batch')
     async def batch_candidates(project_id: str, request: Request):
         data = await json_body(request)
-        try:
-            only(data, {'candidate_ids', 'action', 'mode'})
-        except Invalid as exc:
-            raise fail(exc) from None
+        only(data, {'candidate_ids', 'action', 'mode'})
         if 'candidate_ids' not in data or 'action' not in data:
-            raise HTTPException(400, {'code': 'invalid',
-                                      'message': 'candidate_ids and action are required'})
+            raise invalid('candidate_ids and action are required')
         return await call(
             service.batch_candidates,
             project_id,
@@ -109,10 +84,7 @@ def register(app, dependencies, *, service: MemoryService) -> None:
         data = {}
         if raw.strip():
             data = await json_body(request)
-            try:
-                only(data, {'max_age_days', 'max_pending'})
-            except Invalid as exc:
-                raise fail(exc) from None
+            only(data, {'max_age_days', 'max_pending'})
         removed = await call(
             service.prune_stale_candidates,
             project_id,
@@ -124,13 +96,9 @@ def register(app, dependencies, *, service: MemoryService) -> None:
     @app.patch('/v1/projects/{project_id}/memory/{memory_id}')
     async def patch_memory(project_id: str, memory_id: str, request: Request):
         data = await json_body(request)
-        try:
-            only(data, {'expected_revision', 'text', 'enabled', 'expires_at'})
-        except Invalid as exc:
-            raise fail(exc) from None
+        only(data, {'expected_revision', 'text', 'enabled', 'expires_at'})
         if 'expected_revision' not in data:
-            raise HTTPException(400, {'code': 'invalid',
-                                      'message': 'expected_revision is required'})
+            raise invalid('expected_revision is required')
         kwargs = {
             'expected_revision': data['expected_revision'],
             'text': data.get('text'),
@@ -143,13 +111,9 @@ def register(app, dependencies, *, service: MemoryService) -> None:
     @app.delete('/v1/projects/{project_id}/memory/{memory_id}', status_code=204)
     async def delete_memory(project_id: str, memory_id: str, request: Request):
         data = await json_body(request)
-        try:
-            only(data, {'expected_revision'})
-        except Invalid as exc:
-            raise fail(exc) from None
+        only(data, {'expected_revision'})
         if 'expected_revision' not in data:
-            raise HTTPException(400, {'code': 'invalid',
-                                      'message': 'expected_revision is required'})
+            raise invalid('expected_revision is required')
         await call(service.delete, project_id, memory_id,
                    expected_revision=data['expected_revision'])
         return Response(status_code=204)
@@ -164,12 +128,9 @@ def register(app, dependencies, *, service: MemoryService) -> None:
     @app.post('/v1/memory/global', status_code=201)
     async def create_global_memory(request: Request):
         data = await json_body(request)
-        try:
-            only(data, {'text', 'kind', 'expires_at'})
-        except Invalid as exc:
-            raise fail(exc) from None
+        only(data, {'text', 'kind', 'expires_at'})
         if 'text' not in data:
-            raise HTTPException(400, {'code': 'invalid', 'message': 'text is required'})
+            raise invalid('text is required')
         return await call(service.create, None, data['text'],
                           kind=data.get('kind', 'preference'),
                           scope='global',
@@ -183,12 +144,9 @@ def register(app, dependencies, *, service: MemoryService) -> None:
     @app.post('/v1/memory/global/candidates', status_code=201)
     async def propose_global_candidate(request: Request):
         data = await json_body(request)
-        try:
-            only(data, {'text', 'kind', 'confidence', 'conversation_id', 'expires_at'})
-        except Invalid as exc:
-            raise fail(exc) from None
+        only(data, {'text', 'kind', 'confidence', 'conversation_id', 'expires_at'})
         if 'text' not in data:
-            raise HTTPException(400, {'code': 'invalid', 'message': 'text is required'})
+            raise invalid('text is required')
         return await call(service.propose, None, data['text'],
                           kind=data.get('kind', 'preference'),
                           confidence=data.get('confidence', 0.7),
@@ -202,10 +160,7 @@ def register(app, dependencies, *, service: MemoryService) -> None:
         mode = 'create'
         if raw.strip():
             data = await json_body(request)
-            try:
-                only(data, {'mode'})
-            except Invalid as exc:
-                raise fail(exc) from None
+            only(data, {'mode'})
             mode = data.get('mode', 'create')
         return await call(service.approve, None, candidate_id, mode=mode, scope='global')
 
@@ -216,13 +171,9 @@ def register(app, dependencies, *, service: MemoryService) -> None:
     @app.patch('/v1/memory/global/{memory_id}')
     async def patch_global_memory(memory_id: str, request: Request):
         data = await json_body(request)
-        try:
-            only(data, {'expected_revision', 'text', 'enabled', 'expires_at'})
-        except Invalid as exc:
-            raise fail(exc) from None
+        only(data, {'expected_revision', 'text', 'enabled', 'expires_at'})
         if 'expected_revision' not in data:
-            raise HTTPException(400, {'code': 'invalid',
-                                      'message': 'expected_revision is required'})
+            raise invalid('expected_revision is required')
         kwargs = {
             'expected_revision': data['expected_revision'],
             'text': data.get('text'),
@@ -236,13 +187,9 @@ def register(app, dependencies, *, service: MemoryService) -> None:
     @app.delete('/v1/memory/global/{memory_id}', status_code=204)
     async def delete_global_memory(memory_id: str, request: Request):
         data = await json_body(request)
-        try:
-            only(data, {'expected_revision'})
-        except Invalid as exc:
-            raise fail(exc) from None
+        only(data, {'expected_revision'})
         if 'expected_revision' not in data:
-            raise HTTPException(400, {'code': 'invalid',
-                                      'message': 'expected_revision is required'})
+            raise invalid('expected_revision is required')
         await call(service.delete, None, memory_id,
                    expected_revision=data['expected_revision'], scope='global')
         return Response(status_code=204)

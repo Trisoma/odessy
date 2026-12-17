@@ -94,12 +94,9 @@ def _semantic_text(raw):
 
 
 def estimate_tokens(text: str) -> int:
-    """CJK-aware token estimate (~1.5 chars/token for CJK, ~4 chars/token otherwise)."""
-    if not text:
-        return 0
-    cjk = sum(1 for ch in text if '\u3040' <= ch <= '\u9fff' or '\uac00' <= ch <= '\ud7af')
-    other = len(text) - cjk
-    return max(1, int((cjk / 1.5) + (other / 4.0) + 0.999))
+    """CJK-aware estimate for context preparation: 4 chars per non-CJK token."""
+    from odessy.context_budget.estimator import count_tokens
+    return count_tokens(text, chars_per_token=4)
 
 
 def build_model_summarizer(model):
@@ -386,7 +383,7 @@ class ContextService:
             max_tokens = _check_int(max_tokens, 'max_tokens', 128)
             sample = query + ''.join(t['user'] + t['assistant'] for t in turns[-RECENT_TURNS:])
             est = estimate_tokens(sample)
-            chars_per_token = (len(sample) / est) if est else 4.0
+            chars_per_token = len(sample) / est
             token_char_cap = max(512, int(max_tokens * chars_per_token))
             max_chars = min(max_chars, token_char_cap)
         keep_recent = min(RECENT_TURNS, len(turns))
