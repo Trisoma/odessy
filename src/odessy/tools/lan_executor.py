@@ -4,7 +4,6 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from typing import Any
 
 from odessy.tools.mcp_client import (
     DEFAULT_PROTOCOL_MODE,

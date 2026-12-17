@@ -62,7 +62,6 @@ FILE_SYNCHRONOUS_IO_NONALERT = 0x00000020
 FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400
 FileRenameInformation = 10  # NT enum value (user-mode FileRenameInfo is 3)
 FileDispositionInformation = 13
-STATUS_SUCCESS = 0
 _INVALID_HANDLE = ctypes.c_void_p(-1).value
 
 
@@ -282,9 +281,6 @@ def _open_ancestors(root_path: str, parts: Sequence[str],
         for h in reversed(handles):
             _close(h)
         raise
-
-
-STATUS_OBJECT_NAME_NOT_FOUND = 0xC0000034
 
 
 def _anchored_hash(parent: int, name: str) -> str | None:

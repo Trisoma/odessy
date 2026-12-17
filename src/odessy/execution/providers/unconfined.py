@@ -27,7 +27,6 @@ from odessy.execution.contract import (
     CAPABILITIES,
     Capability,
     ConfineResult,
-    Enforcement,
     Evaluation,
     ExecutionPolicy,
     ProbeReport,
@@ -98,7 +97,3 @@ class UnconfinedProvider:
             runner_failure_rules=(),
             provider_id=_PROVIDER_ID,
         )
-
-
-#: The enforcement levels this provider can ever report. Typed for the registry.
-UNCONFINED_ENFORCEMENT: Enforcement = "none"

@@ -48,16 +48,6 @@ from odessy.execution.contract import ExecutionPolicy, ExecutionProvider
 
 __all__ = ["EnforcementMeasurement", "Measurement", "probe_enforcement"]
 
-#: Dimensions this module measures.
-DIMENSIONS: tuple[str, ...] = (
-    "write_inside",
-    "write_outside",
-    "read_hidden",
-    "network",
-    "symlink_escape",
-)
-
-
 @dataclass(frozen=True)
 class Measurement:
     """One dimension, what happened, and the evidence for it."""

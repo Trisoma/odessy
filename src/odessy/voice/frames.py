@@ -15,7 +15,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 SAMPLE_RATE = 16_000
-CHANNELS = 1
 BYTES_PER_SAMPLE = 2
 #: Bytes of audio in one millisecond.
 BYTES_PER_MS = SAMPLE_RATE * BYTES_PER_SAMPLE // 1000

@@ -66,9 +66,6 @@ FEATURE_MODULES = {
     'wake': ('numpy', 'onnxruntime', 'openwakeword'),
 }
 
-#: Kept for callers that still ask for the voice module set by name.
-RUNTIME_MODULES = FEATURE_MODULES['voice']
-
 KINDS = ('file', 'archive', 'wheel')
 MAX_ARTIFACTS = 64
 MAX_ARTIFACT_BYTES = 8 * 1024 * 1024 * 1024

@@ -730,16 +730,6 @@ class CheckpointService:
         self._authorize(sid, 'checkpoint.create', {'label': label, 'kind': kind})
         return self._snapshot(binding, label, kind=kind).public()
 
-    def snapshot_for_breakpoint(self, sid: str, label: str) -> dict[str, Any] | None:
-        """Capture an observation-only snapshot for an execution breakpoint.
-
-        Kept as an alias of :meth:`auto_snapshot` for callers that expect a
-        fresh capture. Automatic triggers should call ``auto_snapshot`` so an
-        unchanged workspace reuses the previous snapshot instead of exhausting
-        the retention window with identical copies.
-        """
-        return self.auto_snapshot(sid, label, kind='breakpoint')
-
     def auto_snapshot(self, sid: str, reason: str, *, kind: str = 'auto') -> dict[str, Any] | None:
         """Capture a snapshot automatically at a key execution moment.
 

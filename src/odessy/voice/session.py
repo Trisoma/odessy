@@ -32,7 +32,7 @@ import asyncio
 import contextlib
 import io
 import wave
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
@@ -46,7 +46,7 @@ from odessy.voice.frames import (
     AudioFrame,
 )
 from odessy.runtime.memory import ConversationMemory
-from odessy.voice.segmentation import SegmenterConfig, UtteranceSegmenter
+from odessy.voice.segmentation import UtteranceSegmenter
 from odessy.voice.vad import SpeechDetector
 from odessy.voice.wake import WakeDetector, WakeGate
 
@@ -66,7 +66,7 @@ SessionState = Literal[
 Interaction = Literal["wake", "conversation"]
 
 #: Exact phrases handled locally after the cue. Normalised to lowercase words.
-from odessy.interaction.phrases import CANCEL_PHRASES, is_cancel
+from odessy.interaction.phrases import is_cancel
 
 #: What a stopped turn is told, and what the user is told back. The wording matters:
 #: a cancellation does not undo an action that already ran.

@@ -52,7 +52,7 @@ import hashlib
 import os
 import tempfile
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -291,13 +291,6 @@ class SandboxPlan:
             "measurement": self.measurement,
             "refused": self.refusal,
         }
-
-    # --------------------------------------------------------------- derivation
-
-    def with_measurement(self, *, verified: bool) -> "SandboxPlan":
-        """Mark whether the enforcement claim was measured on this host or declared."""
-
-        return replace(self, measurement="measured" if verified else "declared")
 
 
 def _yaml_scalar(value: str) -> str:

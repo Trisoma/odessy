@@ -155,8 +155,3 @@ class Deadline:
     @property
     def expired(self) -> bool:
         return self.remaining <= 0.0
-
-    def has_room_for(self, seconds: float) -> bool:
-        """Whether another attempt plausibly fits, given a known cost."""
-
-        return self.remaining >= seconds

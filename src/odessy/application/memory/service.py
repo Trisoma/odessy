@@ -14,7 +14,6 @@ from datetime import datetime, timedelta, timezone
 import difflib
 import math
 import re
-import sqlite3
 import struct
 import uuid
 from odessy.authority.redaction import redact_text
