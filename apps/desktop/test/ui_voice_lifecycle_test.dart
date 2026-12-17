@@ -5,9 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:odessy_client/odessy_client.dart';
 import 'package:odessy_desktop/app/app.dart';
 import 'package:odessy_desktop/app/session_controller.dart';
-import 'package:odessy_desktop/app/theme.dart';
 import 'package:odessy_desktop/features/conversation/controllers/voice_controller.dart';
-import 'package:odessy_desktop/features/conversation/presentation/conversation_voice_controls.dart';
 
 import 'component_settings_test.dart' show SavedComponents;
 
@@ -21,7 +19,7 @@ class VoiceApi extends DemoApi implements DesktopVoiceApi {
   Completer<VoiceSnapshot>? pendingState, pendingStart;
   List<SessionEvent> sessionEvents = [];
   String state = 'idle', mode = 'push_to_talk';
-  String? capture;
+  String? capture, lastSubmission;
   bool supported = true, fail = false;
   int creates = 0, submissions = 0;
 
@@ -50,7 +48,10 @@ class VoiceApi extends DemoApi implements DesktopVoiceApi {
   }
 
   @override
-  Future<void> send(String sid, String text) async => submissions++;
+  Future<void> send(String sid, String text) async {
+    submissions++;
+    lastSubmission = text;
+  }
 
   @override
   Future<VoiceSnapshot> voiceState(String sid) {
@@ -296,73 +297,67 @@ void main() {
     session.dispose();
   });
 
-  testWidgets('composer controls expose every voice option without capturing',
+  testWidgets(
+      'composer voice options stay explicit and capture starts on demand',
       (tester) async {
+    tester.view.physicalSize = const Size(1400, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final api = VoiceApi('s1');
-    late DesktopSession session;
-    late VoiceController voice;
-    await tester.runAsync(() async {
-      session = await bound(api);
-      voice = VoiceController(session);
-      await voice.refresh();
-    });
-    await tester.pumpWidget(MaterialApp(
-        theme: odessyTheme(Brightness.dark),
-        home: Scaffold(
-          body: ConversationVoiceControls(controller: voice),
-        )));
+    await tester
+        .pumpWidget(OdessyApp(api: api, setupBackend: SavedComponents()));
     await tester.pumpAndSettle();
-
+    await tester.tap(find.byKey(const ValueKey('nav-Assistant')).hitTestable());
+    await tester.pumpAndSettle();
     expect(api.commands, isEmpty);
-    expect(find.byKey(const ValueKey('voice-status')), findsOneWidget);
-    expect(find.textContaining('microphone is not accessed'), findsOneWidget);
-
-    await tester.tap(find.byKey(const ValueKey('voice-mic')));
+    await tester.tap(find.byTooltip('Voice options').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Check voice availability'), findsOneWidget);
+    expect(find.text('Enable wake listening on coordinator'), findsOneWidget);
+    expect(find.text('Test speech input · no model call'), findsOneWidget);
+    expect(find.text('Test speech output'), findsOneWidget);
+    expect(find.text('Stop playback'), findsOneWidget);
+    // Opening the options menu only reads state and captures nothing.
+    expect(api.commands, isEmpty);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    await tester.tap(
+        find.byTooltip('Record on the coordinator computer').hitTestable());
     await tester.pumpAndSettle();
     expect(api.commands.single.action, 'start_capture');
-
-    await tester.tap(find.byKey(const ValueKey('voice-options')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('voice-check')), findsOneWidget);
-    expect(find.byKey(const ValueKey('voice-wake-on')), findsOneWidget);
-    expect(find.byKey(const ValueKey('voice-test-input')), findsOneWidget);
-    expect(find.byKey(const ValueKey('voice-test-output')), findsOneWidget);
-    expect(find.byKey(const ValueKey('voice-stop-playback-option')),
-        findsOneWidget);
-
-    // Still only the explicit start: opening options captures nothing.
-    expect(api.commands.map((c) => c.action), ['start_capture']);
-
-    await tester.runAsync(() async {
-      voice.dispose();
-      await session.shutdown();
-      session.dispose();
-    });
   });
 
-  testWidgets('unavailable voice keeps typed input usable and disables the mic',
+  testWidgets('unavailable voice disables the mic and keeps typed input usable',
       (tester) async {
+    tester.view.physicalSize = const Size(1400, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final api = VoiceApi('s1')..supported = false;
-    late DesktopSession session;
-    late VoiceController voice;
-    await tester.runAsync(() async {
-      session = await bound(api);
-      voice = VoiceController(session);
-      await voice.refresh();
-    });
-    await tester.pumpWidget(MaterialApp(
-        theme: odessyTheme(Brightness.dark),
-        home: Scaffold(body: ConversationVoiceControls(controller: voice))));
+    await tester
+        .pumpWidget(OdessyApp(api: api, setupBackend: SavedComponents()));
     await tester.pumpAndSettle();
-    final mic =
-        tester.widget<IconButton>(find.byKey(const ValueKey('voice-mic')));
+    await tester.tap(find.byKey(const ValueKey('nav-Assistant')).hitTestable());
+    await tester.pumpAndSettle();
+    final mic = tester.widget<IconButton>(find.ancestor(
+        of: find.byIcon(Icons.mic_none), matching: find.byType(IconButton)));
     expect(mic.onPressed, isNull);
-    expect(find.textContaining('typed input remains available'), findsWidgets);
+    expect(tester.widget<TextField>(find.byKey(const Key('composer'))).enabled,
+        isNot(false));
+    await tester.tap(find.byTooltip('Voice options').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Check voice availability'), findsOneWidget);
+    expect(find.text('Enable wake listening on coordinator'), findsNothing);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.byKey(const Key('composer')), 'Send without voice');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Send message'));
+    await tester.pumpAndSettle();
+    expect(api.submissions, 1);
+    expect(api.lastSubmission, 'Send without voice');
     expect(api.commands, isEmpty);
-    await tester.runAsync(() async {
-      voice.dispose();
-      await session.shutdown();
-      session.dispose();
-    });
   });
 }

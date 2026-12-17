@@ -39,9 +39,6 @@ MAX_QUERY = 512
 MAX_SNIPPET = 400
 KINDS = ('user', 'assistant_delta', 'assistant', 'tool_call', 'tool_result',
          'activity', 'attachment', 'interrupted', 'breakpoint', 'undo')
-#: Kinds that are execution metadata, not transcript messages. They are stored in
-#: the same append-only stream but never surface as messages, search hits or exports.
-NON_MESSAGE_KINDS = frozenset({'assistant_delta', 'breakpoint', 'undo'})
 # SQL fragments for message-facing reads; kinds are fixed literals, never user input.
 _MESSAGE_ONLY = "kind NOT IN ('assistant_delta','breakpoint','undo')"
 _MESSAGE_ONLY_E = "e.kind NOT IN ('assistant_delta','breakpoint','undo')"

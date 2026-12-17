@@ -58,10 +58,6 @@ class FailoverConfig:
     backends: tuple[str, ...]
     cooldown: float = DEFAULT_COOLDOWN_SECONDS
 
-    @property
-    def cloud_backends(self) -> tuple[str, ...]:
-        return tuple(name for name in self.backends if name in CLOUD_PROVIDERS)
-
     @classmethod
     def from_env(
         cls, primary: str, env: Mapping[str, str] | None = None, *, allow_local: bool = True

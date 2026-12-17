@@ -14,7 +14,6 @@ import threading
 import wave
 from contextlib import contextmanager
 
-from .contracts import SetupSelection
 from .verification import KEY_ENV, credential_value
 from odessy.voice.config import VoiceConfig
 from odessy.voice.providers import create_stt, create_tts, close_providers, cancel_provider

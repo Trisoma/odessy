@@ -21,7 +21,7 @@ import math
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Mapping
 
 from .agent_basics import AccessMode, BasicsDependencies, ReviewInput, ReviewResult
@@ -445,11 +445,6 @@ class AccessModeService:
                 state.generation += 1
             self._grants = {key: expiry for key, expiry in self._grants.items()
                             if key[0] != session_id}
-
-    def close_all(self) -> None:
-        with self._lock:
-            self._states.clear()
-            self._grants.clear()
 
     def sessions(self) -> Iterable[str]:
         with self._lock:
