@@ -33,6 +33,60 @@ async def test_resource_scope_can_close_from_a_later_http_task(monkeypatch, tmp_
 
 
 @pytest.mark.anyio
+async def test_failed_composition_closes_the_created_controller_ownership(monkeypatch, tmp_path):
+    closed = asyncio.Event()
+
+    @asynccontextmanager
+    async def tools(*args, **kwargs):
+        try:
+            yield (ExecutionTarget(MCPServer("cleanup-test")),)
+        finally:
+            closed.set()
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("composition failed")
+
+    monkeypatch.setattr(cli, "_tool_servers", tools)
+    monkeypatch.setattr("odessy.application.bootstrap.load_config", lambda: CollaborationConfig())
+    monkeypatch.setattr("odessy.application.bootstrap.attach_delegation_bridge", fail)
+    with pytest.raises(RuntimeError, match="composition failed"):
+        await create_controller(workspace=tmp_path, model=FakeModel(), durable=False)
+    assert closed.is_set()
+
+
+@pytest.mark.anyio
+async def test_managed_controller_close_releases_ownership_when_session_close_fails(monkeypatch, tmp_path):
+    closed, jobs_closed = asyncio.Event(), asyncio.Event()
+
+    @asynccontextmanager
+    async def tools(*args, **kwargs):
+        try:
+            yield (ExecutionTarget(MCPServer("cleanup-close-test")),)
+        finally:
+            closed.set()
+
+    monkeypatch.setattr(cli, "_tool_servers", tools)
+    monkeypatch.setattr("odessy.application.bootstrap.load_config", lambda: CollaborationConfig())
+    controller = await create_controller(workspace=tmp_path, model=FakeModel(), durable=False)
+    original_close = controller.jobs.close
+
+    async def close_jobs():
+        jobs_closed.set()
+        await original_close()
+
+    async def failing_close(self):
+        raise RuntimeError("session close failed")
+
+    import odessy.application.session as session_module
+
+    monkeypatch.setattr(controller.jobs, "close", close_jobs)
+    monkeypatch.setattr(session_module.SessionController, "close", failing_close)
+    with pytest.raises(RuntimeError, match="session close failed"):
+        await controller.close()
+    assert closed.is_set() and jobs_closed.is_set()
+
+
+@pytest.mark.anyio
 async def test_fake_model_profiles_and_peer_never_start_real_providers(monkeypatch, tmp_path):
     from odessy.collaboration.config import CollaborationSettings, ParticipantProfile
 

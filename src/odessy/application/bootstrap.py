@@ -65,10 +65,14 @@ class ManagedController(SessionController):
             return await super().run_turn(*args, **kwargs)
 
     async def close(self):
-        await super().close()
-        if self.jobs is not None:
-            await self.jobs.close()
-        await self.resources.aclose()
+        try:
+            await super().close()
+        finally:
+            try:
+                if self.jobs is not None:
+                    await self.jobs.close()
+            finally:
+                await self.resources.aclose()
 
 
 def _caller_omitted(selection):
@@ -236,6 +240,7 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
         service.event_sink = print_consultation
 
     resources = OwnedResources(lambda: cli._tool_servers(workspace, cloud=cli.model_uses_cloud(model)))
+    controller = None
     try:
         servers, externals, audit = await resources.ready
         # Capture context-local tool admission now; callbacks may run in later API
@@ -355,6 +360,11 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
         attach_delegation_bridge(jobs, controller)
         return controller
     except BaseException:
+        if controller is not None:
+            try:
+                await controller.close()
+            except Exception:
+                pass
         await resources.aclose()
         raise
 
@@ -363,12 +373,15 @@ class ScopedAgent:
     def __init__(self, agent, service, names, externals, audit=None):
         self.agent, self.service, self.names, self.externals = agent, service, names, externals
         self.audit = audit
+        parameters = inspect.signature(agent.run_turn).parameters
+        self._accepts_any = any(
+            parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values())
+        self._accepted = frozenset(parameters)
 
     async def run_turn(self, *args, **kwargs):
         from odessy.tools.external_tools import external_tool_scope
-        signature = inspect.signature(self.agent.run_turn)
-        if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values()):
-            kwargs = {key: value for key, value in kwargs.items() if key in signature.parameters}
+        if not self._accepts_any:
+            kwargs = {key: value for key, value in kwargs.items() if key in self._accepted}
         from odessy.devices.photos import device_photo_scope
         with (collaboration_scope(self.service), model_tool_scope(self.names),
               external_tool_scope(self.externals), audit_scope(self.audit), device_photo_scope()):
