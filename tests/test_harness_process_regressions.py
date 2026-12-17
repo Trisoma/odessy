@@ -129,3 +129,35 @@ def test_call_error_rejects_bool_rpc_code_and_normalizes_remote_detail(tmp_path)
     assert exc_info.value.rpc_code is None
     assert isinstance(exc_info.value.remote_detail, str)
     assert exc_info.value.remote_detail == ""
+
+@pytest.mark.parametrize("frame", [
+    {"method": False, "params": {"document": "PRIVATE_DOCUMENT_MARKER"}},
+    {"method": "custom/op", "id": ["PRIVATE_DOCUMENT_MARKER"]},
+    {"method": "custom/op", "id": 7, "params": ["PRIVATE_DOCUMENT_MARKER"]},
+    {"id": True, "result": {"document": "PRIVATE_DOCUMENT_MARKER"}},
+    {"id": 7, "document": "PRIVATE_DOCUMENT_MARKER"},
+])
+def test_malformed_frame_diagnostics_exclude_private_payload(tmp_path, frame):
+    proc = _make_process(tmp_path)
+    waiter = queue.Queue(maxsize=1)
+    proc._pending[7] = waiter
+    proc._dispatch(frame)
+    assert proc.malformed_frames == 1
+    assert proc.diagnostics()
+    assert "PRIVATE_DOCUMENT_MARKER" not in "\n".join(proc.diagnostics())
+    assert waiter.empty()
+    assert 7 in proc._pending
+
+
+@pytest.mark.parametrize("line", [
+    'PRIVATE_DOCUMENT_MARKER not-json',
+    '["PRIVATE_DOCUMENT_MARKER"]',
+])
+def test_stdout_parse_diagnostics_exclude_private_payload(tmp_path, monkeypatch, line):
+    proc = _make_process(tmp_path)
+    proc._process.stdout = io.StringIO(line + "\n")
+    monkeypatch.setattr(proc, "_on_stream_end", lambda _which: None)
+    proc._read_stdout()
+    assert proc.malformed_frames == 1
+    assert proc.diagnostics()
+    assert "PRIVATE_DOCUMENT_MARKER" not in "\n".join(proc.diagnostics())

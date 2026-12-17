@@ -379,11 +379,11 @@ class HarnessProcess:
                     message = json.loads(text)
                 except ValueError:
                     self._malformed += 1
-                    self._add_diagnostic(f"unparseable frame: {_clip(text)}")
+                    self._add_diagnostic("unparseable frame")
                     continue
                 if not isinstance(message, dict):
                     self._malformed += 1
-                    self._add_diagnostic(f"non-object frame: {_clip(text)}")
+                    self._add_diagnostic(f"non-object frame (type={type(message).__name__})")
                     continue
                 self._dispatch(message)
         except (ValueError, OSError) as exc:
@@ -408,14 +408,14 @@ class HarnessProcess:
             method = message.get("method")
             if not isinstance(method, str) or not method:
                 self._malformed += 1
-                self._add_diagnostic(f"frame with invalid method: {_clip(json.dumps(message))}")
+                self._add_diagnostic(f"frame with invalid method (type={type(method).__name__})")
                 return
             if "id" in message:
                 request_id = message.get("id")
                 if isinstance(request_id, bool) or not isinstance(request_id, (str, int)):
                     self._malformed += 1
                     self._add_diagnostic(
-                        f"server request with unusable id: {_clip(json.dumps(message))}"
+                        f"server request with unusable id (type={type(request_id).__name__})"
                     )
                     return
                 raw_params = message.get("params")
@@ -426,7 +426,7 @@ class HarnessProcess:
                 else:
                     self._malformed += 1
                     self._add_diagnostic(
-                        f"server request with non-object params: {_clip(json.dumps(message))}"
+                        f"server request with non-object params (type={type(raw_params).__name__})"
                     )
                     self.refuse(request_id, method)
                     return
@@ -442,11 +442,11 @@ class HarnessProcess:
         reply_id = message.get("id")
         if isinstance(reply_id, bool) or not isinstance(reply_id, int):
             self._malformed += 1
-            self._add_diagnostic(f"reply with unusable id: {_clip(json.dumps(message))}")
+            self._add_diagnostic(f"reply with unusable id (type={type(reply_id).__name__})")
             return
         if "result" not in message and "error" not in message:
             self._malformed += 1
-            self._add_diagnostic(f"reply without result: {_clip(json.dumps(message))}")
+            self._add_diagnostic("reply without result or error")
             return
         with self._state_lock:
             waiter = self._pending.pop(reply_id, None)
