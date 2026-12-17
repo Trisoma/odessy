@@ -32,7 +32,7 @@ from odessy.authority.redaction import redact_text
 from .service import ConversationService
 from .store import ConversationStore, StorageError, utc_now
 
-__all__ = ['ConversationRecorder', 'ConversationLog', 'adopt_live_session',
+__all__ = ['ConversationRecorder', 'adopt_live_session',
            'settle_after_restart']
 
 
@@ -178,40 +178,6 @@ class ConversationRecorder:
                           payload={'name': _public_text(name), 'bytes': size,
                                    'media_type': _public_text(media_type or '')},
                           created_at=self.clock())
-
-
-class ConversationLog:
-    """Maps the live session event stream onto durable records.
-
-    ``observe(event_type, data)`` is the single hook 06 can call from the session's
-    observer. User admission and tool calls must NOT rely on the event stream: they
-    are written by :class:`ConversationRecorder` before dispatch, because a crash
-    before emission would otherwise lose the record.
-    """
-
-    def __init__(self, recorder: ConversationRecorder):
-        self.recorder = recorder
-
-    def observe(self, event_type: str, data: Mapping[str, Any] | None = None) -> None:
-        payload = data if isinstance(data, Mapping) else {}
-        if event_type == 'transcript':
-            role = payload.get('role')
-            text = payload.get('text') or ''
-            if role == 'user':
-                return  # already durable before dispatch
-            if role == 'assistant':
-                self.recorder.delta(text)
-            return
-        if event_type == 'tool':
-            phase = payload.get('phase')
-            call_id = payload.get('call_id')
-            if not isinstance(call_id, str):
-                return
-            if phase == 'started':
-                self.recorder.tool_call(call_id, str(payload.get('name') or 'tool'))
-            elif phase == 'finished':
-                self.recorder.tool_result(call_id, str(payload.get('name') or 'tool'),
-                                         str(payload.get('status') or 'ok'))
 
 
 def settle_after_restart(store: ConversationStore, *, clock=utc_now,

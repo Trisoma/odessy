@@ -211,19 +211,16 @@ def test_recorder_redacts_before_persisting_and_fails_closed(tmp_path):
         ConversationRecorder(broken, second['id']).begin_turn('must not dispatch')
 
 
-def test_log_maps_live_events_to_durable_records(tmp_path):
-    from odessy.application.conversations.lifecycle import ConversationLog
-
+def test_recorder_maps_live_events_to_durable_records(tmp_path):
     service = new_service(tmp_path)
     row = service.create(project_id=project(service)['id'])
     recorder = ConversationRecorder(service, row['id'])
-    log = ConversationLog(recorder)
     recorder.begin_turn('read the file')
-    log.observe('transcript', {'role': 'user', 'text': 'read the file'})
-    log.observe('transcript', {'role': 'assistant', 'text': 'let me look'})
-    log.observe('tool', {'phase': 'started', 'call_id': 'call-1', 'name': 'read_file'})
-    log.observe('tool', {'phase': 'finished', 'call_id': 'call-1', 'name': 'read_file',
-                         'status': 'ok'})
+    recorder.public_event('delta', {'text': 'let me look'})
+    recorder.tool_call('call-1', 'read_file')
+    recorder.tool_result('call-1', 'read_file', 'ok')
+    assert [event['kind'] for event in service.store.raw_events(row['id'])] == [
+        'user', 'assistant_delta', 'tool_call', 'tool_result']
     assert [event['kind'] for event in service.messages(row['id'])['messages']] == [
         'user', 'tool_call', 'tool_result']
     assert service.prepare_resume(row['id'])['unfinished'] == []
