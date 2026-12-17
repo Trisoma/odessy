@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import uuid
 
+import pytest
+
 from odessy.application.context.harness_memory import HarnessMemoryInjector, wrap_harness_runtime
 from odessy.application.context.schema import migrate_extensions
 from odessy.application.context.service import ContextService
@@ -102,6 +104,23 @@ def test_hybrid_retrieval_falls_back_cleanly_without_embedding_provider(tmp_path
     ranked = memory.select_for_query(project_id, 'Kubernetes')
     assert ranked[0]['id'] == k8s['id']
     store.close()
+
+
+def test_memory_vector_codec_keeps_little_endian_float32_bytes():
+    import struct
+
+    from odessy.application.memory.service import _cosine, _pack_vector, _unpack_vector
+
+    values = [0.5, -0.25, 1.0]
+    blob, dims = _pack_vector(values)
+    assert blob == struct.pack('<3f', *values)
+    assert dims == 3
+    assert _unpack_vector(blob, 3) == struct.unpack('<3f', blob)
+    assert _unpack_vector(blob[:-1], 3) is None
+    assert _cosine([1, 0], [1, 0]) == pytest.approx(1.0)
+    assert _cosine([1.0, 0.0], [0.0, 1.0]) == 0.0
+    assert _cosine([0.0, 0.0], [1.0, 0.0]) == 0.0
+    assert _cosine([1.0], [1.0, 2.0]) == 0.0
 
 
 def test_hybrid_retrieval_preserves_existing_semantic_candidate_conflicts(tmp_path):
