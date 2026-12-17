@@ -17,6 +17,7 @@ Confinement, sensitive-path denials, sensitive-path policy and independent permi
 """
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections import deque
@@ -121,8 +122,15 @@ class AccessModeService:
     ) -> None:
         if not isinstance(dependencies, BasicsDependencies):
             raise TypeError('Expected BasicsDependencies')
-        if grant_ttl <= 0:
-            raise ValueError('grant_ttl must be positive')
+        if (
+            isinstance(grant_ttl, bool)
+            or not isinstance(grant_ttl, (int, float))
+            or not math.isfinite(grant_ttl)
+            or grant_ttl <= 0
+        ):
+            raise ValueError('grant_ttl must be a positive finite number')
+        if isinstance(max_records, bool) or not isinstance(max_records, int) or max_records < 1:
+            raise ValueError('max_records must be a positive integer')
         self._dependencies = dependencies
         self._resolve_scope = resolve_scope
         self._clock = clock or time.monotonic
@@ -271,7 +279,11 @@ class AccessModeService:
 
         with self._lock:
             mode, revision, bound = state.mode, state.revision, state.scope
-        if data.mode_revision != revision:
+        if (
+            isinstance(data.mode_revision, bool)
+            or not isinstance(data.mode_revision, int)
+            or data.mode_revision != revision
+        ):
             return self._record(
                 data, 'ask',
                 f'decision prepared for access-mode revision {data.mode_revision}, '
@@ -341,11 +353,18 @@ class AccessModeService:
                 controller = self._controller(data.session_id)
             except AccessModeError:
                 controller = None
-            state = self._state(data.session_id) if controller is not None else None
-            if state is not None and self._modes(controller):
-                key = (data.session_id, data.fingerprint, state.generation, state.revision)
+            if controller is None or not self._modes(controller):
+                outcome = 'ask'
+                reason = 'no live session for this decision; confirm manually'
+            else:
                 with self._lock:
-                    self._grants[key] = self._clock() + self._grant_ttl
+                    state = self._states.get(data.session_id)
+                    if state is None or state.revision != data.mode_revision:
+                        outcome = 'ask'
+                        reason = 'access mode changed before grant was recorded; confirm manually'
+                    else:
+                        key = (data.session_id, data.fingerprint, state.generation, state.revision)
+                        self._grants[key] = self._clock() + self._grant_ttl
         result = ReviewResult(
             outcome=outcome,  # type: ignore[arg-type]
             reason=reason,
@@ -392,7 +411,12 @@ class AccessModeService:
             if state is None:
                 return False
             revision, generation, bound = state.revision, state.generation, state.scope
-        if result.mode_revision != revision or review_input.mode_revision != revision:
+        if (
+            isinstance(result.mode_revision, bool)
+            or isinstance(review_input.mode_revision, bool)
+            or result.mode_revision != revision
+            or review_input.mode_revision != revision
+        ):
             return False
         if review_input.service_instance_id != self._dependencies.service_instance_id:
             return False
