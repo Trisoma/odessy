@@ -47,12 +47,16 @@ import urllib.error
 import urllib.request
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import urlparse
 
-from odessy.models.ollama_model import (
-    _fallback_observation_response,
-    _looks_like_generic_final_response,
+from odessy.models.common import (
+    add_diagnostic_ms as _add_diagnostic_ms,
+    add_tokens as _add_tokens,
+    context_messages as _context_messages,
+    elapsed_ms as _elapsed_ms,
+    fallback_observation_response as _fallback_observation_response,
+    looks_like_generic_final_response as _looks_like_generic_final_response,
 )
 from odessy.config.deployment import command_tool_for_laptop, environment_prompt
 from odessy.authority.egress import egress_log
@@ -70,7 +74,7 @@ from odessy.runtime.types import (
     ToolCall,
 )
 
-from odessy.model_providers import CLOUD_PROVIDERS, CloudProvider, Protocol
+from odessy.model_providers import CLOUD_PROVIDERS, Protocol
 
 
 #: Claude models that accept server-side refusal fallbacks (``fallbacks: "default"``).
@@ -378,8 +382,6 @@ class CloudModel:
         return reply.text
 
     def propose(self, user_text: str, *, context: Any = None) -> ModelAction:
-        from odessy.models.ollama_model import _context_messages
-
         self._diagnostics = ModelTurnDiagnostics()
         self._pending_call_id = None
         self._pending_batch = ()
@@ -581,9 +583,7 @@ class CloudModel:
             raise
         finally:
             self._log_egress(sent, started, speech is not None, error_type)
-        elapsed = (time.perf_counter() - started) * 1000.0
-        current = getattr(self._diagnostics, timing_field)
-        setattr(self._diagnostics, timing_field, elapsed if current is None else current + elapsed)
+        _add_diagnostic_ms(self._diagnostics, timing_field, _elapsed_ms(started))
         self._diagnostics.response_chars += len(reply.text)
         return reply
 
@@ -1184,10 +1184,3 @@ def _openai_cached_tokens(usage: dict[str, Any]) -> int | None:
         if _int(usage.get(key)) is not None:
             return usage[key]
     return None
-
-
-def _add_tokens(diagnostics: ModelTurnDiagnostics, field_name: str, value: Any) -> None:
-    if not isinstance(value, int):
-        return
-    current = getattr(diagnostics, field_name)
-    setattr(diagnostics, field_name, value if current is None else current + value)
