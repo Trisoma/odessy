@@ -37,7 +37,7 @@ async def json_body(request):
 def int_arg(value, name, default, *, minimum=0, maximum=None):
     if value is None or value == '':
         return default
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
         raise invalid(f'{name} must be an integer')
     try:
         parsed = int(value)

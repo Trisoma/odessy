@@ -394,3 +394,14 @@ def test_internal_process_names_are_recognized_without_becoming_settings(name: s
     assert name in INTERNAL_NAMES
     assert name not in KNOWN_NAMES
     assert validate_config({name: "1"}).issues == ()
+
+
+def test_optional_asset_paths_do_not_preempt_feature_fallback(tmp_path):
+    wrong_type = tmp_path / 'not-a-directory'
+    wrong_type.touch()
+    report = validate_config({
+        'ODESSY_LOCAL_RETRIEVAL_MODEL_DIR': str(wrong_type),
+        'ODESSY_PIPER_EN_MODEL': str(tmp_path),
+        'ODESSY_HOOKS_FILE': str(tmp_path),
+    })
+    assert report.issues == ()

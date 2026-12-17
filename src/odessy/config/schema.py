@@ -286,7 +286,8 @@ SETTINGS: tuple[Setting, ...] = (
        minimum=0, allow_empty=True),
     _s("ODESSY_CLOUD_BUDGET_COST", "float", "the per-run cost ceiling",
        minimum=0, allow_empty=True),
-    _s("ODESSY_LOCAL_RETRIEVAL_MODEL_DIR", "dir",
+    # The retrieval service reports bad assets and falls back to keyword search.
+    _s("ODESSY_LOCAL_RETRIEVAL_MODEL_DIR", "path",
        "directory with the pinned local encoder files", allow_empty=True),
     # -- human interaction --------------------------------------------------
     *(_timing(item) for item in INTERACTION_TIMINGS),
@@ -302,7 +303,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("ODESSY_EGRESS_FILE", "path",
        "the cloud egress log (empty turns it off)", allow_empty=True),
     _s("ODESSY_API_TOKEN", "secret", "the API server's bearer token", allow_empty=True),
-    _s("ODESSY_HOOKS_FILE", "file", "the hooks configuration file", allow_empty=True),
+    _s("ODESSY_HOOKS_FILE", "path", "the hooks configuration file", allow_empty=True),
     _s("ODESSY_HOOKS_REQUIRED", "flag", "refuse to start when the hooks file is missing",
        allow_empty=True),
     # -- voice --------------------------------------------------------------
@@ -322,9 +323,9 @@ SETTINGS: tuple[Setting, ...] = (
        required_in=("voice",), fallback="voices-v1.0.bin"),
     _s("ODESSY_KOKORO_PYTORCH_MODEL_DIR", "dir",
        "the Kokoro PyTorch model directory", allow_empty=True),
-    _s("ODESSY_PIPER_EN_MODEL", "file", "the English Piper ONNX voice", allow_empty=True),
-    _s("ODESSY_PIPER_ZH_MODEL", "file", "the Mandarin Piper ONNX voice", allow_empty=True),
-    _s("ODESSY_PIPER_ES_MODEL", "file", "the Spanish Piper ONNX voice", allow_empty=True),
+    _s("ODESSY_PIPER_EN_MODEL", "path", "the English Piper ONNX voice", allow_empty=True),
+    _s("ODESSY_PIPER_ZH_MODEL", "path", "the Mandarin Piper ONNX voice", allow_empty=True),
+    _s("ODESSY_PIPER_ES_MODEL", "path", "the Spanish Piper ONNX voice", allow_empty=True),
     _s("ODESSY_VOICE_ROOT", "path", "override the voice assets root", allow_empty=True),
     _s("ODESSY_WAKE_MODEL", "file", "the openWakeWord model",
        required_in=("wake",), allow_empty=True,
