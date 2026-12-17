@@ -20,7 +20,6 @@ from odessy.models.ollama_model import (
     _default_num_predict,
     _default_progress_timeout,
     _extract_model_action_from_chat,
-    _extract_native_action_from_chat,
     _finalize_observations,
     _last_turn_diagnostics,
     _propose_with_repair,
@@ -30,13 +29,40 @@ from odessy.models.ollama_model import (
     _respond_to_observations,
     _system_prompt,
     _text_system_prompt,
-    normalize_ollama_chat_response,  # noqa: F401 - re-exported for existing callers
 )
 from odessy.runtime.types import ModelAction, ModelTurnDiagnostics, ToolObservation
 
 from . import DEFAULT_CHAT_MODEL, DEFAULT_LOCAL_ENDPOINT
 
 DEFAULT_CHAT_ENDPOINT = os.environ.get("ODESSY_MODEL_ENDPOINT", DEFAULT_LOCAL_ENDPOINT)
+
+
+def normalize_ollama_chat_response(data: dict[str, Any]) -> dict[str, Any]:
+    """Return the Ollama ``/api/chat`` response shape used by shared parsers."""
+    message = data.get("message") or {}
+    normalized = {
+        "message": {
+            "role": message.get("role", "assistant"),
+            "content": message.get("content") or "",
+            "tool_calls": message.get("tool_calls") or [],
+        }
+    }
+    if "thinking" in message:
+        normalized["message"]["thinking"] = message.get("thinking")
+    for key in (
+        "total_duration",
+        "load_duration",
+        "prompt_eval_duration",
+        "prompt_eval_count",
+        "eval_duration",
+        "eval_count",
+        "thinking",
+        "thinking_token_count",
+        "thinking_tokens",
+    ):
+        if key in data:
+            normalized[key] = data[key]
+    return normalized
 
 
 @dataclass(frozen=True)
@@ -66,7 +92,6 @@ class OllamaChatModel:
     def propose(self, user_text: str, *, context: Any = None) -> ModelAction:
         diagnostics = _begin_proposal(self, context)
         return _propose_with_repair(
-            self,
             user_text,
             diagnostics,
             attempt=lambda d: _chat_action(
@@ -76,12 +101,7 @@ class OllamaChatModel:
                 build_openai_tools(),
                 _text_system_prompt(user_text),
                 d,
-                parse=lambda response: _extract_native_action_from_chat(
-                    response, user_text
-                ),
-                fallback_parse=lambda response: _extract_model_action_from_chat(
-                    response, user_text
-                ),
+                accept_plain_text=True,
             ),
             repair=lambda repair_prompt, d: _request_action(
                 self,
@@ -102,7 +122,7 @@ class OllamaChatModel:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        return _request_ollama_chat(self, messages, tools)
+        return normalize_ollama_chat_response(_request_ollama_chat(self, messages, tools))
 
     def finalize_observations(self, observations) -> None:
         _finalize_observations(self, observations)

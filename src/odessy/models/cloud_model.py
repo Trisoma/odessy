@@ -75,6 +75,7 @@ from odessy.runtime.types import (
 )
 
 from odessy.model_providers import CLOUD_PROVIDERS, Protocol
+from odessy.model_providers import CloudProvider as CloudProvider
 
 
 #: Claude models that accept server-side refusal fallbacks (``fallbacks: "default"``).

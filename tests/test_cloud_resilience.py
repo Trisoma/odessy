@@ -372,6 +372,7 @@ def test_a_failover_record_formats_plainly() -> None:
 def test_failover_lists_parse_and_validate() -> None:
     config = FailoverConfig.from_env("claude", {"ODESSY_CLOUD_FAILOVER": " DeepSeek, qwen ,lfm", "ODESSY_CLOUD_FAILOVER_COOLDOWN": "5"})
     assert config == FailoverConfig(("deepseek", "qwen", "lfm"), 5.0)
+    assert config.cloud_backends == ("deepseek", "qwen")
     assert FailoverConfig.from_env("claude", {}) is None
     router = FailoverConfig.from_env("claude", {"ODESSY_CLOUD_FAILOVER": "lfm"}, allow_local=False)
     assert router is None

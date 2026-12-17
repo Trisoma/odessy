@@ -211,34 +211,6 @@ def _accumulate_stream(response: Any, total_timeout: float | None = None) -> dic
     return result
 
 
-def normalize_ollama_chat_response(data: dict[str, Any]) -> dict[str, Any]:
-    """Return the Ollama ``/api/chat`` response shape used by shared parsers."""
-    message = data.get("message") or {}
-    normalized = {
-        "message": {
-            "role": message.get("role", "assistant"),
-            "content": message.get("content") or "",
-            "tool_calls": message.get("tool_calls") or [],
-        }
-    }
-    if "thinking" in message:
-        normalized["message"]["thinking"] = message.get("thinking")
-    for key in (
-        "total_duration",
-        "load_duration",
-        "prompt_eval_duration",
-        "prompt_eval_count",
-        "eval_duration",
-        "eval_count",
-        "thinking",
-        "thinking_token_count",
-        "thinking_tokens",
-    ):
-        if key in data:
-            normalized[key] = data[key]
-    return normalized
-
-
 class _OllamaToolsUnsupported(RuntimeError):
     """Raised when the selected model does not support native function calling."""
 
@@ -294,7 +266,6 @@ class OllamaModel:
         fallback_prompt = _text_system_prompt(user_text)
         tools = build_openai_tools()
         return _propose_with_repair(
-            self,
             user_text,
             diagnostics,
             attempt=lambda d: _chat_action(
@@ -365,9 +336,7 @@ def _request_ollama_chat(model, messages, tools=None):
     )
     try:
         with urllib.request.urlopen(request, timeout=model.timeout) as response:
-            return normalize_ollama_chat_response(
-                _accumulate_stream(response, model.call_timeout)
-            )
+            return _accumulate_stream(response, model.call_timeout)
     except urllib.error.HTTPError as error:
         body = _read_error_body(error)
         if "does not support tools" in body:
@@ -734,7 +703,6 @@ def _begin_proposal(model: Any, context: Any = None) -> ModelTurnDiagnostics:
 
 
 def _propose_with_repair(
-    model: Any,
     user_text: str,
     diagnostics: ModelTurnDiagnostics,
     *,
@@ -776,29 +744,16 @@ def _request_action(
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]] | None,
     parse: Callable[[dict[str, Any]], ModelAction],
-    fallback_messages: list[dict[str, Any]] | None = None,
-    fallback_parse: Callable[[dict[str, Any]], ModelAction] | None = None,
 ) -> ModelAction:
     """Send one bounded Ollama request and parse its model action."""
-    try:
-        started = time.perf_counter()
-        _record_model_call_attempt(diagnostics)
-        response = model._chat(messages, tools=tools)
-        _add_diagnostic_ms(diagnostics, generation_field, _elapsed_ms(started))
-        _record_ollama_response(diagnostics, response)
-        parse_response = parse
-    except _OllamaToolsUnsupported:
-        if fallback_messages is None:
-            raise
-        started = time.perf_counter()
-        _record_model_call_attempt(diagnostics)
-        response = model._chat(fallback_messages, tools=None)
-        _add_diagnostic_ms(diagnostics, generation_field, _elapsed_ms(started))
-        _record_ollama_response(diagnostics, response)
-        parse_response = fallback_parse or parse
+    started = time.perf_counter()
+    diagnostics.model_call_count += 1
+    response = model._chat(messages, tools=tools)
+    _add_diagnostic_ms(diagnostics, generation_field, _elapsed_ms(started))
+    _record_ollama_response(diagnostics, response)
     parse_started = time.perf_counter()
     try:
-        return parse_response(response)
+        return parse(response)
     finally:
         if generation_field == "proposal_generation_ms":
             _add_diagnostic_ms(
@@ -812,13 +767,12 @@ def _chat_action(
     model: Any,
     user_text: str,
     system_prompt: str,
-    tools: list[dict[str, Any]] | None,
-    fallback_prompt: str | None,
+    tools: list[dict[str, Any]],
+    fallback_prompt: str,
     diagnostics: ModelTurnDiagnostics,
     *,
     generation_field: str = "proposal_generation_ms",
-    parse: Callable[[dict[str, Any]], ModelAction] | None = None,
-    fallback_parse: Callable[[dict[str, Any]], ModelAction] | None = None,
+    accept_plain_text: bool = False,
 ) -> ModelAction:
     """Build the native request messages and parse the model action."""
     messages = [
@@ -826,21 +780,28 @@ def _chat_action(
         *_history_messages(model),
         {"role": "user", "content": user_text},
     ]
-    if parse is None:
-        parse = lambda response: _extract_model_action_from_chat(response, user_text)
-    return _request_action(
-        model,
-        diagnostics=diagnostics,
-        generation_field=generation_field,
-        messages=messages,
-        tools=tools,
-        parse=parse,
-        fallback_messages=(
-            None if fallback_prompt is None
-            else [{"role": "user", "content": fallback_prompt}]
-        ),
-        fallback_parse=fallback_parse,
+    parser = (
+        _extract_native_action_from_chat if accept_plain_text
+        else _extract_model_action_from_chat
     )
+    try:
+        return _request_action(
+            model,
+            diagnostics=diagnostics,
+            generation_field=generation_field,
+            messages=messages,
+            tools=tools,
+            parse=lambda response: parser(response, user_text),
+        )
+    except _OllamaToolsUnsupported:
+        return _request_action(
+            model,
+            diagnostics=diagnostics,
+            generation_field=generation_field,
+            messages=[{"role": "user", "content": fallback_prompt}],
+            tools=None,
+            parse=lambda response: _extract_model_action_from_chat(response, user_text),
+        )
 
 
 def _parse_text_only_response(response: dict[str, Any]) -> ModelAction:
@@ -876,10 +837,6 @@ def _extract_native_action_from_chat(
     if content.startswith("{") or content.startswith("```"):
         return _extract_model_action_from_chat(response, user_text)
     return FinalResponse(text=content)
-
-
-def _record_model_call_attempt(diagnostics: ModelTurnDiagnostics) -> None:
-    diagnostics.model_call_count += 1
 
 
 def _add_duration_ms(
@@ -949,7 +906,7 @@ def _respond_to_observation(
 ) -> ModelAction:
     diagnostics = model.last_turn_diagnostics
     started = time.perf_counter()
-    _record_model_call_attempt(diagnostics)
+    diagnostics.model_call_count += 1
     response = model._chat(
         _observation_messages(user_text, _remember_observation(model, observation)),
         tools=_follow_up_tools(),
