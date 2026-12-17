@@ -76,11 +76,13 @@ class SshHardwareCard extends StatefulWidget {
     required this.controller,
     required this.hostId,
     required this.deviceName,
+    this.showAllDevices = false,
   });
 
   final SshConnectionController controller;
-  final String hostId;
+  final String? hostId;
   final String deviceName;
+  final bool showAllDevices;
 
   @override
   State<SshHardwareCard> createState() => _SshHardwareCardState();
@@ -90,8 +92,11 @@ class _SshHardwareCardState extends State<SshHardwareCard> {
   SshConnectionController get controller => widget.controller;
 
   Future<void> _enableHardware() async {
-    final service = controller.api;
+    final owner = controller;
+    final service = owner.api;
     final hostId = widget.hostId;
+    if (hostId == null) return;
+    final generation = owner.targetForHost(hostId)?['generation'];
     final name = widget.deviceName;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -112,26 +117,41 @@ class _SshHardwareCardState extends State<SshHardwareCard> {
         ],
       ),
     );
-    if (!mounted || confirmed != true || !identical(service, controller.api)) {
+    if (!mounted ||
+        confirmed != true ||
+        !identical(owner, controller) ||
+        !identical(service, owner.api) ||
+        widget.hostId != hostId) {
       return;
     }
-    final target = controller.targetForHost(hostId);
-    if (target != null && target['connected'] != false) {
-      await controller.enableHardware(hostId);
+    final target = owner.targetForHost(hostId);
+    if (target != null &&
+        target['connected'] != false &&
+        target['generation'] == generation) {
+      await owner.enableHardware(hostId);
     }
   }
 
   Future<void> _renameHardware(Json device) async {
-    final service = controller.api;
+    final owner = controller;
+    final service = owner.api;
+    final hostId = widget.hostId;
     final deviceId = device['id'] as String;
     final updated = await showSshRenameDialog(
       context,
       initial: device['alias'] as String,
     );
-    if (!mounted || updated == null || !identical(service, controller.api)) {
+    if (!mounted ||
+        updated == null ||
+        !identical(owner, controller) ||
+        !identical(service, owner.api) ||
+        widget.hostId != hostId ||
+        !owner.hardwareDevices.any((current) =>
+            current['id'] == deviceId &&
+            current['generation'] == device['generation'])) {
       return;
     }
-    await controller.renameHardware(deviceId, updated);
+    await owner.renameHardware(deviceId, updated);
   }
 
   @override
@@ -139,6 +159,9 @@ class _SshHardwareCardState extends State<SshHardwareCard> {
     final c = controller;
     final target = c.targetForHost(widget.hostId);
     final selected = c.hardwareForHost(widget.hostId);
+    final devices = widget.showAllDevices
+        ? c.hardwareDevices
+        : [if (selected != null) selected];
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -173,7 +196,7 @@ class _SshHardwareCardState extends State<SshHardwareCard> {
                       : 'Recheck capabilities',
                 ),
               ),
-            if (selected case final device?) ...[
+            for (final device in devices) ...[
               const Divider(),
               Text(
                 device['alias'] as String,
@@ -207,7 +230,7 @@ class _SshHardwareCardState extends State<SshHardwareCard> {
               Wrap(
                 spacing: 8,
                 children: [
-                  if (target?['generation'] is! String)
+                  if (widget.showAllDevices || target?['generation'] is! String)
                     TextButton(
                       onPressed: c.busy ? null : () => _renameHardware(device),
                       child: const Text('Rename'),
@@ -238,7 +261,7 @@ class SshExecutionCard extends StatelessWidget {
   });
 
   final SshConnectionController controller;
-  final String hostId;
+  final String? hostId;
   final bool showError;
 
   @override
@@ -320,14 +343,25 @@ class _SshDeviceControlsState extends State<SshDeviceControls> {
     BuildContext context, {
     required String initial,
   }) async {
-    final service = controller.api;
+    final owner = controller;
+    final service = owner.api;
     final hostId = widget.host.id;
+    final generation = owner.targetForHost(hostId)?['generation'];
     final updated = await showSshRenameDialog(context, initial: initial);
-    if (!mounted || updated == null || !identical(service, controller.api)) {
+    if (!mounted ||
+        updated == null ||
+        !identical(owner, controller) ||
+        !identical(service, owner.api) ||
+        widget.host.id != hostId ||
+        owner.targetForHost(hostId)?['generation'] != generation) {
       return;
     }
-    await controller.renameTarget(hostId, updated);
-    if (mounted && controller.error.isEmpty) {
+    await owner.renameTarget(hostId, updated);
+    if (mounted &&
+        identical(owner, controller) &&
+        identical(service, owner.api) &&
+        widget.host.id == hostId &&
+        owner.error.isEmpty) {
       await widget.onRename?.call();
     }
   }

@@ -4,12 +4,12 @@ import 'package:odessy_client/odessy_client.dart';
 import 'package:odessy_desktop/app/ssh_connection_controller.dart';
 import 'package:odessy_desktop/features/devices/presentation/ssh_device_controls.dart';
 
-class FleetSsh
+import 'ssh_connection_test.dart' show FakeSsh;
+import 'ssh_direct_connect_test.dart' show mount;
+
+class FleetSsh extends FakeSsh
     implements
-        SshConnectionApi,
-        SshDeviceTargetApi,
         SshManagedDeviceApi,
-        TemporarySshConnectionApi,
         SshHardwareApi,
         SshExecutionApi,
         MultiHostSshApi {
@@ -59,7 +59,6 @@ class FleetSsh
   final renameCalls = <(String, String)>[];
   final enableHardwareCalls = <String>[];
   final enableExecutionCalls = <String>[];
-  final disconnectCalls = <String>[];
   String selectedHost = 'host_a';
 
   @override
@@ -68,62 +67,6 @@ class FleetSsh
         'target': targets[selectedHost],
         'targets': targets.values.toList(growable: false),
       };
-  @override
-  Future<Json> sshAliases() async => {
-        'schema_version': 1,
-        'aliases': [
-          {'alias': 'a@example'},
-          {'alias': 'b@example'},
-        ],
-      };
-  @override
-  Future<Json> inspectSshAlias(String alias) async => {
-        'schema_version': 1,
-        'identity': {
-          'alias': alias,
-          'hostname': alias.split('@').last,
-          'user': alias.split('@').first,
-          'port': 22,
-          'endpoint': alias,
-          'known': true,
-          'known_fingerprints': ['SHA256:fixture'],
-          'discovered_fingerprints': ['SHA256:fixture'],
-          'changed': false,
-        },
-      };
-  @override
-  Future<Json> testSshAlias(String alias) async => {
-        'schema_version': 1,
-        'test': {'ok': true, 'code': 'SSH_OK'},
-      };
-  @override
-  Future<Json> saveSshTarget(String alias, {String displayName = ''}) async =>
-      sshTarget();
-  @override
-  Future<Json> removeSshTarget() async =>
-      {'schema_version': 1, 'removed': true};
-  @override
-  Future<Json> sshComputer() async => {
-        'schema_version': 1,
-        'computer': {
-          'method': 'ssh',
-          'readiness': 'ready',
-          'status': {
-            'connectivity': 'online',
-            'observed_at': '2026-11-11T12:00:00Z',
-          },
-          'capabilities': {
-            'transport': true,
-            'monitoring': true,
-            'execution': false,
-            'workspace': false,
-          },
-        },
-      };
-  @override
-  Future<Json> connectSsh(String target,
-          {int? port, String password = ''}) async =>
-      sshTarget();
   @override
   Future<Json> connectNamedSsh(String target,
           {int? port,
@@ -210,16 +153,9 @@ class FleetSsh
 
   @override
   Future<Json> disconnectSshDevice(String connectionId) async {
-    disconnectCalls.add(connectionId);
     connections.removeWhere(
         (connection) => connection['connection_id'] == connectionId);
     return sshExecutionStatus();
-  }
-
-  @override
-  Future<Json> removeSshDeviceTarget(String hostId) async {
-    targets.remove(hostId);
-    return sshTarget();
   }
 }
 
@@ -233,110 +169,121 @@ MonitoringHost host(String id, String name) => MonitoringHost.fromJson({
       'stale_groups': <String>[],
     });
 
-void main() {
-  testWidgets(
-      'SSH device controls bind actions to the requested host and keep peers intact',
-      (tester) async {
-    tester.view.physicalSize = const Size(1000, 1200);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final api = FleetSsh();
-    final controller = SshConnectionController(api);
-    await controller.load();
-    var renameRefreshes = 0;
-    final hostA = host('host_a', 'Camera A');
-    final hostB = host('host_b', 'Device B');
+Future<void> showDevice(
+  WidgetTester tester,
+  SshConnectionController controller,
+  String id,
+  String name, {
+  Future<void> Function()? onRename,
+}) async {
+  await tester.pumpWidget(MaterialApp(
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(2)),
+      child: child!,
+    ),
+    home: Scaffold(
+      body: SingleChildScrollView(
+        child: SshDeviceControls(
+          key: ValueKey(id),
+          controller: controller,
+          host: host(id, name),
+          onRename: onRename,
+        ),
+      ),
+    ),
+  ));
+  await tester.pumpAndSettle();
+}
 
-    await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-            body: SingleChildScrollView(
-                child: SshDeviceControls(
-                    key: const ValueKey('host_b'),
-                    controller: controller,
-                    host: hostB,
-                    onRename: () async => renameRefreshes++)))));
-    await tester.pumpAndSettle();
+Future<void> tapControl(WidgetTester tester, Finder control) async {
+  await tester.ensureVisible(control);
+  await tester.tap(control);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  final hardware = find.byKey(const Key('ssh-enable-hardware'));
+  final execution = find.byKey(const Key('ssh-execution'));
+
+  testWidgets('Devices controls affect only the displayed host at 200% text',
+      (tester) async {
+    final api = FleetSsh();
+    await api.enableSshExecution(); // A already has a command grant.
+    final controller = SshConnectionController(api);
+    var refreshes = 0;
+    await showDevice(tester, controller, 'host_b', 'Device B',
+        onRename: () async => refreshes++);
     expect(find.text('Device B hardware'), findsOneWidget);
     expect(find.text('Camera A hardware'), findsNothing);
-    expect(find.byKey(const Key('ssh-execution')), findsOneWidget);
-    expect(find.text('Use for agent commands'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('ssh-enable-hardware')));
-    await tester.pumpAndSettle();
+    await tapControl(tester, hardware);
     expect(find.text('Enable camera and mount for Device B?'), findsOneWidget);
-    await tester.tap(find.text('Enable'));
-    await tester.pumpAndSettle();
+    await tapControl(tester, find.text('Enable'));
     expect(api.enableHardwareCalls, ['host_b']);
+    expect(api.connections.single['host_id'], 'host_a');
 
-    await tester.tap(find.byKey(const Key('ssh-execution')));
-    await tester.pumpAndSettle();
+    await tapControl(tester, execution);
     expect(api.enableExecutionCalls, ['host_b']);
-    expect(api.connections.single['host_id'], 'host_b');
+    expect(api.connections.map((row) => row['host_id']), ['host_a', 'host_b']);
     expect(find.text('SSH command target: b@example'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('ssh-rename-device')));
-    await tester.pumpAndSettle();
+    await tapControl(tester, find.byKey(const Key('ssh-rename-device')));
     await tester.enterText(find.byType(TextFormField), 'Renamed B');
-    await tester.tap(find.widgetWithText(FilledButton, 'Rename'));
-    await tester.pumpAndSettle();
+    await tapControl(tester, find.widgetWithText(FilledButton, 'Rename'));
     expect(api.renameCalls, [('host_b', 'Renamed B')]);
-    expect(renameRefreshes, 1);
-    expect(api.targets['host_b']!['display_name'], 'Renamed B');
-    expect(api.targets['host_a']!['display_name'], 'Camera A');
-    expect(api.devices.firstWhere((d) => d['id'] == 'device-a')['alias'],
-        'Camera A hardware');
-    expect(api.devices.firstWhere((d) => d['id'] == 'device-b')['alias'],
-        'Renamed B');
+    expect(refreshes, 1);
+    expect(api.devices.map((row) => row['alias']),
+        ['Camera A hardware', 'Renamed B']);
 
-    await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-            body: SingleChildScrollView(
-                child: SshDeviceControls(
-                    key: const ValueKey('host_a'),
-                    controller: controller,
-                    host: hostA)))));
-    await tester.pumpAndSettle();
-    expect(find.text('Camera A hardware'), findsOneWidget);
-    expect(find.text('Renamed B'), findsNothing);
-    expect(find.text('Use for agent commands'), findsOneWidget);
-
+    await tapControl(tester, execution);
+    expect(api.connections.single['host_id'], 'host_a');
+    expect(api.devices.length, 2);
+    await tapControl(tester, find.text('Disable camera and mount'));
+    expect(api.devices.single['host_id'], 'host_a');
+    expect(api.connections.single['host_id'], 'host_a');
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
   });
 
-  testWidgets('a pending hardware confirmation does not cross a service rebind',
+  for (final change in ['rebind', 'reconnect', 'switch']) {
+    testWidgets('hardware confirmation does not survive $change',
+        (tester) async {
+      final original = FleetSsh();
+      final controller = SshConnectionController(original);
+      final replacement = FleetSsh();
+      await showDevice(tester, controller, 'host_b', 'Device B');
+      await tapControl(tester, hardware);
+      if (change == 'rebind') {
+        controller.bind(replacement);
+      } else if (change == 'reconnect') {
+        original.targets['host_b']!['generation'] = 'reconnected';
+        await controller.load();
+      } else {
+        await showDevice(tester, controller, 'host_a', 'Camera A');
+      }
+      await tester.pumpAndSettle();
+      await tapControl(tester, find.text('Enable'));
+      expect(original.enableHardwareCalls, isEmpty);
+      expect(replacement.enableHardwareCalls, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    });
+  }
+
+  testWidgets(
+      'standalone SSH settings can revoke hardware without a selected host',
       (tester) async {
-    tester.view.physicalSize = const Size(1000, 1200);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final first = FleetSsh();
-    final controller = SshConnectionController(first);
-    await controller.load();
-    final hostB = host('host_b', 'Device B');
-
-    await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-            body: SingleChildScrollView(
-                child: SshDeviceControls(
-                    key: const ValueKey('host_b'),
-                    controller: controller,
-                    host: hostB)))));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('ssh-enable-hardware')));
-    await tester.pumpAndSettle();
-    expect(find.text('Enable camera and mount for Device B?'), findsOneWidget);
-
-    final second = FleetSsh();
-    controller.bind(second);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Enable'));
-    await tester.pumpAndSettle();
-    expect(first.enableHardwareCalls, isEmpty);
-    expect(second.enableHardwareCalls, isEmpty);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-    controller.dispose();
+    final api = FleetSsh()..selectedHost = '';
+    final controller = await mount(tester, api, size: const Size(1100, 1800));
+    try {
+      expect(find.text('Camera A hardware'), findsOneWidget);
+      expect(find.text('Device B hardware'), findsOneWidget);
+      expect(hardware, findsNothing);
+      await tapControl(tester, find.text('Disable camera and mount').last);
+      expect(api.devices.single['host_id'], 'host_a');
+    } finally {
+      controller.dispose();
+    }
   });
 }

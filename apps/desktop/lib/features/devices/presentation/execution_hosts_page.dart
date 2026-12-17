@@ -337,16 +337,17 @@ class _SshSectionState extends State<_SshSection> {
           if (!connectOnly && c.hasTarget) _targetCard(context, c, c.status),
           if (!connectOnly &&
               c.hardwareAvailable &&
-              (c.targetHostId != null || c.hardwareError.isNotEmpty))
+              (c.hasTarget ||
+                  c.hardwareDevices.isNotEmpty ||
+                  c.hardwareError.isNotEmpty))
             SshHardwareCard(
                 controller: c,
-                hostId: c.targetHostId ?? '',
+                hostId: c.targetHostId,
+                showAllDevices: true,
                 deviceName:
                     '${c.target?['target']?['display_name'] ?? c.target?['target']?['alias'] ?? ''}'),
-          if (!connectOnly &&
-              c.targetHostId != null &&
-              c.api is SshExecutionApi)
-            SshExecutionCard(controller: c, hostId: c.targetHostId!),
+          if (!connectOnly && c.hasTarget && c.api is SshExecutionApi)
+            SshExecutionCard(controller: c, hostId: c.targetHostId),
           ExpansionTile(
               title: const Text('Advanced: SSH aliases and host identity'),
               children: [
