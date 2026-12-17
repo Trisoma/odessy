@@ -9,7 +9,7 @@ import sys
 import threading
 from .cli import _load
 from .contracts import SetupSelection
-from .maintenance import ManagedInstallation, Cancelled, guard
+from .maintenance import ManagedInstallation, guard
 from .services import ServiceManager, ServiceSpec
 
 

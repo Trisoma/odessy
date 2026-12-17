@@ -6,9 +6,8 @@ still arriving. It is also the only thing that can end a follow-up turn in
 conversation mode, where there is no wake phrase to wait for.
 
 openWakeWord ships Silero VAD, so the preferred detector reuses it rather than adding
-another model runtime. The energy detector exists so the segmentation logic can be
-tested, and so a host with no VAD model degrades to something predictable instead of
-recording silence until the ceiling.
+another model runtime. Source callers can inject the energy detector for deterministic
+endpointing without a model. The standard voice runtime does not select it as a fallback.
 """
 
 from __future__ import annotations

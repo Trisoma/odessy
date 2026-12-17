@@ -35,7 +35,6 @@ from collections.abc import Mapping, MutableMapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from odessy.authority.command_bridge import terminate_process_tree
 from odessy.authority.tool_control import ToolClient
 from odessy.authority.policy import OdessyPolicy
 from odessy.authority.redaction import looks_like_secret_name
