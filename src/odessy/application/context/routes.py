@@ -4,19 +4,17 @@ from __future__ import annotations
 import asyncio
 
 from .service import ContextService
-from .wire import detail
 from ..conversations.store import StorageError
+from ..wire import fail
 
 
 def register(app, dependencies, *, service: ContextService) -> None:
-    from fastapi import HTTPException
-
     @app.get('/v1/conversations/{conversation_id}/context')
     async def used_context(conversation_id: str):
         try:
             return await asyncio.to_thread(service.get_used, conversation_id)
         except StorageError as exc:
-            raise HTTPException(status_code=exc.status, detail=detail(exc)) from None
+            raise fail(exc) from None
 
 
 def create_registrar(service: ContextService):

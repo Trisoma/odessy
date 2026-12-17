@@ -1790,7 +1790,8 @@ class _OdessyAppState extends State<OdessyApp> {
           final host? when host.connectionMethod == 'ssh' => SshDeviceControls(
               key: ValueKey(host.id),
               controller: _sshConnectionController(),
-              host: host),
+              host: host,
+              onRename: deviceInventory.refresh),
           _ => null,
         },
         monitoringOverview: MonitoringDetails(
