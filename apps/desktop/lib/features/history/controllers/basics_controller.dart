@@ -57,7 +57,7 @@ class BasicsController extends ChangeNotifier {
   String get modeDescription => mode == null
       ? 'Permissions unavailable'
       : '${mode!.effective ? 'Effective' : 'Not effective'} · ${mode!.scopeLabel}. '
-          'Custom tool dispatch only; jobs, handoffs and terminal grants remain separate.';
+          'Custom tool dispatch only; jobs and terminal grants remain separate.';
   void _notify() {
     if (!_disposed) notifyListeners();
   }
