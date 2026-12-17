@@ -9,12 +9,11 @@ Older headless/runtime configuration defaults still name Kokoro; explicitly sele
 remain supported. Capture, wake detection, VAD, approvals and playback are independent
 of the selected speech provider.
 
-Kokoro `ODESSY_ONNX_PROVIDER=auto` prefers available TensorRT/CUDA, then supported
-ROCm/DirectML/CoreML providers, with CPU fallback. Selection uses providers reported
-by the installed ONNX runtime, not the GPU name. Automatic initialization failures
-retry CPU once and log a warning; explicit `cuda`/`tensorrt` selections retain
-their errors. `cpu` forces CPU. No accelerator packages are installed automatically.
-DirectML uses sequential execution with memory patterns disabled.
+For Kokoro, use `ODESSY_ONNX_PROVIDER=auto` to select an available provider or
+`cpu` to force CPU. Auto can fall back to CPU; an explicit accelerator failure
+remains visible. See the [ONNX selector](../../src/odessy/voice/onnx_runtime.py)
+and [wiring tests](../../tests/test_onnx_runtime_wiring.py) for priority and session
+options. Odessy does not install accelerator packages automatically.
 
 The audio owner calls TTS serially for bounded phrases, with one phrase of
 lookahead while the current WAV plays. Providers must support repeated calls;
@@ -74,20 +73,15 @@ def make_stt(config):
     return MySTT(config)
 ```
 
-TTS implements `synthesize(text, output_path)`, writes a playable WAV at exactly
-`output_path`, and returns `TTSResult(output_path, 'ok')` or `'failed'` with an error.
-STT statuses are `'ok'`, `'empty'`, `'failed'`. Blank-audio retries stay in the voice
-pipeline; speech failures must not masquerade as empty audio. Preserve ordinary
-text on synthesis failure. The exported `STT`/`TTS` protocols document these seams.
+Follow the [STT and TTS protocols](../../src/odessy/voice/providers.py). Synthesis
+must produce a playable WAV at the requested path. Report speech failures as
+failures, not as blank audio; ordinary text remains available on synthesis failure.
 
-Optional `cancel()` must be thread-safe, prompt, and callable concurrently with a
-worker. Advertise `SpeechCapabilities(cancellation=True)` only when implemented.
-`close()` runs after owned synchronous work; custom providers are closed once.
-Factories must clean partial initialization if they raise. Invalid interfaces or
-capabilities fail initialization; unexpected custom operation exceptions become
-failed results without echoing exception text. Set finite engine/network timeouts:
-Odessy cannot forcibly terminate arbitrary Python threads. Hybrid shutdown drains
-workers for its existing bounded window; unfinished cleanup can continue afterward.
+If you advertise cancellation, make `cancel()` prompt and safe to call during
+synthesis or transcription. Clean up partial initialization if a factory raises.
+Set finite engine/network timeouts: Odessy cannot forcibly terminate a blocking
+Python thread. The [provider tests](../../tests/test_speech_providers.py) exercise
+invalid results, cancellation and cleanup; they do not qualify third-party code.
 
 Sentence-by-sentence speech streaming uses the same `synthesize` method. Native
 chunked audio streaming is not negotiated or consumed; `streaming` is descriptive,

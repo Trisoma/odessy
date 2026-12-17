@@ -64,20 +64,11 @@ model routing, microphone recognition, hardware execution or installed packaging
 
 ## Settings
 
-All eight groups remain available: General, Models and connections, Speech to
-text, Text to speech, Voice, Devices and tool access, Advanced, and Installation.
-Appearance preferences are local frontend state; runtime/model configuration is
-service-owned. Save/Cancel/Reload, dirty drafts, stale revisions and errors must
-reflect actual acknowledgments. Unsupported controls remain visibly unavailable.
-
-Saving Speech to text, Text to speech or Voice settings also refreshes the idle
-native audio backend, including when the saved device names have not changed.
-The next microphone or wake start uses the saved selection without restarting.
-Recording, wake listening, decoding, playback and cancellation still draining
-are protected: Save reports deferred and applies after audio becomes idle.
-A missing or ambiguous device must be reselected from the available devices;
-refresh never substitutes a different microphone silently. See the
-[source verification receipt](../verification/idle-audio-refresh-2026-11-17.md).
+Appearance preferences are local. Runtime and model settings belong to the
+connected service; unavailable controls do not change them. See
+[save and draft recovery](settings-draft-lifecycle.md) and
+[applying voice settings](live-voice-settings.md) for deferred saves, stale
+revisions, and what happens when a saved device is missing.
 
 ## Connection and launch modes
 

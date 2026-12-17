@@ -1,7 +1,4 @@
-# Settings drafts and save recovery — October 27, 2026
-
-This increment follows the navigation foundation. It changes Flutter settings
-ownership, not Python persistence, provider behavior, security policy or wire formats.
+# Settings drafts and save recovery
 
 ## Ownership
 

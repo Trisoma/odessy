@@ -283,40 +283,42 @@ class ConversationStore:
                     raise SchemaTooNew(
                         f'Conversation database schema {version} is newer than supported {SCHEMA_VERSION}')
                 if version == 0:
-                    db.executescript('''
-                        CREATE TABLE IF NOT EXISTS projects (
-                            id TEXT PRIMARY KEY,
-                            label TEXT NOT NULL,
-                            created_at TEXT NOT NULL);
-                        CREATE TABLE IF NOT EXISTS conversations (
-                            id TEXT PRIMARY KEY,
-                            project_id TEXT NOT NULL REFERENCES projects(id),
-                            engine TEXT NOT NULL,
-                            profile TEXT NOT NULL,
-                            title TEXT NOT NULL,
-                            pinned INTEGER NOT NULL DEFAULT 0,
-                            archived INTEGER NOT NULL DEFAULT 0,
-                            revision INTEGER NOT NULL DEFAULT 0,
-                            created_at TEXT NOT NULL,
-                            updated_at TEXT NOT NULL);
-                        CREATE INDEX IF NOT EXISTS conversations_list
-                            ON conversations(project_id, archived, pinned, updated_at, id);
-                        CREATE TABLE IF NOT EXISTS conversation_events (
-                            conversation_id TEXT NOT NULL
-                                REFERENCES conversations(id) ON DELETE CASCADE,
-                            sequence INTEGER NOT NULL,
-                            event_id TEXT NOT NULL,
-                            kind TEXT NOT NULL,
-                            payload_json TEXT NOT NULL,
-                            created_at TEXT NOT NULL,
-                            PRIMARY KEY (conversation_id, sequence),
-                            UNIQUE (conversation_id, event_id));
-                        CREATE INDEX IF NOT EXISTS conversation_events_page
-                            ON conversation_events(conversation_id, kind, sequence);
-                        CREATE TABLE IF NOT EXISTS schema_extensions (
-                            name TEXT PRIMARY KEY,
-                            version INTEGER NOT NULL);
-                    ''')
+                    # executescript() would commit the transaction before the DDL.
+                    for statement in (
+                        '''CREATE TABLE IF NOT EXISTS projects (
+                        id TEXT PRIMARY KEY,
+                        label TEXT NOT NULL,
+                        created_at TEXT NOT NULL)''',
+                        '''CREATE TABLE IF NOT EXISTS conversations (
+                        id TEXT PRIMARY KEY,
+                        project_id TEXT NOT NULL REFERENCES projects(id),
+                        engine TEXT NOT NULL,
+                        profile TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        pinned INTEGER NOT NULL DEFAULT 0,
+                        archived INTEGER NOT NULL DEFAULT 0,
+                        revision INTEGER NOT NULL DEFAULT 0,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL)''',
+                        '''CREATE INDEX IF NOT EXISTS conversations_list
+                        ON conversations(project_id, archived, pinned, updated_at, id)''',
+                        '''CREATE TABLE IF NOT EXISTS conversation_events (
+                        conversation_id TEXT NOT NULL
+                            REFERENCES conversations(id) ON DELETE CASCADE,
+                        sequence INTEGER NOT NULL,
+                        event_id TEXT NOT NULL,
+                        kind TEXT NOT NULL,
+                        payload_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        PRIMARY KEY (conversation_id, sequence),
+                        UNIQUE (conversation_id, event_id))''',
+                        '''CREATE INDEX IF NOT EXISTS conversation_events_page
+                        ON conversation_events(conversation_id, kind, sequence)''',
+                        '''CREATE TABLE IF NOT EXISTS schema_extensions (
+                        name TEXT PRIMARY KEY,
+                        version INTEGER NOT NULL)''',
+                    ):
+                        db.execute(statement)
                 db.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
                 db.commit()
             except sqlite3.DatabaseError as exc:

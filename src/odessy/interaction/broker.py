@@ -4,13 +4,15 @@ from __future__ import annotations
 import asyncio
 from collections import OrderedDict
 from copy import deepcopy
-import math
 import os
 import time
 import uuid
 
 from odessy.authority.action_approval import approval_channels
 from odessy.authority.audit import current_audit
+from odessy.config.interaction_timing import (
+    INTERACTION_TIMINGS, MAX_QUESTIONS, PROMPT_TIMEOUT, RESPONSE_TIMEOUT, STRONG_RESPONSE_TIMEOUT,
+)
 
 from .context import human_wait
 
@@ -26,18 +28,22 @@ class InteractionBroker:
         self.emit, self.redact = emit, redact
         self.handler = None
         self.generation_deadline = None
-        def option(name, default):
+
+        def option(setting):
             if config is None:
-                return os.environ.get('ODESSY_INTERACTION_' + name.upper(), default)
-            return config.get(name, default) if isinstance(config, dict) else getattr(config, name, default)
-        self.prompt_timeout = float(option('prompt_timeout', 30))
-        self.response_timeout = float(option('response_timeout', 30))
-        self.strong_response_timeout = float(option('strong_response_timeout', 120))
-        self.max_questions = int(option('max_questions', 3))
-        if (not all(math.isfinite(value) and 0 < value <= maximum for value, maximum in (
-                (self.prompt_timeout, 120), (self.response_timeout, 300),
-                (self.strong_response_timeout, 600))) or not 1 <= self.max_questions <= 20):
-            raise ValueError('Interaction bounds must be positive')
+                return os.environ.get(setting.name, setting.default)
+            if isinstance(config, dict):
+                return config.get(setting.attribute, setting.default)
+            return getattr(config, setting.attribute, setting.default)
+
+        self.prompt_timeout = float(option(PROMPT_TIMEOUT))
+        self.response_timeout = float(option(RESPONSE_TIMEOUT))
+        self.strong_response_timeout = float(option(STRONG_RESPONSE_TIMEOUT))
+        self.max_questions = int(option(MAX_QUESTIONS))
+        for setting in INTERACTION_TIMINGS:
+            if not setting.accepts(getattr(self, setting.attribute)):
+                lower = 'greater than' if setting.exclusive_minimum else 'at least'
+                raise ValueError(f'{setting.name} must be {lower} {setting.minimum} and at most {setting.maximum}')
         self._pending = {}
         self._signals = {}
         self._tombstones = OrderedDict()

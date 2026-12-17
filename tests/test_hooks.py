@@ -2,15 +2,22 @@
 
 import asyncio
 import json
+import re
 import sys
 import time
 from pathlib import Path
 
 import pytest
 
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10
+    import tomli as tomllib
+
 from odessy.authority.policy import OdessyPolicy
 from odessy.config.doctor import _hooks_checks
 from odessy.runtime.agent_loop import ExecutionTarget, OdessyAgent
+from odessy.runtime.hook_rules import parse_rules
 from odessy.runtime.hooks import (
     Hook,
     HookConfigError,
@@ -18,12 +25,25 @@ from odessy.runtime.hooks import (
     HookSet,
     HookVerdict,
     load_hooks,
+    parse_hooks,
     public_event,
     run_hook,
     tighten,
 )
 from odessy.runtime.types import FinalResponse, LogEntry, PolicyDecision, ToolBatch, ToolCall, ToolRequest
 from odessy.tools.mcp_server import build_odessy_mcp_server
+
+
+def test_documented_hook_configs_parse() -> None:
+    guide = Path(__file__).resolve().parents[1] / "docs" / "reference" / "hooks.mdx"
+    examples = re.findall(r"^```toml[^\S\n]*\n(.*?)^```[ \t]*$", guide.read_text(encoding="utf-8"), re.M | re.S)
+    assert examples, f"No TOML examples found in {guide}"
+
+    for example in examples:
+        data = tomllib.loads(example)
+        hooks = parse_hooks(guide, data)
+        rules = parse_rules(guide, data)
+        assert hooks or rules, f"Empty hook configuration example in {guide}"
 
 
 @pytest.fixture

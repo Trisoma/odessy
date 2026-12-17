@@ -55,6 +55,43 @@ def test_route_rules(text, role):
     assert router_module().select_route(text).role == role
 
 
+def test_router_environment_defaults_match_direct_configuration():
+    config = router_module().RoutingConfig
+    assert config.from_env({}) == config()
+    assert config.from_env({}).cloud_fallback is False
+
+
+@pytest.mark.parametrize("backend", ["lfm", "ollama", "llama_cpp", "LFM", "other"])
+def test_router_and_config_schema_accept_the_same_capable_backends(backend):
+    from odessy.config.schema import validate_config
+
+    env = {"ODESSY_AUTO_CAPABLE_BACKEND": backend}
+    config = router_module().RoutingConfig
+    assert validate_config(env).ok == (backend != "other")
+    if backend == "other":
+        with pytest.raises(ValueError, match="ODESSY_AUTO_CAPABLE_BACKEND"):
+            config.from_env(env)
+    else:
+        assert config.from_env(env).capable_backend == backend.lower()
+
+
+def test_empty_cloud_fallback_flag_is_rejected_by_router_and_schema():
+    from odessy.config.schema import validate_config
+
+    env = {"ODESSY_AUTO_CLOUD_FALLBACK": ""}
+    assert not validate_config(env).ok
+    with pytest.raises(ValueError, match="ODESSY_AUTO_CLOUD_FALLBACK"):
+        router_module().RoutingConfig.from_env(env)
+
+
+@pytest.mark.parametrize("flag,backend", [("on", ""), ("on", "ollama"), ("true", "deepseek")])
+def test_router_rejects_implicit_or_invalid_cloud_fallback(flag, backend):
+    with pytest.raises(ValueError, match="ODESSY_AUTO_CLOUD_"):
+        router_module().RoutingConfig.from_env({
+            "ODESSY_AUTO_CLOUD_FALLBACK": flag, "ODESSY_AUTO_CLOUD_BACKEND": backend,
+        })
+
+
 def test_context_routes_to_capable():
     assert router_module().select_route("hello", ({"role": "user", "content": "previous"},)).role == "capable"
 

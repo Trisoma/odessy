@@ -31,33 +31,30 @@ Aceptamos PR pequeños de documentación, pruebas, CI y refactorizaciones que pr
 
 ## Ruta hacia la responsabilidad de un área
 
-Comenta en el issue cómo lo reprodujiste y qué quieres cambiar. Empieza por un cambio y su prueba. Tras varias contribuciones revisadas, puedes proponer encargarte de los documentos, las pruebas y la clasificación de errores de un área. Acuerda el alcance y tu disponibilidad con el mantenedor. El acceso al repositorio y los roles de mantenimiento requieren una decisión aparte.
+Empieza por un issue, un cambio y su prueba. Tras varias contribuciones revisadas,
+acuerda con el mantenedor el alcance del área que quieras mantener. El acceso al
+repositorio se decide por separado.
 
-Pide revisión del mantenedor para cambios en política y despacho, credenciales, identidad y emparejamiento de equipos, propiedad de la instalación o restauración segura. El escritorio y el cliente Dart tienen reglas de revisión propias para controladores y contratos compartidos. [Arquitectura](ARCHITECTURE.md) · [Instrucciones del escritorio](../../apps/desktop/AGENTS.md) · [Instrucciones del cliente Dart](../../packages/odessy_client/AGENTS.md)
+Pide revisión del mantenedor para cambios en políticas y despacho, credenciales,
+identidad y emparejamiento, propiedad de la instalación y restauración segura.
+Sigue las reglas del [escritorio](../../apps/desktop/AGENTS.md) y del [cliente Dart](../../packages/odessy_client/AGENTS.md).
 
 ## Antes de abrir un issue
 
-Buscar issues y pull requests existentes, incluidos los cerrados y fusionados, para evitar trabajo duplicado. Revisar el código fuente pertinente y las [limitaciones conocidas](./LIMITATION.md) para conocer el comportamiento y las restricciones existentes. Si ya hay un PR que aborda el problema, considerar ayudar a revisarlo o mejorarlo.
-
-Mantener cada issue centrado en un solo problema. Para un informe de error, incluir:
-
-- La versión o el commit, el sistema operativo, la arquitectura y el backend del modelo.
-- Los pasos para reproducir el problema, incluidos los comandos ejecutados.
-- El comportamiento esperado y el real, con diagnósticos sin datos sensibles cuando sea útil.
-
-Para una propuesta de funcionalidad, describir el caso de uso, el comportamiento deseado y las alternativas consideradas. Para trabajo más amplio, comentar en el issue antes de empezar para que otras personas contribuyentes puedan evitar esfuerzos superpuestos.
+Busca issues y PR abiertos y cerrados y consulta las [limitaciones conocidas](LIMITATION.md).
+Indica un solo problema: versión o commit, sistema operativo, arquitectura, backend
+del modelo, comandos de reproducción, resultado esperado y real, y diagnósticos
+sin datos sensibles. Para propuestas grandes, discute el caso de uso y las alternativas antes de empezar.
 
 ## Preparar un pull request
 
-Apuntar a `develop` y mantener el cambio lo bastante pequeño como para revisarlo. Separar las correcciones no relacionadas, los cambios de formato y las actualizaciones de dependencias.
+Usa `develop` como destino y sigue la [regla para nombres de ramas](../../AGENTS.md#branch-naming).
+Separa las correcciones, los cambios de formato y las dependencias no relacionados.
 
-Antes de solicitar la revisión:
-
-- Explicar el problema y cómo lo resuelve el cambio. Vincular los issues relacionados.
-- Añadir o actualizar pruebas para los cambios de comportamiento. Nunca eliminar pruebas ni debilitar las aserciones de seguridad solo para que pasen las comprobaciones. Usar [LIMITATION.md](./LIMITATION.md) para ayudar a determinar si debe corregirse la implementación o una expectativa de prueba.
-- Actualizar la documentación cuando cambien la configuración del entorno, la configuración de la aplicación o el comportamiento visible para el usuario.
-- Enumerar las comprobaciones exactas ejecutadas y sus resultados, incluidas las fallas, las comprobaciones omitidas y cualquier validación que no se haya podido realizar.
-- Eliminar secretos y datos privados del código, los fixtures, los registros y las capturas de pantalla.
+- Explica el cambio y enlaza el issue.
+- Prueba el comportamiento modificado sin debilitar las comprobaciones de seguridad. Actualiza la documentación afectada.
+- Indica las comprobaciones ejecutadas, sus resultados y lo que falló, se omitió o quedó sin verificar.
+- Elimina los secretos y datos privados del código, los datos de prueba, los registros y las capturas.
 
 ## Registro de cambios
 

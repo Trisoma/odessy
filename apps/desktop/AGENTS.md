@@ -1,37 +1,7 @@
-# Desktop ownership and contribution contract
+# Desktop contribution boundaries
 
-Release target: v0.5.0-alpha (Developer Preview). Base new work on the current
-reviewed develop revision unless the owner assigns another integration branch.
-Do not revive the historical preview branch or merge/push automatically.
+Views in `lib/features/*/presentation/` use typed controllers. Treat `lib/app/`, feature controllers and `packages/odessy_client/` as owner-reviewed foundation. Review shared widgets, theme tokens, dependencies, platform runners and public DTOs before screens depend on them.
 
-## Boundaries
+Keep unavailable features visible as unavailable; never substitute demo data for live failure. Do not store tokens or change trust from presentation. Bind approval to the displayed session/request; clarification is not approval. Apply model selection to the next turn, and never present Stop as rollback.
 
-- `lib/features/*/presentation/`: teammate-owned views and presentation state.
-- `lib/app/`, feature `controllers/`, `../../packages/odessy_client/`: protected
-  foundation. Changes require project-owner review; documentation alone is not a
-  GitHub branch-protection rule.
-- `lib/widgets/`, theme tokens, dependencies, platform runners and public DTOs:
-  shared contract changes, reviewed before screens depend on them.
-- Python owns agent execution and authorization; Rust owns host identity and secure
-  transport; Node owns existing MCP execution. Never recreate these in Dart.
-
-Views invoke typed controller commands. No HTTP clients, sockets, provider SDKs,
-process execution, trust-file edits, token persistence or agent-framework imports
-in presentation. Missing capabilities must stay visibly unavailable in live mode.
-Mocks must be labelled and must not silently replace failed live operations.
-
-Approval responses bind to the displayed session/request, never an editable action
-summary. Questions supply information, not authorization. Model selection affects
-the next turn; Stop is separate and never promises rollback.
-
-## Definition of done for a screen PR
-
-1. Use existing repositories/controllers or propose a typed contract addition.
-2. Include empty, loading, offline, error, busy and success states where applicable.
-3. Include widget tests, keyboard/focus behavior, accessible labels and screenshots.
-4. Run `flutter analyze`, `flutter test`, and the contracts validator from the root.
-5. Do not change source ownership, disable architecture tests or invent backend
-   success. Document remaining native/platform qualification honestly.
-
-Read `../../docs/ui/README.md`, `../../docs/ui/api-contract.md` and
-`../../docs/ui/design.md` before adding screens.
+Use the [desktop guide](../../docs/ui/README.md), [API contract](../../docs/ui/api-contract.md) and [design](../../docs/ui/design.md). For a changed screen, show applicable loading, unavailable, error and success states, include keyboard/focus and accessibility coverage and screenshots, and distinguish source UI checks from native qualification.

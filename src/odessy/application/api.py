@@ -1541,10 +1541,13 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
         return await submit(await body(request), sid)
 
     @app.post('/v1/sessions/{sid}/plan')
-    async def submit_plan(sid: str):
-        # Retired planning endpoint. Preserve the established error body for clients
-        # that still probe it; no plan is built or approved.
+    async def submit_plan(sid: str, request: Request):
         find(sid)
+        data = await body(request)
+        if set(data) - {'intent', 'workspace'} or not isinstance(data.get('intent'), str):
+            raise HTTPException(400, 'An intent string and optional workspace are required')
+        if not isinstance(data.get('workspace', ''), str):
+            raise HTTPException(400, 'workspace must be a string')
         return {'status': 'error', 'reason': 'multi-step handoff planning is unavailable'}
 
     @app.get('/v1/sessions/{sid}/jobs')
@@ -1596,31 +1599,68 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
     async def cancel_session_job(sid: str, job_id: str):
         return await cancel(job_id, sid)
 
-    # Retired handoff and plan-run routes. Preserve their established unavailable
-    # responses as explicit tombstones; the orchestration engines no longer exist.
-    def retired_handoff_unavailable(message):
-        async def handler(sid: str, run_id: str | None = None):
-            find(sid)
-            raise HTTPException(503, message)
-        return handler
+    # These compatibility routes only validate and reject; they never approve or start work.
+    def reject_retired_run(sid, *, plan=False):
+        find(sid)
+        family = 'Plan runs' if plan else 'Handoff runs'
+        raise HTTPException(503, f'{family} are not configured for this session')
 
-    retired_routes = {
-        '/v1/sessions/{sid}/runs': ('POST',),
-        '/v1/sessions/{sid}/runs/{run_id}': ('GET',),
-        '/v1/sessions/{sid}/runs/{run_id}/artifact': ('GET',),
-        '/v1/sessions/{sid}/runs/{run_id}/continue': ('POST',),
-        '/v1/sessions/{sid}/runs/{run_id}/cancel': ('POST',),
-        '/v1/sessions/{sid}/plan-runs': ('POST',),
-        '/v1/sessions/{sid}/plan-runs/{run_id}': ('GET',),
-        '/v1/sessions/{sid}/plan-runs/{run_id}/artifact': ('GET',),
-        '/v1/sessions/{sid}/plan-runs/{run_id}/continue': ('POST',),
-        '/v1/sessions/{sid}/plan-runs/{run_id}/cancel': ('POST',),
-    }
-    for path, methods in retired_routes.items():
-        message = ('Plan runs are not configured for this session'
-                   if path.startswith('/v1/sessions/{sid}/plan-runs')
-                   else 'Handoff runs are not configured for this session')
-        app.add_api_route(path, retired_handoff_unavailable(message), methods=list(methods))
+    @app.get('/v1/sessions/{sid}/runs/{run_id}')
+    @app.get('/v1/sessions/{sid}/runs/{run_id}/artifact')
+    @app.post('/v1/sessions/{sid}/runs/{run_id}/cancel')
+    async def unavailable_run(sid: str, run_id: str):
+        reject_retired_run(sid)
+
+    @app.get('/v1/sessions/{sid}/plan-runs/{run_id}')
+    @app.get('/v1/sessions/{sid}/plan-runs/{run_id}/artifact')
+    @app.post('/v1/sessions/{sid}/plan-runs/{run_id}/cancel')
+    async def unavailable_plan_run(sid: str, run_id: str):
+        reject_retired_run(sid, plan=True)
+
+    @app.post('/v1/sessions/{sid}/runs', status_code=202)
+    async def submit_run(sid: str, request: Request):
+        data = await body(request)
+        required = {'flow', 'from_participant', 'from_task', 'to_participant', 'to_task'}
+        if set(data) - required - {'workspace'} or required - set(data):
+            raise HTTPException(400, 'flow, from_participant, from_task, to_participant and to_task are required')
+        if not all(isinstance(value, str) for value in data.values()):
+            raise HTTPException(400, 'Run fields must be strings')
+        admission_open()
+        reject_retired_run(sid)
+
+    @app.post('/v1/sessions/{sid}/plan-runs', status_code=202)
+    async def submit_plan_run(sid: str, request: Request):
+        data = await body(request)
+        if set(data) - {'steps', 'workspace'} or 'steps' not in data:
+            raise HTTPException(400, 'steps is required')
+        steps = data['steps']
+        if not isinstance(steps, list) or len(steps) < 2:
+            raise HTTPException(400, 'steps must be a list of at least two steps')
+        for step in steps:
+            if (not isinstance(step, dict) or
+                    set(step) != {'role', 'participant', 'task', 'mode'} or
+                    not all(isinstance(value, str) for value in step.values())):
+                raise HTTPException(400, 'each step needs string role, participant, task and mode')
+        if not isinstance(data.get('workspace', ''), str):
+            raise HTTPException(400, 'workspace must be a string')
+        admission_open()
+        reject_retired_run(sid, plan=True)
+
+    async def validate_run_continuation(request):
+        data = await body(request)
+        if set(data) != {'artifact_sha256'} or not isinstance(data['artifact_sha256'], str):
+            raise HTTPException(400, 'artifact_sha256 is required')
+        admission_open()
+
+    @app.post('/v1/sessions/{sid}/runs/{run_id}/continue')
+    async def continue_run(sid: str, run_id: str, request: Request):
+        await validate_run_continuation(request)
+        reject_retired_run(sid)
+
+    @app.post('/v1/sessions/{sid}/plan-runs/{run_id}/continue')
+    async def continue_plan_run(sid: str, run_id: str, request: Request):
+        await validate_run_continuation(request)
+        reject_retired_run(sid, plan=True)
 
     if device_jobs is not None:
         from odessy.devices.job_routes import register as register_device_jobs

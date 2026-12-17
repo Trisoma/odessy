@@ -2,34 +2,28 @@
 title: Tool concurrency
 ---
 
-Odessy v0.4.0 supports native tool batches from cloud, Ollama, and LFM
-adapters. A completed assistant response is required before tools can start.
-Text-JSON fallbacks still request one tool at a time.
+Set `ODESSY_TOOL_CONCURRENCY=2` to allow two eligible tools to overlap. The
+[environment reference](../runtime-environment.md#models-context-and-spending-limits)
+covers the default and range. At the default, native batches still run in order;
+text-JSON fallbacks request one tool at a time.
 
-Set `ODESSY_TOOL_CONCURRENCY=2` to allow up to two eligible tools to overlap.
-The default is `1` (sequential), and accepted values are integers from 1 through 8.
-A native batch is preserved even at 1; every valid call runs in model order.
-Each response permits at most 16 calls, and a turn permits 64 dispatched calls.
+The [scheduler's allowlist](../../src/odessy/runtime/scheduler.py) controls which
+tools may overlap. Calls that require confirmation or are not on that list
+act as ordering barriers. Barriers do not protect against writes from other processes.
+Tool observations stay in proposal order even when calls finish out of order.
 
-Only time, calculator, filesystem read/list, and project find/grep are candidates.
-Shell commands, writes, log append, git operations, device tools, confirmation,
-escalation, and all third-party MCP calls remain exclusive ordering barriers.
-Trust and read-only annotations do not grant concurrency to external tools.
-The model cannot grant authorization or mark its own calls safe to overlap.
+A refusal never runs the refused call. Some refused reads can leave the other
+calls running. Declining a command can skip the remaining calls and still give
+the model a chance to answer. The
+[batch transcript](../../tests/test_agent_loop_batch_transcript.py) and
+[permission regressions](../../tests/test_permission_hardening.py) cover those cases.
 
-Each call passes schema, policy, execution-target, and applicable isolation checks.
-A denial or declined approval stops the remaining batch without a model retry.
-Ordinary execution errors are returned as observations alongside sibling results.
-Dispatch may complete out of order; model observations are committed in call order.
-Barriers do not provide snapshots against changes made by other applications.
+Stop prevents new calls and gives started calls a bounded drain. If a remote
+result remains unknown, do not treat a cancelled client wait as remote completion
+or retry automatically. Synchronous model generation retains its adapter's limits.
 
-A stop launches nothing further and drains started calls for up to 30 seconds.
-After that, client waits are cancelled. A remote server may still be processing a
-request: an unknown-completion result says so and is never automatically retried.
-Cancellation of synchronous model generation retains the adapter's existing limits.
-
-The singular result fields still describe the last completed call. Python callers
-can inspect `tool_observations` for the full ordered history and pass `stop_event`
-to `run_turn` for cooperative stopping. Evaluation metadata records concurrency
-and call limits; historical result artifacts are unchanged. Hardware speedups
-and real Jetson behavior have not been validated by this implementation.
+For exact call bounds, use [`ToolBatch`](../../src/odessy/runtime/types.py) and
+[`AgentLoop`](../../src/odessy/runtime/agent_loop.py). From the repository root,
+run `python -m pytest -q tests/test_tool_batches.py tests/test_agent_loop_batch_transcript.py`
+to check scheduling and observation order. This is fixture evidence, not a
+hardware speedup or real Jetson verification.

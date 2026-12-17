@@ -41,11 +41,6 @@ Sources: [CLI](../src/odessy/cli.py), [local model defaults](../src/odessy/model
 | `ODESSY_OLLAMA_MODEL` | No | `lfm2.5-thinking:1.2b-q8_0` in committed config; fast-model fallback `gemma3:1b` | Set the Ollama model. |
 | `ODESSY_MAX_MODEL_CALLS` | No | `4` local, `8` spoken cloud, `20` typed cloud for CLI/session composition | Limit model calls per turn. |
 | `ODESSY_TOOL_CONCURRENCY` | No | `1` | Limit overlapping tool calls; range `1`–`8`. |
-| `ODESSY_AUTO_FAST_MODEL` | No | `gemma3:1b` | Select the fast model for automatic routing. |
-| `ODESSY_AUTO_CAPABLE_BACKEND` | No | `lfm` | Select the capable backend for automatic routing. |
-| `ODESSY_AUTO_CAPABLE_MODEL` | No | `lfm2.5-thinking:1.2b-q8_0` | Select the capable model for automatic routing. |
-| `ODESSY_AUTO_CLOUD_FALLBACK` | No | `off` | Allow automatic routing to fall back to the cloud. |
-| `ODESSY_AUTO_CLOUD_BACKEND` | If automatic cloud fallback is enabled | Unset | Choose the cloud backend for automatic fallback. |
 | `ODESSY_CLOUD_MODEL` | For `custom` without a configured model | Provider preset | Override the selected cloud model. |
 | `ODESSY_CLOUD_BASE_URL` | For `custom` without a configured endpoint | Provider preset | Override the selected cloud endpoint. |
 | `ODESSY_CLOUD_API_KEY` | A key is required for cloud requests; the selected profile or provider-specific variable can supply it | Unset | Supply a cloud credential from the environment. |
@@ -73,16 +68,26 @@ Sources: [CLI](../src/odessy/cli.py), [local model defaults](../src/odessy/model
 | `ODESSY_CLOUD_BUDGET_COST` | No | Unset | Set the per-run cost ceiling; requires configured input and output prices. |
 | `ODESSY_LOCAL_RETRIEVAL_MODEL_DIR` | Only for local hybrid retrieval | Empty; keyword retrieval remains available | Select the directory with the pinned local encoder files. |
 
+## Automatic model routing
+
+Auto is opt-in (`ODESSY_MODEL_BACKEND=auto`). Cloud fallback also requires an
+explicitly selected cloud backend and its normal credentials. See
+[automatic model selection](reference/model-selection.mdx) for when fallback can occur.
+
+```{auto-routing-table}
+```
+
 ## Interaction and files
+
+All timing overrides are optional. The table reads the defaults and validation limits from the runtime settings.
+
+```{interaction-timing-table}
+```
 
 Sources: [interaction broker](../src/odessy/interaction/broker.py), [config loader](../src/odessy/config/config_file.py), [manual HTTP server](../src/odessy/application/serve.py), [MCP configuration](../src/odessy/tools/external_tools.py), [approved-command configuration](../src/odessy/config/commands.py), [collaboration configuration](../src/odessy/collaboration/config.py), [audit log](../src/odessy/authority/audit.py) and [egress log](../src/odessy/authority/egress.py).
 
 | Variable | Required | Default | Purpose |
 | --- | --- | --- | --- |
-| `ODESSY_INTERACTION_MAX_QUESTIONS` | No | `3` | Limit clarification questions per turn. |
-| `ODESSY_INTERACTION_RESPONSE_TIMEOUT` | No | `30` seconds | Limit the response window for a question. |
-| `ODESSY_INTERACTION_STRONG_RESPONSE_TIMEOUT` | No | `120` seconds | Limit the response window for a strong approval. |
-| `ODESSY_INTERACTION_PROMPT_TIMEOUT` | No | `30` seconds | Limit how long a pending prompt can wait before it is presented. |
 | `ODESSY_CONFIG_FILE` | No | `~/.config/odessy/odessy.env`, then `config/odessy.env` | Replace both normal CLI config files with one file. |
 | `ODESSY_SERVERS_FILE` | No | `~/.config/odessy/servers.toml` | Select third-party MCP configuration. |
 | `ODESSY_COMMANDS_FILE` | No | `~/.config/odessy/commands.toml` | Select approved-command configuration. |
@@ -116,7 +121,6 @@ Sources: [voice environment loader](../src/odessy/voice/config.py), [provider se
 | `ODESSY_VOICE_INTERACTION` | No | `wake` | Select `wake` or `conversation`. |
 | `ODESSY_VOICE_SECONDS` | No | `5` seconds | Set the bounded recording duration. |
 | `ODESSY_VOICE_BLANK_RETRIES` | No | `2` | Retry blank transcripts. |
-| `ODESSY_VOICE_SETTLING_MS` | No | `300` milliseconds | Set the silence interval used to settle a recording. |
 | `ODESSY_VOICE_FOLLOWUP_SECONDS` | No | `10` seconds | Set the follow-up window. |
 | `ODESSY_VOICE_MAX_UTTERANCE_SECONDS` | No | `20` seconds | Cap one utterance. |
 | `ODESSY_VOICE_STREAM_SPEECH` | No | `on` | Stream speech during the reply. |
