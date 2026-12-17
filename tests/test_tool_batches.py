@@ -2,7 +2,7 @@ import asyncio
 from pathlib import Path
 import pytest
 from odessy.runtime.types import ToolBatch, ToolCall, ToolRequest
-from odessy.runtime.scheduler import schedule_calls
+from odessy.runtime.scheduler import is_concurrency_safe, schedule_calls
 
 @pytest.mark.anyio
 async def test_pool_overlaps_and_commits_in_order():
@@ -25,33 +25,44 @@ async def test_pool_overlaps_and_commits_in_order():
         active -= 1
         return {'status': 'ok', 'id': call.call_id}
     batch = ToolBatch(tuple(ToolCall(x, ToolRequest('filesystem.read', {'path': x})) for x in ('a','b')))
-    observations, stopped = await schedule_calls(batch, limit=2, safe=lambda c: True, prepare=prepare, dispatch=dispatch)
+    observations, stopped = await asyncio.wait_for(schedule_calls(
+        batch, limit=2, safe=lambda c: is_concurrency_safe(c.request),
+        prepare=prepare, dispatch=dispatch), timeout=3)
     assert peak == 2
     assert [o.call_id for o in observations] == ['a','b']
     assert not stopped
 
 @pytest.mark.anyio
-async def test_barriers_and_rolling_limit():
+@pytest.mark.parametrize('exclusive', [
+    'filesystem.write', 'terminal.run', 'git.status', 'ssh.run',
+    'device.image', 'model.consult', 'external_fixture.read',
+])
+async def test_barriers_and_rolling_limit(exclusive):
     active = set()
     history = []
     async def prepare(call):
-        if call.call_id == 'write':
+        if call.call_id == 'barrier':
             assert not active
         return {}
     async def dispatch(call, args):
+        if call.call_id == 'barrier':
+            assert not active
         if call.call_id == 'after':
-            assert 'write' in history
+            assert 'barrier' in history
         active.add(call.call_id)
         assert len(active) <= 2
         await asyncio.sleep(0)
         active.remove(call.call_id)
         history.append(call.call_id)
         return {'status': 'ok'}
-    batch = ToolBatch(tuple(ToolCall(x, ToolRequest('time.now')) for x in ['a','b','c','write','after']))
-    observations, reason = await schedule_calls(batch, limit=2, safe=lambda c: c.call_id != 'write', prepare=prepare, dispatch=dispatch)
+    batch = ToolBatch(tuple(ToolCall(x, ToolRequest(exclusive if x == 'barrier' else 'time.now'))
+                            for x in ('a', 'b', 'c', 'barrier', 'after')))
+    observations, reason = await schedule_calls(
+        batch, limit=2, safe=lambda c: is_concurrency_safe(c.request),
+        prepare=prepare, dispatch=dispatch)
     assert not reason
-    assert len(observations) == 5
-    assert history.index('write') > max(history.index(x) for x in ['a','b','c'])
+    assert [o.result['status'] for o in observations] == ['ok'] * 5
+    assert history.index('barrier') > max(history.index(x) for x in ('a', 'b', 'c'))
 
 @pytest.mark.anyio
 async def test_stop_drains_started_and_skips_later():

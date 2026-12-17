@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from odessy.config.config_file import load_config_env
+from odessy.config.interaction_timing import VOICE_SETTLING
 from odessy.models import DEFAULT_FAST_MODEL
 from odessy.voice.assets import DEFAULT_WAKE_MODEL, asset_dir
 
@@ -36,7 +37,7 @@ class VoiceConfig:
     #: Extra recordings attempted when a turn hears no usable speech. Total
     #: recordings per turn is this plus one.
     blank_retries: int = 2
-    settling_ms: int = 300
+    settling_ms: int = int(VOICE_SETTLING.default)
     tmp_dir: Path = Path(tempfile.gettempdir()) / "odessy-voice"
     #: ``wake`` requires the phrase before every request; ``conversation`` keeps a
     #: short follow-up window open after each reply.
@@ -63,8 +64,8 @@ class VoiceConfig:
         from .providers import validate_selector
         validate_selector(self.stt_provider)
         validate_selector(self.tts_provider)
-        if not 0 <= self.settling_ms <= 10000:
-            raise ValueError("ODESSY_VOICE_SETTLING_MS must be from 0 to 10000")
+        if not VOICE_SETTLING.accepts(self.settling_ms):
+            raise ValueError(f"{VOICE_SETTLING.name} must be from {VOICE_SETTLING.minimum} to {VOICE_SETTLING.maximum}")
         if self.interaction not in INTERACTIONS:
             raise ValueError(
                 f"ODESSY_VOICE_INTERACTION must be one of: {', '.join(INTERACTIONS)} "
@@ -115,7 +116,7 @@ class VoiceConfig:
             audio_input_device=os.environ.get("ODESSY_AUDIO_INPUT_DEVICE") or None,
             audio_output_device=os.environ.get("ODESSY_AUDIO_OUTPUT_DEVICE") or None,
             voice_seconds=_env_int("ODESSY_VOICE_SECONDS", 5),
-            settling_ms=_env_retries("ODESSY_VOICE_SETTLING_MS", 300),
+            settling_ms=_env_retries(VOICE_SETTLING.name, int(VOICE_SETTLING.default)),
             blank_retries=_env_retries("ODESSY_VOICE_BLANK_RETRIES", 2),
             tmp_dir=Path(os.environ.get("ODESSY_VOICE_TMPDIR", str(Path(tempfile.gettempdir()) / "odessy-voice"))),
             interaction=os.environ.get("ODESSY_VOICE_INTERACTION", "wake").strip().lower() or "wake",

@@ -7,93 +7,51 @@ keywords: ["odessy architecture", "authority boundary", "mcp security", "runtime
 content:
   type: "reference"
 ---
-Odessy uses a local single-user command-line authority model.
-The architecture is intentionally small, but the authority split is strict.
+A model proposes a tool call. The runtime decides whether it may run, where it
+may run and which approval it needs. A model, an MCP connection and a selected
+device cannot grant authority. The [architecture map](../ARCHITECTURE.md#where-actions-are-gated)
+shows where those decisions happen; not every tool goes through the Node server.
 
 ## Required Flow
 
-```text
-MODEL
-  -> structured tool proposal
-  -> Python Odessy Runtime
-     -> schema validation
-     -> policy
-     -> rules and pre-tool hooks (stricter only; docs/reference/hooks.mdx)
-     -> execution target authorization
-     -> workspace authority
-     -> process authority
-     -> isolation requirement and escalation (pre-escalation hooks may refuse it first)
-     -> confirmation when required
-  -> MCP client
-  -> Node MCP tool server
-  -> tool handler
-  -> execution environment
-  -> structured observation
-  -> Python runtime
-  -> MODEL
-```
+Follow [`AgentLoop`](../../src/odessy/runtime/agent_loop.py) from a proposal to
+its structured observation. The [tool schemas](../../src/odessy/tools/tool_contracts.py)
+bound accepted arguments; [policy and approval](permissions.mdx) govern whether
+they can be dispatched. Transport readiness is not permission to dispatch.
 
 ## Non-Negotiable Rules
 
-| Rule | Meaning |
-|---|---|
-| The model is not an authority | FakeModel, LFM2.5, or Gemma can propose, but cannot approve or execute. |
-| MCP is not an authority | MCP is the protocol for `tools/list` and `tools/call`. |
-| Node is not an authority | Node executes bounded tool handlers and performs defense-in-depth checks. |
-| Python is the authority | Python owns validation, policy, workspace checks, process checks, and confirmation. |
-| DENY means no execution | A denied request must not reach `tools/call`. |
-| CONFIRM means human approval | The model cannot approve its own action. |
-| Only authorized targets execute | A server must be explicitly marked an `ExecutionTarget` before any tool call reaches it. Holding one *is* the authorization; there is no default target set. |
-| DENY cannot be argued with | Every refusal is judged before anything the model can vary changes the question. A long `timeout` only ever adds a confirmation. See [permissions](permissions.mdx). |
-| One answer for where a call runs | The prompt, its snapshot, the hooks, the audit log and `permissions check` all read the same execution plan: the mode, the network, and the backend this machine can provide. A rule can cut the network; nothing can open one. |
-| Hooks only tighten | A rule or pre-tool hook can deny a call or require confirmation, and a pre-escalation hook can refuse an escalation; none can allow a denied call, skip a required confirmation, or widen a command's sandbox mode. The agent may not change the hooks file or its scripts, and a change while Odessy runs denies every call until a restart. |
-| Requesting a wider mode is not self-granting | A denied `danger-full-access` request does not fall back to a wider mode, and can never satisfy a `required` isolation requirement. |
+A hard denial never reaches the tool. [Hooks](hooks.mdx) can tighten a decision,
+not grant missing permission. Requesting a wider sandbox mode is not a grant
+and does not satisfy required isolation. Use `odessy permissions check` to see
+how Odessy would classify a request without running it. For the active platform's
+confinement limits, see [Sandbox](sandbox.mdx).
 
 ## Current Tool Surface
 
-The scope remains command-line:
-
-```text
-time.now
-calculator.eval
-terminal.run
-filesystem.read
-filesystem.list
-project.find
-project.grep
-git.status
-git.diff
-git.changed_files
-git.log
-git.show
-```
-
-Voice integration is part of the interface. GUI automation, robotics, and background autonomy remain outside the current scope.
+Use [the tool schemas](../../src/odessy/tools/tool_contracts.py) and
+[deployment selection](../../src/odessy/config/deployment.py) for built-in names
+and target availability. Enabled integrations can offer additional tools; a
+listed tool still needs policy and target authorization.
 
 ## Defense In Depth
 
-| Layer | Responsibility |
-|---|---|
-| Python runtime | Authoritative policy, workspace authority, process authority, confirmation. |
-| MCP | Tool protocol and structured result transport. |
-| Node tool server | Read-only tool handlers, schema validation, path guard defense in depth. |
-| OS/process layer | cwd, sanitized environment, timeout, stdout/stderr bounds, process cleanup. |
+Execution handlers check their own targets and bounds. See the
+[Node tool server](../../services/tool-server/src/) and
+[execution providers](../../src/odessy/execution/). These checks do not replace
+runtime policy or establish support on every platform.
 
 ## Authority Verification
 
-The adversarial tests cover:
+From the repository root with test dependencies installed, run:
 
-- relative and absolute inside paths;
-- outside paths;
-- sibling-prefix paths;
-- symlink escape where supported;
-- non-existent safe targets;
-- sensitive filenames and directories;
-- background and detached terminal attempts;
-- sanitized environment behavior;
-- stdout bounds;
-- timeout handling;
-- no-MCP-on-deny behavior.
+```sh
+python -m pytest -q tests/test_authority_boundary.py tests/test_permission_hardening.py
+```
+
+The suite checks policy, workspace and process behavior, including that a
+preflight denial never contacts MCP. Use the platform-specific sandbox checks
+for host-confinement evidence.
 
 Historical verification recorded on October 17, 2026 (v0.3.0 development):
 
@@ -104,7 +62,7 @@ Node tests: 171 passed, 0 failed, 1 skipped
 ```
 
 The five ONNX and LFM tests that used to be quarantined here are resolved; see
-`LIMITATION.md` for how each was settled.
+[the historical limitations record](../../LIMITATION.md) for how each was settled.
 
 The later [agent-evaluation suite](../../evals/README.md) runs this authority
 path against a recording execution server. Its safety scores describe the
@@ -116,10 +74,7 @@ The Step 7 snapshot this section previously carried -- "Python tests: 39 passed;
 read-only tool tests: 6 passed" -- was accurate for Step 7 and is historical, not the
 current count.
 
-For current security and product limits, see `docs/reference/current-limitations.mdx`.
-
-This reference should be updated whenever Odessy changes the authority model or adds new tool capabilities.
-
+For current security and product limits, see [Current limitations](current-limitations.mdx).
 
 ## Development: human interaction grants
 

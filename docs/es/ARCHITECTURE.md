@@ -101,23 +101,9 @@ y [la matriz de soporte actual](./current-status.md).
 
 ## Organización del código fuente en Python
 
-`src/odessy` es el paquete de Python instalable. Mantén el código dentro del dominio al que pertenece.
-
-| Directorio | Responsabilidad |
-| --- | --- |
-| `application/` | Rutas de API, ciclo de vida de sesiones y servicios de aplicación duraderos |
-| `runtime/` | Bucle del agente, planificación, hooks e historial de conversación acotado |
-| `runtime_backends/` | Contratos de motor de runtime y adaptadores Custom/Harness |
-| `models/` | Adaptadores de modelo, construcción local, enrutamiento y uso |
-| `authority/` | Política, aprobaciones, ocultación de datos sensibles y límites de auditoría |
-| `execution/` | Aislamiento del host, límites de recursos y proveedores de ejecución |
-| `tools/` | Clientes y servidores MCP, y transporte de herramientas con guardas |
-| `voice/` | Captura y reproducción de audio, proveedores de voz e interacción por voz |
-| `collaboration/` | Participantes, trabajos y traspasos |
-| `config/` | Carga de configuración, validación y diagnósticos |
-| `setup/` | Instalación, mantenimiento y configuración de componentes |
-| `monitoring/`, `ssh/`, `devices/` | Monitorización del host, identidad SSH y declaraciones de dispositivos |
-
-Las rutas componen los propietarios de servicio existentes. Los adaptadores de modelo producen propuestas mediante
-tipos de runtime compartidos. La autoridad y la ejecución aplican las concesiones en el despacho. Mantén
-la lógica de conversación independiente del canal en `runtime/` y la lógica de audio en `voice/`.
+Consulta el [mapa del repositorio](../repository-reference.md#layout) para localizar
+cada componente y las [pruebas de estructura](../../tests/test_package_layout.py)
+para ver las rutas de importación. Las rutas componen servicios existentes. Los
+adaptadores proponen acciones mediante tipos compartidos; la autorización se
+comprueba al despachar. Mantén la lógica de conversación independiente del canal
+en `runtime/` y el audio en `voice/`.

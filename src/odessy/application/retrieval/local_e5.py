@@ -8,6 +8,8 @@ from functools import cached_property
 
 from .embeddings import EmbeddingBackend, EmbeddingUnavailable
 
+MODEL_DIR_ENV = 'ODESSY_LOCAL_RETRIEVAL_MODEL_DIR'
+REPOSITORY = 'Xenova/multilingual-e5-small'
 REVISION = '761b726dd34fb83930e26aab4e9ac3899aa1fa78'
 MODEL_ID = f'multilingual-e5-small@{REVISION}:int8:mean:v1'
 FILES = {

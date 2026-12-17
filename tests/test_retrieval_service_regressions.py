@@ -6,7 +6,8 @@ import uuid
 import pytest
 
 from odessy.application.context.schema import migrate_extensions
-from odessy.application.conversations.store import Conflict, ConversationStore, Invalid
+from odessy.application.conversations.store import Conflict, ConversationStore, Invalid, PayloadTooLarge
+from odessy.application.retrieval import service as retrieval
 from odessy.application.retrieval.service import MAX_FILES, RetrievalService
 
 
@@ -88,6 +89,34 @@ def test_ingest_falls_back_to_keyword_when_embeddings_length_mismatches(tmp_path
     with store.connection() as db:
         vec_count = db.execute('SELECT COUNT(*) FROM retrieval_chunk_vectors').fetchone()[0]
     assert vec_count == 0
+
+
+def test_ingest_enforces_utf8_caps_without_accumulating_revisions(tmp_path, monkeypatch):
+    monkeypatch.setattr(retrieval, 'MAX_FILE_BYTES', 6)
+    monkeypatch.setattr(retrieval, 'MAX_PROJECT_BYTES', 9)
+    store, service, project_id, _, files = _setup(tmp_path)
+
+    def ingest(path):
+        return asyncio.run(service.ingest(project_id, session_id='sess-1',
+                                          service_instance_id='inst-1', path=path))
+
+    try:
+        files.update({'a.md': '格式', 'b.md': '中', 'c.md': 'x'})
+        original = ingest('a.md')
+        ingest('b.md')
+        with pytest.raises(PayloadTooLarge):
+            ingest('c.md')
+        files['a.md'] = '语义'
+        replacement = ingest('a.md')
+        assert replacement['revision'] == original['revision'] + 1
+        files['a.md'] = '语义检'
+        with pytest.raises(PayloadTooLarge):
+            ingest('a.md')
+        remaining = service.documents(project_id)
+        assert [document['path'] for document in remaining] == ['a.md', 'b.md']
+        assert remaining[0] == replacement
+    finally:
+        store.close()
 
 
 def test_ingest_allows_refreshing_existing_error_document_at_max_files(tmp_path):

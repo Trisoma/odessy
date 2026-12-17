@@ -77,6 +77,43 @@ def test_environment_is_restored_after_removing_session_override(credentials):
     assert credentials.resolve(scope, environ=env) == 'environment-value'
 
 
+def test_resolved_credential_and_metadata_follow_the_same_precedence(credentials):
+    scope = credentials.Scope('deepseek', '')
+    legacy = 'audit-legacy-sentinel'
+    explicit = 'audit-keyring-sentinel'
+    session = 'audit-session-sentinel'
+    env = {'DEEPSEEK_API_KEY': 'audit-env-sentinel'}
+    credentials._backend().set_password(credentials.SERVICE, scope.identity, legacy)
+    credentials.set_value(scope, explicit, storage='keyring', environ=env)
+    credentials.set_value(scope, session, storage='session', environ=env)
+
+    def verify(environ, value, source, persistence):
+        status = credentials.describe(scope, environ=environ)
+        assert credentials.resolve(scope, environ=environ) == value
+        assert (status['source'], status['persistence']) == (source, persistence)
+        assert status['configured'] == (value is not None)
+        assert 'audit-' not in json.dumps(status)
+
+    verify(env, session, 'session', 'session')
+    credentials.remove(scope, storage='session', environ=env)
+    verify(env, explicit, 'keyring', 'persistent')
+    credentials.remove(scope, storage='keyring', environ=env)
+    verify(env, env['DEEPSEEK_API_KEY'], 'env', 'none')
+    verify({}, legacy, 'keyring', 'persistent')
+    credentials.remove(scope, storage='keyring', environ={})
+    verify({}, None, 'none', 'none')
+
+
+def test_explicit_credential_reference_does_not_use_default_environment(credentials):
+    scope = credentials.Scope('deepseek', '', 'PROJECT_MODEL_KEY')
+    env = {'DEEPSEEK_API_KEY': 'provider-default', 'ODESSY_CLOUD_API_KEY': 'global-default'}
+    assert credentials.resolve(scope, environ=env) is None
+    assert credentials.describe(scope, environ=env)['configured'] is False
+    env['PROJECT_MODEL_KEY'] = 'explicit-reference'
+    assert credentials.resolve(scope, environ=env) == 'explicit-reference'
+    assert credentials.describe(scope, environ=env)['source'] == 'env'
+
+
 def test_explicit_override_is_scoped_to_provider_origin_and_reference(credentials):
     original = credentials.Scope('deepseek', 'https://one.example', 'MY_DEEPSEEK_KEY')
     other = credentials.Scope('deepseek', 'https://two.example', 'MY_DEEPSEEK_KEY')

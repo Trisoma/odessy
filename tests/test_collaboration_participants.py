@@ -3,6 +3,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+import re
+from pathlib import Path
+
 from odessy.collaboration.config import (
     CollaborationConfig, CollaborationSettings, ParticipantProfile, load_config, save_config,
 )
@@ -13,6 +16,18 @@ def configured(**settings):
     return CollaborationConfig(CollaborationSettings(enabled=True, **settings), {
         'reviewer': ParticipantProfile('reviewer', 'ollama', model='test'),
     })
+
+
+def test_documented_participant_configuration_parses(tmp_path):
+    guide = Path(__file__).resolve().parents[1] / 'docs/reference/model-collaboration.mdx'
+    examples = re.findall(r'^```toml[ \t]*\n(.*?)^```[ \t]*$', guide.read_text(encoding='utf-8'), re.M | re.S)
+    assert examples, f'No TOML example in {guide}'
+    path = tmp_path / 'collaboration.toml'
+    for example in examples:
+        path.write_text(example, encoding='utf-8')
+        config = load_config(path)
+        assert config.settings.enabled
+        assert config.settings.default_participant in config.participants
 
 
 def test_missing_config_is_disabled(tmp_path):

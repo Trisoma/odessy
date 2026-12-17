@@ -15,16 +15,11 @@ python -m odessy voice --model-backend auto
 python -m odessy doctor --model-backend auto
 ```
 
-Full-message greetings (`hello`, `hi`, `hey`, `thanks`, `thank you`, ignoring
-case and trailing punctuation) and explicit `rewrite:`, `rephrase:`,
-`translate to <language>:`, and `summarize:` text tasks use Gemma3 1B without
-tools. Text following a transformation prefix is data to transform. Unknown
-requests and requests with conversation history use the capable local model.
-
-The fast adapter has a 256-token output ceiling. Native or structured tool
-proposals, empty/malformed output, and model errors escalate once to capable.
-Fluent wrong answers cannot reliably be detected; this is a conservative routing
-policy, not a correctness checker. LFM's historical tool failures remain relevant.
+Auto starts short standalone greetings and explicit text transformations on the
+fast model without tools. Ambiguous requests and requests with history go to the
+capable model. Rejected fast output can fall back; a plausible wrong answer may
+not be detected. See the [router](../../src/odessy/models/routed_model.py) and
+[routing tests](../../tests/test_auto_model.py) for exact cases.
 
 ## Routing boundary and October 20 Jetson observations
 
@@ -36,14 +31,6 @@ describes existing behavior, not a completed model-discovery wizard. See the
 
 The boundary applies to the text received by the router, including the supplied
 history; spoken intent alone does not establish what Whisper submitted.
-
-| Input and state | Expected initial route |
-|---|---|
-| Exact standalone greeting such as `hi`, with no conversation history | Fast Gemma |
-| Explicit supported text-transformation prefix, with no history | Fast Gemma |
-| Time/tool request or an uncertain request | Capable LFM by default |
-| Request carrying conversation history, including a greeting | Capable |
-| Fast attempt fails or returns rejected output | Escalate to capable |
 
 On October 20 the user obtained text answers for `hello`,
 `rewrite: The meeting starts tomorrow.`, and `what time is it?` on Jetson.
@@ -84,14 +71,8 @@ change the application default. Intermittent GPU allocation failures mean this
 is not a qualified memory or performance configuration. See the
 [Jetson guide](../jetson-wake-testing.md) for the full commands and VAD correction.
 
-| Variable | Default |
-|---|---|
-| `ODESSY_MODEL_BACKEND` | Existing `lfm`; set `auto` to opt in |
-| `ODESSY_AUTO_FAST_MODEL` | `gemma3:1b` |
-| `ODESSY_AUTO_CAPABLE_BACKEND` | `lfm` (`ollama` and `llama_cpp` also accepted) |
-| `ODESSY_AUTO_CAPABLE_MODEL` | `lfm2.5-thinking:1.2b-q8_0` |
-| `ODESSY_AUTO_CLOUD_FALLBACK` | `off`; accepts `on` or `off` |
-| `ODESSY_AUTO_CLOUD_BACKEND` | Unset; required when fallback is `on` |
+See the [automatic routing settings](../runtime-environment.md#automatic-model-routing)
+for the runtime defaults.
 
 Both local roles use `ODESSY_MODEL_ENDPOINT` and `keep_alive=0`. Models are built
 lazily; Odessy neither pulls weights nor warms them at startup. Releasing weights
@@ -146,8 +127,8 @@ selected role, cancellation flag, and ordered stages with backend/model, calls,
 wall time, tokens, and available model-load time. Evaluation metadata adds
 `model_routing`; each attempt retains its route. Existing metadata keys remain.
 
-`python -m evals run --backend auto ...` uses the same router. The existing 56-case
-suite is unchanged; deterministic routing fixtures are separate under `tests`.
+`python -m evals run --backend auto ...` uses the same router. Run
+`python -m evals list --summary` for the current eval inventory.
 
 Before recommending this mode on Jetson, compare Gemma-only, LFM-only, and auto
 on a small fixed set of greetings, text transformations, and tool requests. Run

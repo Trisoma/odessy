@@ -71,6 +71,38 @@ def test_cloud_configuration_errors_are_redacted_and_other_errors_are_not_miscla
 
     asyncio.run(run())
 
+def test_registered_handoff_routes_do_not_enable_runs_in_a_standard_session(monkeypatch):
+    async def forbidden_approval(*args, **kwargs):
+        pytest.fail('an unavailable handoff must not reach approval or execution')
+
+    monkeypatch.setattr(SessionController, 'confirm', forbidden_approval)
+
+    async def run():
+        app = create_app(lambda: SessionController(model_factory=lambda name: name,
+            agent_factory=Agent, profiles={'local': {}}), token='fixture-token')
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url='http://test') as client:
+            headers = {'Authorization': 'Bearer fixture-token'}
+            opened = await client.post('/v1/sessions', headers=headers)
+            assert opened.status_code == 201
+            session = f"/v1/sessions/{opened.json()['id']}"
+            snapshot = await client.get(session, headers=headers)
+            assert snapshot.status_code == 200
+            assert snapshot.json()['handoffs_available'] is False
+            payload = {'flow': 'code_to_review', 'from_participant': 'coder',
+                       'from_task': 'change one file', 'to_participant': 'reviewer',
+                       'to_task': 'review the change'}
+            response = await client.post(session + '/runs', json=payload)
+            assert response.status_code == 401
+            response = await client.post(session + '/runs', headers=headers, json=payload)
+            assert response.status_code == 503
+            assert 'Handoff runs are not configured' in response.json()['detail']
+            response = await client.get(session + '/runs/no-such-run', headers=headers)
+            assert response.status_code == 503
+
+    asyncio.run(run())
+
+
 def test_api_auth_session_turn_selection_and_no_query_credentials():
     async def run():
         app = create_app(lambda: SessionController(model_factory=lambda name: name,

@@ -1,54 +1,6 @@
-"""Hooks: programs and rules you configure to screen a turn (``hooks.toml``).
+"""Hooks and rules that screen a turn (``hooks.toml``).
 
-Four events, each a list of programs, and declarative rules
-(``odessy.runtime.hook_rules``)::
-
-    [[pre_tool]]
-    name = "no-force-push"
-    match = ["terminal.run", "laptop.terminal.run"]
-    command = ["python", "C:/Users/me/hooks/no_force_push.py"]
-
-    [[post_tool]]
-    name = "lint"
-    match = "filesystem.write*"
-    workspace = "D:/projects/odessy"
-    command = ["ruff", "check", "--quiet", "."]
-
-    [[pre_escalation]]
-    name = "no-full-access"
-    command = ["python", "C:/Users/me/hooks/no_full_access.py"]
-
-    [[turn_end]]
-    name = "notify"
-    command = ["notify-send", "Odessy finished a turn"]
-
-* ``pre_tool`` runs after the policy has decided and before anyone is asked. It can
-  only make the decision stricter: deny the call, or ask for confirmation of a call
-  the policy would have allowed. It cannot allow what the policy denies, skip a
-  confirmation, or widen a command's sandbox mode. Rules run first, in-process.
-* ``pre_escalation`` runs for a call that asks for a wider sandbox
-  (``sandbox_permissions``), before the human is asked. It can only deny.
-* ``post_tool`` runs after a call. What it prints is added to the tool result as a
-  note for the model. It can also mark the turn (``taint``), end it (``"decision":
-  "stop"``), or withhold the result from the model (``quarantine``); the tool's own
-  result is kept in the turn log.
-* ``turn_end`` runs after the turn has its answer, in the background. Its output is
-  ignored.
-
-The file is fingerprinted the first time a process reads it. If it, or a script a
-hook names, changes or disappears afterwards, every tool call is denied until
-Odessy restarts: an agent that rewrote its own hooks must not be screened by them.
-The fingerprint is compared again before each hook starts, so a command that edits
-a script cannot have its edit run, outside the sandbox, by the hook that follows it.
-
-The file lives with the user's config (``~/.config/odessy/hooks.toml``, or
-``ODESSY_HOOKS_FILE``), never in the workspace: a repository must not be able to run
-programs of its own choosing. A hook runs as you, outside the sandbox, with the
-workspace as its working directory and an environment without API keys. So its program
-is never one in the workspace, however it is named, and a tool that runs the
-workspace's own code (``python -m``, ``npx``, ``pytest``) needs ``sandbox = "read-only"``,
-which runs the hook read-only with no network. It reads one JSON object on stdin;
-``docs/reference/hooks.mdx`` describes the protocol.
+Configuration examples and the program protocol live in ``docs/reference/hooks.mdx``.
 """
 
 from __future__ import annotations

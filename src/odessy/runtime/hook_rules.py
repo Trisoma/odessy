@@ -1,59 +1,6 @@
-"""Declarative rules in hooks.toml: the common checks, without writing a program.
+"""In-process hook rules that can tighten, never widen, a policy decision.
 
-::
-
-    presets = ["recommended"]
-
-    [[rule]]
-    name = "no-force-push"
-    match = ["terminal.run", "laptop.terminal.run"]
-    command_regex = 'git\\s+push\\b.*(--force|-f\\b)'
-    decision = "deny"
-
-    [[rule]]
-    name = "confirm-ci-edits"
-    match = "filesystem.write"
-    path_glob = [".github/**", "*.lock"]
-    decision = "confirm"
-    raise_risk = "high"
-
-    [[rule]]
-    name = "mark-secret-reads"
-    match = "filesystem.read"
-    path_glob = ["**/*.pem", "**/*.key"]
-    decision = "taint"
-    taint = "secret-read"
-
-    [[rule]]
-    name = "no-network-after-secrets"
-    match = ["terminal.run", "laptop.terminal.run"]
-    when_taint = "secret-read"
-    command_regex = '\\b(curl|wget|scp|ssh|Invoke-WebRequest|iwr)\\b'
-    decision = "deny"
-
-A rule runs in-process, before the hook programs, and like them it can only make a
-decision stricter. Every condition it names must hold. ``max_per_turn`` turns a rule
-into a limit: the matching calls up to that count pass, the ones after it get the
-rule's decision. A ``taint`` rule decides nothing; it marks the turn once a matching
-call has run, and ``when_taint`` makes another rule apply only after that.
-``raise_risk`` on a confirming rule raises the call's risk, so that it needs a typed
-``yes``; it can never lower it. (``risk`` is a condition: the levels the rule runs for.)
-
-``policy_rule`` matches the policy's own rule for the call, such as
-``command_exfiltration``, so a rule need not repeat what the policy already recognised.
-
-``decision = "restrict"`` with ``network = "deny"`` asks nothing: the call runs with no
-network. Any other rule can carry ``network = "deny"`` too::
-
-    [[rule]]
-    name = "no-network-after-secrets"
-    match = ["terminal.run", "laptop.terminal.run"]
-    when_taint = "secret-read"
-    decision = "restrict"
-    network = "deny"
-
-Rules see the call's arguments as the model wrote them, unredacted: they never leave
-this process, unlike the JSON a hook program reads.
+Configuration examples live in ``docs/reference/hooks.mdx``.
 """
 
 from __future__ import annotations
