@@ -102,17 +102,6 @@ def _conflict_tokens(text):
     return {term for term in _query_words(text) if term not in _STOP_WORDS}
 
 
-def _cosine_similarity(vec_a, vec_b):
-    if not vec_a or not vec_b or len(vec_a) != len(vec_b):
-        return 0.0
-    dot = sum(float(a) * float(b) for a, b in zip(vec_a, vec_b))
-    norm_a = math.sqrt(sum(float(a) * float(a) for a in vec_a))
-    norm_b = math.sqrt(sum(float(b) * float(b) for b in vec_b))
-    if norm_a == 0.0 or norm_b == 0.0:
-        return 0.0
-    return dot / (norm_a * norm_b)
-
-
 def _pack_vector(values):
     floats = [float(v) for v in values]
     return struct.pack(f'<{len(floats)}f', *floats), len(floats)
@@ -130,12 +119,12 @@ def _unpack_vector(blob, dims):
 def _cosine(vec_a, vec_b):
     if not vec_a or not vec_b or len(vec_a) != len(vec_b):
         return 0.0
-    dot = sum(a * b for a, b in zip(vec_a, vec_b))
-    na = math.sqrt(sum(a * a for a in vec_a))
-    nb = math.sqrt(sum(b * b for b in vec_b))
-    if na == 0.0 or nb == 0.0:
+    dot = sum(float(a) * float(b) for a, b in zip(vec_a, vec_b))
+    norm_a = math.sqrt(sum(float(a) * float(a) for a in vec_a))
+    norm_b = math.sqrt(sum(float(b) * float(b) for b in vec_b))
+    if norm_a == 0.0 or norm_b == 0.0:
         return 0.0
-    return dot / (na * nb)
+    return dot / (norm_a * norm_b)
 
 
 class MemoryService:
@@ -191,7 +180,7 @@ class MemoryService:
         return "project_id = ? AND scope = 'project'", (project_id,), project_id, 'project'
 
     def _wire(self, row):
-        keys = row.keys() if hasattr(row, 'keys') else ()
+        keys = row.keys()
         return {
             'version': 1,
             'id': row['id'],
@@ -292,6 +281,21 @@ class MemoryService:
 
         self.store._write('extension', work)
 
+    def _active_rows(self, db, project_id, include_global, now):
+        self._project(db, project_id)
+        if include_global:
+            rows = db.execute(
+                "SELECT * FROM memory_facts WHERE enabled = 1 "
+                "AND ((project_id = ? AND scope = 'project') OR scope = 'global') "
+                "ORDER BY updated_at DESC, id DESC",
+                (project_id,)).fetchall()
+        else:
+            rows = db.execute(
+                "SELECT * FROM memory_facts WHERE project_id = ? AND scope = 'project' "
+                "AND enabled = 1 ORDER BY updated_at DESC, id DESC",
+                (project_id,)).fetchall()
+        return [row for row in rows if not _is_expired(row['expires_at'], now)]
+
     def enabled_facts(self, project_id, *, limit=MAX_ENABLED, include_global=True):
         limit = _check_int(limit, 'limit', 1)
         if limit > MAX_ENABLED:
@@ -299,19 +303,7 @@ class MemoryService:
         now = self.clock()
 
         def work(db):
-            self._project(db, project_id)
-            if include_global:
-                rows = db.execute(
-                    "SELECT * FROM memory_facts WHERE enabled = 1 "
-                    "AND ((project_id = ? AND scope = 'project') OR scope = 'global') "
-                    "ORDER BY updated_at DESC, id DESC",
-                    (project_id,)).fetchall()
-            else:
-                rows = db.execute(
-                    "SELECT * FROM memory_facts WHERE project_id = ? AND scope = 'project' "
-                    "AND enabled = 1 ORDER BY updated_at DESC, id DESC",
-                    (project_id,)).fetchall()
-            active = [row for row in rows if not _is_expired(row['expires_at'], now)]
+            active = self._active_rows(db, project_id, include_global, now)
             return [{'id': row['id'], 'text': row['text'], 'revision': row['revision'],
                      'kind': row['kind'] or 'fact', 'scope': row['scope'] or 'project'}
                     for row in active[:limit]]
@@ -333,19 +325,7 @@ class MemoryService:
         now = self.clock()
 
         def work(db):
-            self._project(db, project_id)
-            if include_global:
-                raw_rows = db.execute(
-                    "SELECT * FROM memory_facts WHERE enabled = 1 "
-                    "AND ((project_id = ? AND scope = 'project') OR scope = 'global') "
-                    "ORDER BY updated_at DESC, id DESC",
-                    (project_id,)).fetchall()
-            else:
-                raw_rows = db.execute(
-                    "SELECT * FROM memory_facts WHERE project_id = ? AND scope = 'project' "
-                    "AND enabled = 1 ORDER BY updated_at DESC, id DESC",
-                    (project_id,)).fetchall()
-            rows = [dict(row) for row in raw_rows if not _is_expired(row['expires_at'], now)]
+            rows = [dict(row) for row in self._active_rows(db, project_id, include_global, now)]
 
             query_vec, query_model = self._embed_text(query) if query else (None, None)
             vectors_by_id = {}
@@ -414,7 +394,7 @@ class MemoryService:
         return dict(row)
 
     def _wire_candidate(self, row):
-        keys = row.keys() if hasattr(row, 'keys') else ()
+        keys = row.keys()
         return {
             'version': 1,
             'id': row['id'],
@@ -466,7 +446,7 @@ class MemoryService:
                         row_vec = self.embedding_fn(row['text'])
                     except Exception:
                         continue
-                    sim = _cosine_similarity(cand_vec, row_vec)
+                    sim = _cosine(cand_vec, row_vec)
                     if sim >= SEMANTIC_CONFLICT_THRESHOLD and sim > best_score:
                         best_score = sim
                         best_id = row['id']
