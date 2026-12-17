@@ -217,10 +217,34 @@ def test_recorder_maps_live_events_to_durable_records(tmp_path):
     recorder = ConversationRecorder(service, row['id'])
     recorder.begin_turn('read the file')
     recorder.public_event('delta', {'text': 'let me look'})
-    recorder.tool_call('call-1', 'read_file')
-    recorder.tool_result('call-1', 'read_file', 'ok')
-    assert [event['kind'] for event in service.store.raw_events(row['id'])] == [
-        'user', 'assistant_delta', 'tool_call', 'tool_result']
+    recorder.public_event('tool', {'phase': 'started', 'call_id': 'call-1', 'name': 'read_file',
+                                  'arguments': {'path': 'private.txt'}})
+    recorder.public_event('tool', {'phase': 'finished', 'call_id': 'call-1', 'name': 'read_file',
+                                  'status': 'ok', 'result': 'not part of the public event'})
+    recorder.settle('done')
+    events = service.store.raw_events(row['id'])
+    assert [event['kind'] for event in events] == [
+        'user', 'assistant_delta', 'activity', 'activity', 'assistant']
+    assert events[1]['payload'] == {'text': 'let me look'}
+    assert [event['payload'] for event in events[2:4]] == [
+        {'type': 'tool', 'data': {'phase': 'started', 'name': 'read_file', 'call_id': 'call-1'}},
+        {'type': 'tool', 'data': {'phase': 'finished', 'name': 'read_file', 'status': 'ok', 'call_id': 'call-1'}},
+    ]
+
+
+def test_log_maps_live_events_to_durable_records(tmp_path):
+    from odessy.application.conversations.lifecycle import ConversationLog
+
+    service = new_service(tmp_path)
+    row = service.create(project_id=project(service)['id'])
+    recorder = ConversationRecorder(service, row['id'])
+    log = ConversationLog(recorder)
+    recorder.begin_turn('read the file')
+    log.observe('transcript', {'role': 'user', 'text': 'read the file'})
+    log.observe('transcript', {'role': 'assistant', 'text': 'let me look'})
+    log.observe('tool', {'phase': 'started', 'call_id': 'call-1', 'name': 'read_file'})
+    log.observe('tool', {'phase': 'finished', 'call_id': 'call-1', 'name': 'read_file',
+                         'status': 'ok'})
     assert [event['kind'] for event in service.messages(row['id'])['messages']] == [
         'user', 'tool_call', 'tool_result']
     assert service.prepare_resume(row['id'])['unfinished'] == []

@@ -143,7 +143,7 @@ Usa la [guía de voz y dispositivos](devices/voice-control.md) para controlar un
 | **Context, memory and documents** (Contexto, memoria y documentos) | Inspeccionar el contexto usado por un turno, revisar la memoria del proyecto o habilitar la indexación de documentos y seguir las citas de recuperación. La disponibilidad depende del motor y de la configuración. |
 | **Checkpoints** (Puntos de control) | Revisar o previsualizar los puntos de control registrados del espacio de trabajo. Windows admite la creación, el listado, la vista previa y la restauración de puntos de control con protección anclada a identificadores. |
 | **Activity & usage** (Actividad y uso) | Comprobar la actividad registrada y el uso de modelos de esta instalación. |
-| **Devices, Jobs and Handoffs** (Dispositivos, trabajos y traspasos) | Comprobar los hosts disponibles y después inspeccionar los trabajos o traspasos registrados cuando la funcionalidad correspondiente tenga actividad. |
+| **Devices and Jobs** (Dispositivos y trabajos) | Comprobar los hosts disponibles y después inspeccionar los trabajos registrados cuando la lista de trabajos tenga actividad. |
 | **Settings** (Configuración) | Explorar la apariencia general, los modelos y las conexiones, la voz a texto, el texto a voz, la voz, los dispositivos y el acceso a herramientas, la configuración avanzada y el mantenimiento de la instalación. |
 
 [Explorar la galería ilustrada del escritorio](../view/README.md) (solo en inglés) · [Limitaciones actuales](./LIMITATION.md)

@@ -9,7 +9,7 @@ delegation backend** rather than a parallel Agent IDE:
 - **Supported tools**: `model.consult` (read-only second opinion), `agent.delegate`
   (single controlled job in an isolated worktree), `agent.job_status`, and
   `agent.cancel`.
-- **Out of scope**: built-in multi-agent worktree racing, N-step handoff state
+- **Out of scope**: built-in multi-agent worktree racing, N-step orchestration state
   machines, CLI registry expansion across dozens of coding tools, and inline PR
   diff review UIs. For heavy parallel coding-agent orchestration, connect an
   external orchestrator such as [Orca](https://github.com/stablyai/orca) via

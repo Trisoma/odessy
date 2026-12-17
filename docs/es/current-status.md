@@ -22,7 +22,7 @@ Sigue [Primeros pasos](getting-started.md) y comprueba un comando local aprobado
 
 | Capacidad | Alcance implementado | Límite importante |
 | --- | --- | --- |
-| Escritorio | Shell Flutter de producción, proyectos/chats recientes, inspector, Activity & usage (Actividad y uso), Jobs, Handoffs y ocho grupos de ajustes | Una página visible no garantiza que su capacidad de backend esté disponible. |
+| Escritorio | Shell Flutter de producción, proyectos/chats recientes, inspector, Activity & usage (Actividad y uso), Jobs y ocho grupos de ajustes | Una página visible no garantiza que su capacidad de backend esté disponible. |
 | Historial duradero | Proyectos/conversaciones/eventos SQLite locales al perfil, búsqueda y exportación acotada | La navegación del historial no tiene efectos secundarios; las llamadas almacenadas no se reproducen. |
 | Continuación de Custom | Restaura los intercambios públicos completados en un controlador autorizado nuevo | El vínculo con el espacio de trabajo debe coincidir; las concesiones, aprobaciones, trabajos y handles de proceso no se restauran. |
 | Harness | Runtime seleccionable e historial legible guardado | La continuación tras reiniciar y la paridad de modos de acceso/contexto de Custom no están disponibles; sin respaldo silencioso. |

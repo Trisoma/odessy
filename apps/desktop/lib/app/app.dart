@@ -18,8 +18,6 @@ import '../features/devices/presentation/monitoring_history.dart';
 import '../features/shell/presentation/device_sidebar.dart';
 import '../features/jobs/controllers/jobs_controller.dart';
 import '../features/jobs/presentation/jobs_page.dart';
-import '../features/handoff/controllers/handoff_controller.dart';
-import '../features/handoff/presentation/handoff_page.dart';
 import 'connections/windows_credential_store.dart';
 import '../features/monitoring/controllers/monitor_controller.dart';
 import '../features/devices/presentation/devices_hub.dart';
@@ -400,7 +398,6 @@ class _OdessyAppState extends State<OdessyApp> {
   final monitoring = MonitorController();
   final deviceInventory = DeviceMonitoringController();
   late final JobsController jobs;
-  late final HandoffController handoffs;
   late final SetupController setup;
   late final ComponentSettingsController componentSettings;
   final readiness = ReadinessController();
@@ -782,7 +779,6 @@ class _OdessyAppState extends State<OdessyApp> {
             : LocalPreferencesStore.forUser()));
     unawaited(preferences.load());
     jobs = JobsController(controller);
-    handoffs = HandoffController(controller);
     voice = VoiceController(controller);
     readiness.addListener(_restoreInspectorIfReady);
     controller.addListener(_observeConnection);
@@ -888,7 +884,6 @@ class _OdessyAppState extends State<OdessyApp> {
     inspector?.dispose();
     deviceInventory.dispose();
     jobs.dispose();
-    handoffs.dispose();
     controller.removeListener(_observeConnection);
     executionHosts?.dispose();
     sshConnections?.dispose();
@@ -1011,8 +1006,6 @@ class _OdessyAppState extends State<OdessyApp> {
                             onSidebar: onSidebar,
                             sidebarLabel: sidebarLabel,
                             onNavigate: _navigate,
-                            handoffsAvailable:
-                                controller.session?.handoffsAvailable ?? false,
                           ),
                         ),
                         body: Row(children: [
@@ -1217,7 +1210,6 @@ class _OdessyAppState extends State<OdessyApp> {
                               'Device details' => _devicePage(),
                               'Plugins' => PluginsPage(api: controller.api),
                               'Jobs' => JobsPage(controller: jobs),
-                              'Handoffs' => HandoffPage(controller: handoffs),
                               'Saved conversation' => SavedChatView(
                                   controller: basics,
                                   onManage: () => _openBasics()),
@@ -1602,12 +1594,6 @@ class _OdessyAppState extends State<OdessyApp> {
                 icon: Icons.work_outline,
                 selected: page == 'Jobs',
                 onTap: () => _navigate('Jobs')),
-            if (controller.session?.handoffsAvailable ?? false)
-              SidebarDestination(
-                  label: 'Handoffs',
-                  icon: Icons.swap_horiz,
-                  selected: page == 'Handoffs',
-                  onTap: () => _navigate('Handoffs')),
           ]);
 
   Widget _projectSectionHeading(BuildContext context, String label,

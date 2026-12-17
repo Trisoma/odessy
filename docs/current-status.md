@@ -22,7 +22,7 @@ Follow [Getting started](getting-started.md), then check one approved local comm
 
 | Capability | Implemented scope | Important boundary |
 | --- | --- | --- |
-| Desktop | Production Flutter shell, projects/recent chats, inspector, Activity & usage, Jobs, Handoffs and eight settings groups | A visible page does not guarantee that its backend capability is available. |
+| Desktop | Production Flutter shell, projects/recent chats, inspector, Activity & usage, Jobs and eight settings groups | A visible page does not guarantee that its backend capability is available. |
 | Durable history | Profile-local SQLite projects/conversations/events, search and bounded export | History browsing has no side effects; stored calls are not replayed. |
 | Custom continuation | Restores completed public exchanges into a fresh authorized controller | Workspace binding must match; grants, approvals, jobs and process handles are not restored. |
 | Harness | Selectable runtime and saved readable history | Restart continuation and Custom access-mode/context parity are unavailable; no silent fallback. |

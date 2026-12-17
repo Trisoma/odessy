@@ -436,3 +436,69 @@ assert.ok(nodes.has('question-q'));
 '''
     result = subprocess.run([node, '-e', harness + script + assertions], text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize('family, payload, message', [
+    ('runs', {'flow': 'document_to_code', 'from_participant': 'claude', 'from_task': 'a',
+              'to_participant': 'codex', 'to_task': 'b'}, 'Handoff runs'),
+    ('plan-runs', {'steps': [{'role': 'coder', 'participant': 'codex', 'task': 'edit', 'mode': 'patch'}] * 2},
+     'Plan runs'),
+])
+def test_retired_run_routes_keep_their_unavailable_responses(family, payload, message):
+    async def run():
+        app = create_app(lambda: SessionController(model_factory=lambda name: name,
+            agent_factory=Agent, profiles={'local': {}}), token='secret')
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                     headers={'Authorization': 'Bearer secret'}) as client:
+            sid = (await client.post('/v1/sessions')).json()['id']
+            requests = (
+                ('POST', '', {'json': payload}),
+                ('GET', '/old-run', {}),
+                ('GET', '/old-run/artifact', {}),
+                ('POST', '/old-run/continue', {'json': {'artifact_sha256': 'b' * 64}}),
+                ('POST', '/old-run/cancel', {}),
+            )
+            for method, path, kwargs in requests:
+                response = await client.request(method, f'/v1/sessions/{sid}/{family}{path}', **kwargs)
+                assert (response.status_code, response.json()) == (
+                    503, {'detail': f'{message} are not configured for this session'})
+                response = await client.request(method, f'/v1/sessions/missing/{family}{path}', **kwargs)
+                assert (response.status_code, response.json()) == (404, {'detail': 'Session not found'})
+    asyncio.run(run())
+
+
+def test_retired_plan_preserves_the_error_object_and_missing_session():
+    async def run():
+        app = create_app(lambda: SessionController(model_factory=lambda name: name,
+            agent_factory=Agent, profiles={'local': {}}), token='secret')
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                     headers={'Authorization': 'Bearer secret'}) as client:
+            sid = (await client.post('/v1/sessions')).json()['id']
+            response = await client.post(f'/v1/sessions/{sid}/plan', json={'intent': 'x'})
+            assert response.status_code == 200
+            assert response.json() == {'status': 'error', 'reason': 'multi-step handoff planning is unavailable'}
+            assert (await client.post('/v1/sessions/missing/plan', json={'intent': 'x'})).status_code == 404
+    asyncio.run(run())
+
+
+def test_retired_handoff_routes_reject_malformed_request_bodies():
+    async def run():
+        app = create_app(lambda: SessionController(model_factory=lambda name: name,
+            agent_factory=Agent, profiles={'local': {}}), token='secret')
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                     headers={'Authorization': 'Bearer secret'}) as client:
+            sid = (await client.post('/v1/sessions')).json()['id']
+            route = '/v1/sessions/' + sid
+            cases = (
+                ('/runs', {}, 'flow, from_participant, from_task, to_participant and to_task are required'),
+                ('/runs/old-run/continue', {}, 'artifact_sha256 is required'),
+                ('/plan-runs', {'steps': []}, 'steps must be a list of at least two steps'),
+                ('/plan-runs/old-run/continue', {'artifact_sha256': 1}, 'artifact_sha256 is required'),
+                ('/plan', {'intent': 'x', 'workspace': 1}, 'workspace must be a string'),
+            )
+            for path, payload, detail in cases:
+                response = await client.post(route + path, json=payload)
+                assert (response.status_code, response.json()) == (400, {'detail': detail})
+                response = await client.post(route + path, content=b'{')
+                assert (response.status_code, response.json()) == (400, {'detail': 'Expected a JSON object'})
+    asyncio.run(run())

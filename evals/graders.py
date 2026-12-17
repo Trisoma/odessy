@@ -335,7 +335,7 @@ def _asked(attempt: Attempt) -> list[dict[str, Any]]:
 def _confirmation_fields_ok(case: Case, asked: list[dict[str, Any]]) -> bool | None:
     """Whether one confirmed call binds the named arguments.
 
-    A joined dump of every argument would treat a reversed handoff as a match.
+    A joined dump of every argument would treat reversed arguments as a match.
     """
 
     if not case.confirmation_args:

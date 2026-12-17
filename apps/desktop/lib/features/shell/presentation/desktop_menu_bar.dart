@@ -12,10 +12,8 @@ class DesktopMenuBar extends StatefulWidget {
     required this.sidebarLabel,
     required this.onNavigate,
     this.openLink,
-    this.handoffsAvailable = true,
   });
 
-  final bool handoffsAvailable;
   final VoidCallback? onSidebar;
   final String sidebarLabel;
   final ValueChanged<String> onNavigate;
@@ -80,12 +78,6 @@ class _DesktopMenuBarState extends State<DesktopMenuBar> {
                 () => widget.onNavigate('Jobs'),
                 icon: Icons.work_outline,
               ),
-              if (widget.handoffsAvailable)
-                _item(
-                  'Handoffs',
-                  () => widget.onNavigate('Handoffs'),
-                  icon: Icons.swap_horiz,
-                ),
             ],
           ),
           (

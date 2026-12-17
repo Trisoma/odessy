@@ -352,15 +352,13 @@ class OdessyAgent:
     def _target_resolver(self) -> ExecutionTargetResolver:
         """Build the target resolver from current construction state.
 
-        Delegation providers are attached to the agent after construction by the
-        composition layer, so this is resolved on read rather than cached in
+        The delegation job manager is attached to the agent after construction by
+        the composition layer, so this is resolved on read rather than cached in
         ``__init__``. The resolver itself is stateless apart from those inputs.
         """
         return ExecutionTargetResolver(
             self._authorized_targets,
             delegation_jobs=getattr(self, '_delegation_jobs', None),
-            delegation_runs=getattr(self, '_delegation_runs', None),
-            delegation_plan_runs=getattr(self, '_delegation_plan_runs', None),
         )
 
     async def _generate(self, call: Callable[[], ModelAction] | str, *args: Any) -> ModelAction:

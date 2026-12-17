@@ -26,7 +26,7 @@ class AcceptanceBackend implements SetupBackend {
             ? {
                 'plan_id': 'exact-review',
                 'operation': p['action'],
-                'arguments': ['peers', 'revoke', p['alias']]
+                'arguments': ['peers', p['action'], p['alias']]
               }
             : {
                 'operation': 'list',
@@ -103,40 +103,72 @@ void main() {
     semantics.dispose();
     expect(t.takeException(), isNull);
   });
+  Future<void> press(WidgetTester t, String label) async {
+    final button = find.text(label);
+    await t.ensureVisible(button);
+    await t.tap(button);
+    await t.pumpAndSettle();
+  }
+
+  Future<void> reviewTelemetry(WidgetTester t) async {
+    final action = find.byType(DropdownButtonFormField<String>);
+    await t.ensureVisible(action);
+    await t.tap(action);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Grant telemetry read access').last);
+    await t.pumpAndSettle();
+    await press(t, 'Review operation');
+  }
+
   testWidgets(
       'verified pairing separates grants from connectivity and editing invalidates review',
       (t) async {
     viewport(t, const Size(1000, 950));
-    final c = MaintenanceController(AcceptanceBackend());
+    final backend = AcceptanceBackend();
+    final c = MaintenanceController(backend);
     await t.pumpWidget(MaterialApp(
         theme: odessyTheme(Brightness.dark),
         home: Scaffold(body: MaintenancePage(controller: c, pairing: true))));
     await t.pumpAndSettle();
-    await t.tap(find.text('Inspect enrolled peers'));
-    await t.pumpAndSettle();
+    await t.enterText(
+        find.byKey(const ValueKey('native-link')), 'fixture-link');
+    await press(t, 'Inspect enrolled peers');
     expect(find.text('Telemetry grant: Not present'), findsOneWidget);
     expect(find.text('Telemetry grant: Present'), findsOneWidget);
     expect(find.text('Execution grant: Not present'), findsNWidgets(2));
     expect(find.text('Address: Not reported'), findsNWidgets(2));
     expect(find.text('Workspace: Not reported'), findsNWidgets(2));
-    await t.ensureVisible(find.text('Use peer laptop'));
-    await t.tap(find.text('Use peer laptop'));
+    await press(t, 'Use peer laptop');
+    expect(backend.requests, hasLength(1));
+    await reviewTelemetry(t);
+    final review = backend.requests.last;
+    expect(review.operation, 'pair');
+    expect(review.parameters, containsPair('action', 'grant-telemetry'));
+    expect(review.parameters, containsPair('alias', 'laptop'));
+    expect(
+        review.parameters, containsPair('expected_peer_fingerprint', 'a' * 64));
+    expect(review.parameters, containsPair('expected_peer_revision', 4));
+    expect(review.parameters, containsPair('review', true));
+    expect(review.parameters.containsKey('confirm'), isFalse);
+    final confirm =
+        find.widgetWithText(FilledButton, 'Confirm reviewed operation');
+    expect(t.widget<FilledButton>(confirm).onPressed, isNotNull);
+    final alias = find.byKey(const ValueKey('native-alias'));
+    await t.ensureVisible(alias);
+    await t.enterText(alias, 'edge');
     await t.pumpAndSettle();
-    expect(c.fields['alias'], 'laptop');
-    await c.review('pair:grant-telemetry');
-    await t.pumpAndSettle();
-    expect(c.canApply, true);
-    c.update({...c.fields, 'alias': 'edge'});
-    await t.pumpAndSettle();
-    expect(c.canApply, false);
+    expect(t.widget<FilledButton>(confirm).onPressed, isNull);
+    expect(backend.requests, hasLength(2));
     await t.pumpWidget(const SizedBox());
     c.dispose();
   });
+
   testWidgets(
-      'pairing remains scrollable at 200 percent text and renders review evidence',
+      'pairing review and confirmation remain usable at 200 percent text',
       (t) async {
     viewport(t, const Size(840, 640));
-    final c = MaintenanceController(AcceptanceBackend());
+    final backend = AcceptanceBackend();
+    final c = MaintenanceController(backend);
     await t.pumpWidget(MaterialApp(
         theme: odessyTheme(Brightness.dark),
         home: MediaQuery(
@@ -144,19 +176,22 @@ void main() {
             child: Scaffold(
                 body: MaintenancePage(controller: c, pairing: true)))));
     await t.pumpAndSettle();
-    await t.scrollUntilVisible(find.text('Inspect enrolled peers'), 500,
-        scrollable: find.byType(Scrollable).first);
-    await t.tap(find.text('Inspect enrolled peers'));
-    await t.pumpAndSettle();
-    await t.scrollUntilVisible(find.text('Use peer laptop'), 500,
-        scrollable: find.byType(Scrollable).first);
-    expect(t.takeException(), isNull);
-    await c.review('pair:grant-telemetry');
-    await t.pumpAndSettle();
-    expect(find.byKey(const ValueKey('pending-operation')), findsOneWidget);
+    await t.enterText(
+        find.byKey(const ValueKey('native-link')), 'fixture-link');
+    await press(t, 'Inspect enrolled peers');
+    await press(t, 'Use peer laptop');
+    await reviewTelemetry(t);
     expect(
         find.text('Pending operation: pair:grant-telemetry'), findsOneWidget);
-    expect(c.canApply, true);
+    expect(backend.requests, hasLength(2));
+    await press(t, 'Confirm reviewed operation');
+    expect(backend.requests, hasLength(3));
+    final confirmation = backend.requests.last.parameters;
+    expect(confirmation, containsPair('confirm', 'exact-review'));
+    expect(confirmation, containsPair('expected_peer_fingerprint', 'a' * 64));
+    expect(confirmation, containsPair('expected_peer_revision', 4));
+    expect(confirmation.containsKey('review'), isFalse);
+    expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
     c.dispose();
   });

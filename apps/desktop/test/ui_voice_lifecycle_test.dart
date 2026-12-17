@@ -19,7 +19,7 @@ class VoiceApi extends DemoApi implements DesktopVoiceApi {
   Completer<VoiceSnapshot>? pendingState, pendingStart;
   List<SessionEvent> sessionEvents = [];
   String state = 'idle', mode = 'push_to_talk';
-  String? capture;
+  String? capture, lastSubmission;
   bool supported = true, fail = false;
   int creates = 0, submissions = 0;
 
@@ -48,7 +48,10 @@ class VoiceApi extends DemoApi implements DesktopVoiceApi {
   }
 
   @override
-  Future<void> send(String sid, String text) async => submissions++;
+  Future<void> send(String sid, String text) async {
+    submissions++;
+    lastSubmission = text;
+  }
 
   @override
   Future<VoiceSnapshot> voiceState(String sid) {
@@ -348,6 +351,13 @@ void main() {
     expect(find.text('Enable wake listening on coordinator'), findsNothing);
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
+    await tester.enterText(
+        find.byKey(const Key('composer')), 'Send without voice');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Send message'));
+    await tester.pumpAndSettle();
+    expect(api.submissions, 1);
+    expect(api.lastSubmission, 'Send without voice');
     expect(api.commands, isEmpty);
   });
 }

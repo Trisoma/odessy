@@ -247,7 +247,6 @@ void main() {
     for (final entry in [
       ('Activity & usage', '21-activity-usage'),
       ('Jobs', '22-jobs'),
-      ('Handoffs', '23-handoffs'),
     ]) {
       await tester.tap(find.widgetWithText(ListTile, entry.$1));
       await tester.pumpAndSettle();
@@ -274,7 +273,6 @@ void main() {
       'Devices',
       'Activity & usage',
       'Jobs',
-      'Handoffs',
       'Settings'
     ]) {
       await tester.tap(find.widgetWithText(ListTile, route));
@@ -332,28 +330,6 @@ void main() {
     }
     tester.platformDispatcher.textScaleFactorTestValue = 1.4;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets(
-      'handoff fixture separates steps, output review and explicit decision',
-      (tester) async {
-    await start(tester);
-    await tester.tap(find.widgetWithText(ListTile, 'Handoffs'));
-    await tester.pumpAndSettle();
-    expect(find.text('Write a focused plan'), findsOneWidget);
-    expect(find.text('Implement the plan'), findsOneWidget);
-    await tester.tap(find.text('Inspect sample output'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('1. Join the old collector.'), findsOneWidget);
-    await tester.tap(find.text('Approve demo transfer'));
-    await tester.pumpAndSettle();
-    expect(find.text('Transfer reviewed · fixture only'), findsOneWidget);
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Implement then review'));
-    await tester.pumpAndSettle();
-    expect(find.text('Review the result'), findsOneWidget);
-    tester.view.physicalSize = const Size(720, 1000);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });

@@ -137,7 +137,7 @@ def attach_access_mode(agent: Any, workspace: Path, mode: str) -> EvalAccessSess
     return session
 
 
-def build_collaboration(workspace: Path, recorder: Recorder) -> tuple[Any, CollaborationService, JobManager, None]:
+def build_collaboration(workspace: Path, recorder: Recorder) -> tuple[Any, CollaborationService, JobManager]:
     """Fake claude (consult and delegate) and codex (delegate). No CLI and no network."""
 
     profiles = {
@@ -184,7 +184,7 @@ def build_collaboration(workspace: Path, recorder: Recorder) -> tuple[Any, Colla
 
     # Preflight needs the real managers. The tools above never call them, so a
     # confirmed call still cannot start git or a coding CLI.
-    return server, service, jobs, None
+    return server, service, jobs
 
 
 def build_interactions(recorder: Recorder) -> tuple[Any, Any]:
