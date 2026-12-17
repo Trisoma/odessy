@@ -6,7 +6,10 @@ from odessy.voice.interaction import resolve_spoken_answer, voice_allowed
 from odessy.interaction.phrases import is_cancel
 
 class VoiceError(RuntimeError):
-    def __init__(self,message,code=409):super().__init__(message);self.code=code
+    def __init__(self, public_message, code=409):
+        super().__init__(public_message)
+        self.public_message = public_message
+        self.code = code
 
 class DesktopVoice:
     def __init__(self,audio_factory,*,host,inline_approval_enabled=True):
@@ -458,11 +461,8 @@ class DesktopVoice:
             await self._owned(c,self.audio.speak(text))
         except Exception as exc:
             from odessy.voice.native_audio import AudioDeviceUnavailable
-            from odessy.voice.tts import VoiceUnavailable
             self.state='error'
-            if isinstance(exc, VoiceUnavailable):
-                self.error=str(exc)
-            elif isinstance(exc, AudioDeviceUnavailable):
+            if isinstance(exc, AudioDeviceUnavailable):
                 self.error='Selected speaker is unavailable. Connect it and retry, or choose a device in Settings > Audio devices.'
             else:
                 self.error='Audio output unavailable. The completed text answer was not retried.'
