@@ -2,11 +2,16 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:odessy_client/odessy_client.dart';
 
+import '../../../app/periodic_poll.dart';
+
 class MonitorController extends ChangeNotifier {
+  MonitorController() {
+    _poll = PeriodicPoll(const Duration(seconds: 5), refresh);
+  }
   OdessyApi? _api;
   MonitoringClient? _client;
   StreamSubscription<MonitoringEvent>? _events;
-  Timer? _timer;
+  late final PeriodicPoll _poll;
   int _epoch = 0;
   bool _disposed = false, busy = false;
   bool historical = true;
@@ -23,7 +28,7 @@ class MonitorController extends ChangeNotifier {
     _epoch++;
     _events?.cancel();
     _events = null;
-    _timer?.cancel();
+    _poll.stop();
     _client?.close();
     _client = null;
     hosts = [];
@@ -37,7 +42,7 @@ class MonitorController extends ChangeNotifier {
         'Connect to a live Odessy service to view monitoring. Demo hosts are not real telemetry.';
     if (api is LocalApi) {
       _client = api.createMonitoringClient();
-      _timer = Timer.periodic(const Duration(seconds: 5), (_) => refresh());
+      _poll.start();
       refresh();
     } else {
       notifyListeners();
@@ -122,7 +127,7 @@ class MonitorController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _epoch++;
-    _timer?.cancel();
+    _poll.stop();
     _events?.cancel();
     _client?.close();
     super.dispose();

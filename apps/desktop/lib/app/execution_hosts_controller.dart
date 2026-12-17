@@ -1,18 +1,32 @@
-import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:odessy_client/odessy_client.dart';
 
+import 'periodic_poll.dart';
+
 class ExecutionHostsController extends ChangeNotifier {
-  ExecutionHostsController(this.api, {this.onConnected});
+  ExecutionHostsController(this.api, {this.onConnected}) {
+    _poll = PeriodicPoll(const Duration(seconds: 1), _pollStatus);
+  }
   final ExecutionHostsApi? api;
   final Future<void> Function()? onConnected;
   List<Json> hosts = [];
   Json? connection;
   String state = 'disconnected', message = '';
   bool busy = false, _disposed = false;
-  Timer? _poll;
+  late final PeriodicPoll _poll;
   void _notify() {
     if (!_disposed) notifyListeners();
+  }
+
+  Future<void> _pollStatus() async {
+    try {
+      final status = await api!.executionHostStatus();
+      if (!_disposed && busy && status['state'] == 'connecting') {
+        state = 'connecting';
+        message = 'Accepted. Connecting to tools…';
+        _notify();
+      }
+    } catch (_) {/* The final request reports a connection failure. */}
   }
 
   Future<void> scan() async {
@@ -49,16 +63,7 @@ class ExecutionHostsController extends ChangeNotifier {
     message =
         'Waiting for approval. On the execution host, type Y in its terminal.';
     _notify();
-    _poll = Timer.periodic(const Duration(seconds: 1), (_) async {
-      try {
-        final status = await api!.executionHostStatus();
-        if (!_disposed && busy && status['state'] == 'connecting') {
-          state = 'connecting';
-          message = 'Accepted. Connecting to tools…';
-          _notify();
-        }
-      } catch (_) {/* The final request reports a connection failure. */}
-    });
+    _poll.start();
     try {
       final result = await api!.connectExecutionHost(id);
       if (_disposed) return;
@@ -77,8 +82,7 @@ class ExecutionHostsController extends ChangeNotifier {
           ? error.message
           : 'Connection failed. Check the execution host and try again. Chat remains available.';
     } finally {
-      _poll?.cancel();
-      _poll = null;
+      _poll.stop();
       busy = false;
       _notify();
     }
@@ -105,7 +109,7 @@ class ExecutionHostsController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _poll?.cancel();
+    _poll.stop();
     super.dispose();
   }
 }

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:odessy_client/odessy_client.dart';
 
+import '../../../app/periodic_poll.dart';
 import 'setup_stage.dart';
 
 /// One packaged installation flow: verified context, exact review, journal-backed
@@ -10,7 +11,12 @@ import 'setup_stage.dart';
 /// discarded by generation rather than applied.
 class PackageSetupController extends ChangeNotifier {
   PackageSetupController(this.backend, {SetupBackend? progressBackend})
-      : progressBackend = progressBackend ?? backend;
+      : progressBackend = progressBackend ?? backend {
+    _ticker = PeriodicPoll(const Duration(seconds: 1), () {
+      if (!_disposed && busy) notifyListeners();
+    });
+    _poll = PeriodicPoll(const Duration(milliseconds: 500), _readProgress);
+  }
 
   /// Bounded so a noisy run can never grow the UI's memory without limit.
   static const maxOutputLines = 2000;
@@ -36,7 +42,7 @@ class PackageSetupController extends ChangeNotifier {
   List<SetupStage> stages = newPackagedStages();
   final List<String> output = [];
   DateTime? attemptStartedAt;
-  Timer? _ticker;
+  late final PeriodicPoll _ticker;
 
   Duration get elapsed => attemptStartedAt == null
       ? Duration.zero
@@ -83,9 +89,8 @@ class PackageSetupController extends ChangeNotifier {
     }
   }
 
-  Timer? _poll;
-  bool _polling = false;
   int _epoch = 0;
+  late final PeriodicPoll _poll;
   int _requestEpoch = 0;
   Future<void> _requests = Future<void>.value();
   bool _disposed = false;
@@ -200,18 +205,6 @@ class PackageSetupController extends ChangeNotifier {
     }
   }
 
-  void _startTicker() {
-    _ticker?.cancel();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!_disposed && busy) notifyListeners();
-    });
-  }
-
-  void _stopTicker() {
-    _ticker?.cancel();
-    _ticker = null;
-  }
-
   Future<void> run(String action) async {
     if (busy || _disposed) return;
     if (action == 'package-install' &&
@@ -248,8 +241,8 @@ class PackageSetupController extends ChangeNotifier {
       _truncationNoted = false;
       _log('Preparing the reviewed installation');
       _advanceStages(engineStage: 'preparing');
-      _startPolling();
-      _startTicker();
+      _poll.start();
+      _ticker.start();
     }
     notifyListeners();
     try {
@@ -296,34 +289,17 @@ class PackageSetupController extends ChangeNotifier {
       status = 'No automatic retry. Inspect before recovery.';
     } finally {
       if (!_disposed && epoch == _epoch) {
-        _stopPolling();
-        _stopTicker();
+        _poll.stop();
+        _ticker.stop();
         busy = false;
         notifyListeners();
       }
     }
   }
 
-  void _startPolling() {
-    _poll?.cancel();
-    _poll = Timer.periodic(const Duration(milliseconds: 500), (_) {
-      unawaited(_readProgress());
-    });
-  }
-
-  void _stopPolling() {
-    _poll?.cancel();
-    _poll = null;
-  }
-
   Future<void> _readProgress() async {
-    if (_polling || _disposed || !busy) return;
-    _polling = true;
-    try {
-      await readProgress();
-    } finally {
-      _polling = false;
-    }
+    if (_disposed || !busy) return;
+    await readProgress();
   }
 
   /// One snapshot applied by generation. Exposed so log de-duplication is
@@ -395,8 +371,8 @@ class PackageSetupController extends ChangeNotifier {
     review = const {};
     ++_epoch;
     ++_requestEpoch;
-    _stopPolling();
-    _stopTicker();
+    _poll.stop();
+    _ticker.stop();
     _log('Cancellation requested; no further steps will start');
     _advanceStages(cancelled: true);
     await backend.cancel();
@@ -410,8 +386,8 @@ class PackageSetupController extends ChangeNotifier {
   Future<void> close() async {
     _disposed = true;
     ++_requestEpoch;
-    _stopPolling();
-    _stopTicker();
+    _poll.stop();
+    _ticker.stop();
     await backend.cancel();
     await backend.close();
     if (!identical(progressBackend, backend)) {
@@ -424,8 +400,8 @@ class PackageSetupController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     ++_requestEpoch;
-    _stopPolling();
-    _stopTicker();
+    _poll.stop();
+    _ticker.stop();
     super.dispose();
   }
 }
