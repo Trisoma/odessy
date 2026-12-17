@@ -778,6 +778,36 @@
       }
     },
     {
+      "name": "ODESSY_HOOKS_FILE",
+      "kind": "path",
+      "summary": "the hooks configuration file",
+      "source": "runtime environment",
+      "screen": "Advanced runtime settings",
+      "status": "unavailable",
+      "reason": "No desktop configuration management API exists.",
+      "apply_timing": "runtime startup",
+      "validation": {
+        "choices": [],
+        "minimum": null,
+        "maximum": null
+      }
+    },
+    {
+      "name": "ODESSY_HOOKS_REQUIRED",
+      "kind": "flag",
+      "summary": "refuse to start when the hooks file is missing",
+      "source": "runtime environment",
+      "screen": "Advanced runtime settings",
+      "status": "unavailable",
+      "reason": "No desktop configuration management API exists.",
+      "apply_timing": "runtime startup",
+      "validation": {
+        "choices": [],
+        "minimum": null,
+        "maximum": null
+      }
+    },
+    {
       "name": "ODESSY_INTERACTION_MAX_QUESTIONS",
       "kind": "int",
       "summary": "questions allowed per turn",
@@ -926,6 +956,21 @@
       }
     },
     {
+      "name": "ODESSY_LINK_BIN",
+      "kind": "file",
+      "summary": "the odessy-link executable",
+      "source": "runtime environment",
+      "screen": "Advanced runtime settings",
+      "status": "unavailable",
+      "reason": "No desktop configuration management API exists.",
+      "apply_timing": "runtime startup",
+      "validation": {
+        "choices": [],
+        "minimum": null,
+        "maximum": null
+      }
+    },
+    {
       "name": "ODESSY_LOCAL_OS",
       "kind": "enum",
       "summary": "the operating system model-facing commands run on",
@@ -944,6 +989,21 @@
           "mac",
           "osx"
         ],
+        "minimum": null,
+        "maximum": null
+      }
+    },
+    {
+      "name": "ODESSY_LOCAL_RETRIEVAL_MODEL_DIR",
+      "kind": "path",
+      "summary": "directory with the pinned local encoder files",
+      "source": "runtime environment",
+      "screen": "Models and providers",
+      "status": "unavailable",
+      "reason": "No desktop configuration management API exists.",
+      "apply_timing": "runtime startup",
+      "validation": {
+        "choices": [],
         "minimum": null,
         "maximum": null
       }
@@ -1319,6 +1379,66 @@
       }
     },
     {
+      "name": "ODESSY_PAIRED_HOST",
+      "kind": "text",
+      "summary": "the configured paired execution host alias",
+      "source": "runtime environment",
+      "screen": "Devices and deployment",
+      "status": "unavailable",
+      "reason": "No desktop configuration management API exists.",
+      "apply_timing": "runtime startup",
+      "validation": {
+        "choices": [],
+        "minimum": null,
+        "maximum": null
+      }
+    },
+    {
+      "name": "ODESSY_PIPER_EN_MODEL",
+      "kind": "path",
+      "summary": "the English Piper ONNX voice",
+      "source": "runtime environment",
+      "screen": "Models and providers",
+      "status": "unavailable",
+      "reason": "No desktop configuration management API exists.",
+      "apply_timing": "runtime startup",
+      "validation": {
+        "choices": [],
+        "minimum": null,
+        "maximum": null
+      }
+    },
+    {
+      "name": "ODESSY_PIPER_ES_MODEL",
+      "kind": "path",
+      "summary": "the Spanish Piper ONNX voice",
+      "source": "runtime environment",
+      "screen": "Models and providers",
+      "status": "unavailable",
+      "reason": "No desktop configuration management API exists.",
+      "apply_timing": "runtime startup",
+      "validation": {
+        "choices": [],
+        "minimum": null,
+        "maximum": null
+      }
+    },
+    {
+      "name": "ODESSY_PIPER_ZH_MODEL",
+      "kind": "path",
+      "summary": "the Mandarin Piper ONNX voice",
+      "source": "runtime environment",
+      "screen": "Models and providers",
+      "status": "unavailable",
+      "reason": "No desktop configuration management API exists.",
+      "apply_timing": "runtime startup",
+      "validation": {
+        "choices": [],
+        "minimum": null,
+        "maximum": null
+      }
+    },
+    {
       "name": "ODESSY_PORTABLE_ROOT",
       "kind": "path",
       "summary": "verified portable payload root",
@@ -1618,6 +1738,21 @@
       "validation": {
         "choices": [],
         "minimum": 1,
+        "maximum": null
+      }
+    },
+    {
+      "name": "ODESSY_VOICE_ROOT",
+      "kind": "path",
+      "summary": "override the voice assets root",
+      "source": "runtime environment",
+      "screen": "Voice and audio",
+      "status": "unavailable",
+      "reason": "No desktop configuration management API exists.",
+      "apply_timing": "runtime startup",
+      "validation": {
+        "choices": [],
+        "minimum": null,
         "maximum": null
       }
     },
