@@ -302,6 +302,8 @@ class OllamaModel:
         user_text: str,
         observation: ToolObservation,
     ) -> ModelAction:
+        if self.text_only:
+            raise ValueError("Text-only model does not accept tool observations")
         return _respond_to_observation(self, user_text, observation)
 
 
