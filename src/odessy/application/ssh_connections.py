@@ -549,8 +549,6 @@ class SshConnections:
 
     async def _save(self, alias: str, display_name: str, lease=None) -> dict[str, object]:
         settings = self._settings()
-        if self.monitor is None:
-            raise SshConnectionError('Monitoring service is unavailable.', status=503)
         try:
             _validate_alias(alias)
         except SshError as error:
@@ -668,15 +666,14 @@ class SshConnections:
                         'ODESSY_SSH_DISPLAY_NAME', 'ODESSY_SSH_CONFIG', 'ODESSY_SSH_AUTHENTICATION'])
         except (OSError, ValueError) as error:
             raise SshConnectionError(f'Target could not be removed: {error}', status=503) from None
-        if self.monitor is not None:
-            try:
-                await self.monitor.reconfigure(ssh_settings)
-            except Exception as error:
-                restored = await self._rollback(path, previous, settings)
-                suffix = ('The previous target was restored.' if restored else
-                          'The previous target could not be fully restored; restart Odessy and verify it.')
-                raise SshConnectionError(
-                    f'Monitoring did not stop: {error}. {suffix}', status=503) from None
+        try:
+            await self.monitor.reconfigure(ssh_settings)
+        except Exception as error:
+            restored = await self._rollback(path, previous, settings)
+            suffix = ('The previous target was restored.' if restored else
+                      'The previous target could not be fully restored; restart Odessy and verify it.')
+            raise SshConnectionError(
+                f'Monitoring did not stop: {error}. {suffix}', status=503) from None
         self._revoke_target(settings.ssh_alias, port=settings.ssh_port or None)
         self._forget_login()
         return {'schema_version': 1,
