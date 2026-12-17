@@ -10,7 +10,7 @@ import pytest
 from odessy.runtime_backends.harness.bridge import BridgeError, LiveBridge
 
 
-def _serve_once(greeting: dict[str, Any], *, received: list[str] | None = None):
+def _serve_once(greeting: dict[str, Any], *, received: list[str] | None = None, recv_size: int = 4096):
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.bind(("127.0.0.1", 0))
     server.listen(1)
@@ -29,7 +29,7 @@ def _serve_once(greeting: dict[str, Any], *, received: list[str] | None = None):
                     while not stop.is_set():
                         conn.settimeout(0.2)
                         try:
-                            data = conn.recv(4096)
+                            data = conn.recv(recv_size)
                         except socket.timeout:
                             continue
                         if not data:
@@ -72,21 +72,44 @@ def test_live_bridge_ignores_non_list_features_without_leaking_threads(bad_featu
         thread.join(timeout=2.0)
 
 
-def test_live_bridge_writer_survives_unserializable_message() -> None:
+@pytest.mark.parametrize("recv_size", [4096, 1])
+def test_live_bridge_writer_survives_unserializable_message(recv_size) -> None:
     received: list[str] = []
-    port, stop, thread = _serve_once({"type": "hello", "protocol": 1, "features": []}, received=received)
+    port, stop, thread = _serve_once({"type": "hello", "protocol": 1, "features": []}, received=received, recv_size=recv_size)
     bridge = LiveBridge(port, "secret-token")
     try:
         assert bridge.send({"bad": object()}) is True
         assert bridge.send({"type": "ping", "ok": True}) is True
         deadline = threading.Event()
         for _ in range(50):
-            if any('"ping"' in chunk for chunk in received):
+            if '"ping"' in "".join(received):
                 break
             deadline.wait(0.05)
         assert bridge.dropped_sends == 1
-        assert any('"ping"' in chunk for chunk in received)
+        assert '"ping"' in "".join(received)
     finally:
         bridge.close()
+        stop.set()
+        thread.join(timeout=2.0)
+
+@pytest.mark.parametrize("protocol", ["PRIVATE_DOCUMENT_MARKER", {"document": "PRIVATE_DOCUMENT_MARKER"}, ["PRIVATE_DOCUMENT_MARKER"]])
+def test_handshake_protocol_error_excludes_untrusted_payload(protocol):
+    port, stop, thread = _serve_once({"type": "hello", "protocol": protocol})
+    try:
+        with pytest.raises(BridgeError, match="protocol") as caught:
+            LiveBridge(port, "synthetic-token")
+        assert "PRIVATE_DOCUMENT_MARKER" not in str(caught.value)
+    finally:
+        stop.set()
+        thread.join(timeout=2.0)
+
+
+def test_unexpected_greeting_error_excludes_untrusted_payload():
+    port, stop, thread = _serve_once({"type": "unexpected", "document": "PRIVATE_DOCUMENT_MARKER"})
+    try:
+        with pytest.raises(BridgeError, match="greet") as caught:
+            LiveBridge(port, "synthetic-token")
+        assert "PRIVATE_DOCUMENT_MARKER" not in str(caught.value)
+    finally:
         stop.set()
         thread.join(timeout=2.0)

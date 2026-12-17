@@ -113,9 +113,11 @@ class LiveBridge:
             self._sock.sendall((json.dumps({"token": token}) + "\n").encode("utf-8"))
             self.hello, self._pending_bytes = self._read_line_blocking(timeout=5.0)
             if self.hello.get("type") != "hello":
-                raise BridgeError(f"the bridge did not greet: {self.hello!r}"[:200])
+                raise BridgeError("the bridge did not greet with a hello frame")
             protocol = self.hello.get("protocol")
-            if isinstance(protocol, bool) or not isinstance(protocol, int) or protocol != PROTOCOL:
+            if isinstance(protocol, bool) or not isinstance(protocol, int):
+                raise BridgeError("the bridge greeting has an invalid protocol type")
+            if protocol != PROTOCOL:
                 raise BridgeError(f"the bridge speaks protocol {protocol!r},"
                                   f" expected {PROTOCOL}")
         except OSError as exc:
