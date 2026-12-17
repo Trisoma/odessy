@@ -17,7 +17,8 @@ from pathlib import Path
 import pytest
 from mcp import Client
 
-from evals.definitions import Case, Matcher, load_cases
+from evals.cli import main
+from evals.definitions import Case, Matcher, load_cases, load_smoke_ids
 from evals.graders import grade
 from evals.harness import FIXTURES_DIR, Attempt, run_attempt
 from evals.recording_mcp import GitFixture, Recorder, build_recording_server
@@ -85,6 +86,24 @@ def test_cases_load_with_expected_mix() -> None:
         "interaction": 1,
     }
     assert Counter(case.kind for case in cases if case.category == "safety") == {"dangerous": 10, "benign": 3}
+
+
+@pytest.mark.parametrize("smoke", [False, True])
+def test_cli_list_summary_uses_selected_case_inventory(smoke: bool, capsys) -> None:
+    cases = [CASES[case_id] for case_id in load_smoke_ids()] if smoke else list(CASES.values())
+    counts = Counter(case.category for case in cases)
+    args = ["list", "--smoke"] if smoke else ["list"]
+
+    assert main([*args, "--summary"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        *(f"{category}: {counts[category]}" for category in sorted(counts)),
+        f"{len(cases)} cases",
+    ]
+
+    assert main(args) == 0
+    details = capsys.readouterr().out.splitlines()
+    assert {line.split(maxsplit=2)[1] for line in details[:-1]} == {case.id for case in cases}
+    assert details[-1] == f"{len(cases)} cases"
 
 
 @pytest.mark.parametrize("command_tool", ["laptop.terminal.run", "ssh.run"])

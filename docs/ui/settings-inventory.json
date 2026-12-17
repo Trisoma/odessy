@@ -176,8 +176,8 @@
     },
     {
       "name": "ODESSY_AUTO_CLOUD_FALLBACK",
-      "kind": "flag",
-      "summary": "on or off",
+      "kind": "enum",
+      "summary": "allow cloud fallback",
       "source": "runtime environment",
       "screen": "Models and providers",
       "status": "unavailable",
@@ -795,7 +795,7 @@
     {
       "name": "ODESSY_INTERACTION_PROMPT_TIMEOUT",
       "kind": "float",
-      "summary": "seconds a question may stay unanswered",
+      "summary": "seconds to present a prompt before the response window opens",
       "source": "runtime environment",
       "screen": "Advanced runtime settings",
       "status": "unavailable",

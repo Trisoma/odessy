@@ -1,48 +1,18 @@
 # Desktop API contract
 
-All paths require `Authorization: Bearer <memory-only token>`. The client accepts
-loopback origins only and refuses redirects. A selected device is never used as
-an implicit request target. There are no direct provider/native calls in widgets.
+All `/v1/` routes require `Authorization: Bearer <memory-only token>`. The
+client accepts loopback origins only and refuses redirects. Selecting a device
+does not make it a request target. Widgets do not call providers or native tools.
 
-| Operation | Existing backend route |
-|---|---|
-| List profiles | GET `/v1/profiles` |
-| Create/refresh/close | POST `/v1/sessions` (optional `{"restore": id, "runtime": engine}`), GET/DELETE `/v1/sessions/{sid}` |
-| Discover current live sessions | GET `/v1/sessions?limit=50&offset=0` |
-| Next-turn selection | PUT `/v1/sessions/{sid}/model`, `{profile}` |
-| Submit once | POST `/v1/sessions/{sid}/turns`, `{text}` |
-| Stop | POST `/v1/sessions/{sid}/stop` |
-| Emergency stop (all sessions) | POST `/v1/lifecycle/stop-all`, `{service_instance_id, reason, confirm: true}` |
-| Events | GET `/v1/sessions/{sid}/events?after_id=N` |
-| Local usage history | GET `/v1/usage/history?days=30&provider=...&model=...&limit=20&offset=0` |
-| Approval | POST `/v1/sessions/{sid}/approvals/{id}`, `{approved: bool}` |
-| Clarification | POST `/v1/sessions/{sid}/questions/{id}`, `{answer: string}` |
-| Collaboration settings | GET/PUT `/v1/settings` |
-| Guarded collaboration limit | GET/PUT `/v1/settings/consultation-limit` |
-| Guarded collaboration context limit | GET/PUT `/v1/settings/context-limit` |
-| Guarded collaboration round limit | GET/PUT `/v1/settings/round-limit` |
-| Guarded collaboration availability | GET/PUT `/v1/settings/collaboration-enabled` |
-| Existing model profile editor | GET `/v1/settings/model-profiles`, PUT `/v1/settings/model-profiles/{name}` |
-| Model profile management | GET `/v1/settings/model-profile-providers`, POST `/v1/settings/model-profiles`, DELETE `/v1/settings/model-profiles/{name}` |
-| Cloud provider change | PUT `/v1/settings/model-profiles/{name}/provider` |
-| Cloud profile pricing | GET/PUT `/v1/settings/model-profiles/{name}/pricing` |
-| Cloud credential reference | GET/PUT `/v1/settings/model-profiles/{name}/credential-reference` |
-| Model request limits | GET/PUT `/v1/settings/model-profiles/{name}/limits` |
-| Runtime setting inventory, read-only | GET `/v1/runtime-settings` |
-| Session job summaries | GET `/v1/sessions/{sid}/jobs?limit=50&after=<cursor>` |
-| Job detail, submission and cancellation | GET/POST `/v1/sessions/{sid}/jobs[/{job_id}[/cancel]]` |
-| Handoff run | POST `/v1/sessions/{sid}/runs`, GET `/v1/sessions/{sid}/runs/{id}` |
-| Handoff output | GET `/v1/sessions/{sid}/runs/{id}/artifact` |
-| Continue a handoff | POST `/v1/sessions/{sid}/runs/{id}/continue`, `{artifact_sha256}` |
-| Cancel a handoff | POST `/v1/sessions/{sid}/runs/{id}/cancel` |
-| Monitoring health/storage | GET `/v1/monitoring` |
-| Monitoring inventory/detail | GET `/v1/monitoring/hosts`, GET `/v1/monitoring/hosts/{id}` |
-| Monitoring metrics/history | GET `/v1/monitoring/hosts/{id}/metrics`, GET `/v1/monitoring/hosts/{id}/history` |
-| Monitoring events | GET `/v1/monitoring/events`, `Last-Event-ID: epoch:sequence` |
-| SSH connection actions | POST `/v1/ssh/connect`, GET `/v1/ssh/aliases`, GET `/v1/ssh/target`, POST `/v1/ssh/inspect`, POST `/v1/ssh/test`, POST/DELETE `/v1/ssh/target`, DELETE `/v1/ssh/target/{host_id}` for an exact monitored SSH device |
-| SSH typed readiness | GET `/v1/ssh/computer` |
-| Explicit temporary Custom SSH execution selection | GET/POST/DELETE `/v1/ssh/execution`; POST requires `{"confirmed":true}`; DELETE accepts `?connection_id=...` to revoke one device |
-| Typed hardware access from Devices | GET/POST `/v1/ssh/hardware` and PATCH/DELETE `/v1/ssh/hardware/{device_id}` |
+From a source checkout with Odessy installed in your development environment, run
+`python scripts/list_desktop_routes.py` at the repository root. It prints methods
+and paths from FastAPI's route registry, including conversation, hardware and
+session-device-job registrations. The fixture starts no server and excludes
+native PTY routes. Registration does not prove availability in your running app.
+
+Session events resume after a numeric `Last-Event-ID` (or `after_id` if no header
+is sent). Monitoring uses `Last-Event-ID: epoch:sequence` instead. Session jobs
+use `limit` and `after` to page through summaries.
 
 Stop returns HTTP 200 with a body that says what was actually established, not merely that the
 request was accepted:
@@ -84,8 +54,9 @@ conflicts and malformed/future files fail visibly and preserve the stored file;
 there is no credential, endpoint, engine or permission storage in that document.
 The production settings and shell use these preferences.
 A new session may name its backend: `POST /v1/sessions` with `{"runtime": "harness"}`.
-The field is optional and applies only to the session being created — omitting it keeps the
-service's resolution (legacy, unless the installation chooses otherwise), and an open
+Pass `{"restore": id}` to reopen a durable session.
+The `runtime` field is optional and applies only at creation. Omit it to use
+the service default (legacy, unless the installation chooses otherwise). An open
 session never changes backend. An unknown name is `400`, a runtime this build cannot inject
 is `501`, and an engine whose own dependencies are missing is `503` carrying that engine's
 reason. Restoring continues the engine the history was written with; naming a different one
@@ -158,13 +129,9 @@ and automatic mutation retries are refused; bounded errors remain visible.
 `SSH_NO_SHELL` with `authenticated=true` is transport authentication to a Git-only
 endpoint, not a monitorable computer. See [SSH setup](../setup/ssh-computers.md).
 
-A `run` session event carries the same snapshot as GET: `steps` are the agents and
-`transfers` the data moving between them. Runs do not survive a service restart.
-The desktop `HandoffRunsApi` validates every snapshot with `parseRunSnapshot` and
-builds its run list from `run` events; there is no run listing route. Starting and
-continuing wait for the session approval broker. Continuing sends only the hash of
-the output on screen; the service rejects any other. The client never sends an
-approval, channel or risk.
+The Handoffs client and `/runs` routes remain for compatibility. A standard
+session reports `handoffs_available: false` and rejects run requests with HTTP 503.
+Seeing a route in the registry or a page in a demo does not enable a runner.
 
 The backend assigns response-channel identity. The client never sends a channel,
 risk, permission, action modification or model-written authorization. Interaction
@@ -347,7 +314,8 @@ breakpoint or undo controls yet.
 `POST /v1/ssh/hardware` takes `{host_id, confirmed: true}` for the current verified
 SSH login. A read-only capability probe runs on the fixed controller path. The
 response and `GET /v1/ssh/hardware` return `{devices: [...]}` with stable `id`,
-`host_id`, `alias`, and a `capabilities` list of supported tool names.
+`host_id`, `alias`, a `capabilities` list of supported tool names, and
+`motion_ready`, true only when the device exposes the required servo operations.
 `PATCH /v1/ssh/hardware/{device_id}` takes `{alias}` and retains the device ID.
 `DELETE` on that path revokes only typed hardware access. Both return the updated
 inventory. No call enables SSH shell access.
@@ -366,7 +334,8 @@ snapshot, including an empty list before connection. Each entry has `target`,
 Absence means the older single-target protocol; clients keep its reconnect flow.
 The legacy `ssh_command_target` and execution-status `execution` fields remain
 for compatibility. Fleet clients use the full `connections` list and `multi_host`
-flag from GET/POST/DELETE `/v1/ssh/execution`.
+flag from GET/POST/DELETE `/v1/ssh/execution`. POST requires `confirmed: true`;
+pass `connection_id` as a DELETE query parameter to revoke one exact grant.
 
 Adding or revoking a grant refreshes the current session. It does not create or
 delete a chat. `ssh.run` accepts `{target, command, timeout?}`; `target` is the exact
@@ -409,7 +378,8 @@ post-dispatch cancellation. A loss of contact reports `unconfirmed`, never an
 invented stop or automatic retry.
 
 The reference contains `artifact_id`, `job_id`, `media_type` and `byte_size`.
-GET the job path plus `/artifacts/{artifact_id}` to retrieve its bounded PNG bytes.
+GET the job path plus `/artifacts/{artifact_id}` to retrieve its bounded PNG bytes
+with `Cache-Control: no-store`.
 The existing bearer middleware and live session ownership apply to every route;
 wrong-session reads/cancels return 404. There is no device submit, approval,
 transport-report or image-upload HTTP endpoint. The routes are absent by default.

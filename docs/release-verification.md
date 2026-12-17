@@ -41,7 +41,7 @@ for exact build inputs; do not run a historical maintainer-specific command blin
 
 The Native setup acceptance workflow uploads a `.provenance.json` beside each
 ZIP. It records the checkout revision, dependency input hashes, ZIP hash and
-payload file hashes. The workflow verifies the ZIP contents before uploading.
+payload file hashes. From the repository root, run `python scripts/verify_setup_provenance.py --help` to check a downloaded pair.
 For the public Windows installer, record the inputs and hashes for the exact
 installer candidate separately.
 

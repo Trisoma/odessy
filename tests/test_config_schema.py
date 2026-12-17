@@ -14,7 +14,10 @@ import pytest
 
 import odessy.cli as cli
 from odessy.config.config_file import default_config_file, read_env_file
+from odessy.config.interaction_timing import INTERACTION_TIMINGS, VOICE_SETTLING
 from odessy.config.schema import KNOWN_NAMES, Report, enforce_config, validate_config
+from odessy.interaction.broker import InteractionBroker
+from odessy.voice.config import VoiceConfig
 
 
 def _settings(**values: str) -> dict[str, str]:
@@ -65,6 +68,33 @@ def test_the_committed_default_config_is_declared_and_well_formed() -> None:
 
     assert report.errors == ()
     assert not [issue for issue in report.issues if issue.setting not in KNOWN_NAMES]
+
+
+@pytest.mark.parametrize("timing", (*INTERACTION_TIMINGS, VOICE_SETTLING), ids=lambda item: item.name)
+def test_timing_bounds_and_defaults_agree_with_runtime(timing, monkeypatch):
+    monkeypatch.delenv(timing.name, raising=False)
+    is_voice = timing == VOICE_SETTLING
+
+    def runtime(value=None):
+        if is_voice:
+            args = {timing.attribute: value} if value is not None else {}
+            return VoiceConfig("whisper-cli", "model", "kokoro", "voices", **args)
+        config = {timing.attribute: value} if value is not None else None
+        return InteractionBroker(None, None, config=config)
+
+    assert getattr(runtime(), timing.attribute) == timing.default
+    for value in (timing.minimum - 1, timing.minimum, timing.minimum + 1,
+                  timing.maximum, timing.maximum + 1):
+        accepted = (timing.minimum < value if timing.exclusive_minimum else timing.minimum <= value)
+        accepted = accepted and value <= timing.maximum
+        errors = _errors(validate_config({timing.name: str(value)}))
+        if accepted:
+            assert timing.name not in errors
+            assert getattr(runtime(value), timing.attribute) == value
+        else:
+            assert timing.name in errors
+            with pytest.raises(ValueError, match=timing.name):
+                runtime(value)
 
 
 # -- shapes -------------------------------------------------------------------

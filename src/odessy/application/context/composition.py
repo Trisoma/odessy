@@ -15,7 +15,7 @@ from .schema import migrate_extensions
 from .service import ContextService
 from ..memory.routes import create_registrar as memory_registrar
 from ..memory.service import MemoryService
-from ..retrieval.local_e5 import LocalE5
+from ..retrieval.local_e5 import MODEL_DIR_ENV, LocalE5
 from ..retrieval.routes import create_registrar as retrieval_registrar
 from ..retrieval.service import RetrievalService
 
@@ -41,7 +41,7 @@ def build_wave2_services(*, store, resolve_conversation_owner, resolve_context_w
     with store.connection() as db:
         migrate_extensions(db)
     memory = MemoryService(store)
-    model_directory = os.environ.get('ODESSY_LOCAL_RETRIEVAL_MODEL_DIR', '').strip()
+    model_directory = os.environ.get(MODEL_DIR_ENV, '').strip()
     embeddings = LocalE5(Path(model_directory)).backend() if model_directory else None
     retrieval = RetrievalService(store, project_workspace=resolve_project_workspace,
                                  read_file=read_context_file,

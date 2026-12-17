@@ -135,8 +135,17 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: pyproject.toml
-      - name: Install ruff
-        run: python -m pip install "ruff>=0.9,<1"
+      - name: Install lint dependencies
+        run: python -m pip install "ruff>=0.9,<1" "markdown-it-py>=3,<5"
+      - name: Check contribution branch name
+        if: github.event_name == 'pull_request'
+        run: python scripts/check_branch_name.py --pull-request
+      - name: Check Dart dependency boundaries
+        run: python scripts/check_dart_boundaries.py
+      - name: Verify agent references
+        run: |
+          python scripts/check_agent_references.py
+          python tests/test_agent_references.py
       - name: Compile every source and test file
         run: python -m compileall -q src tests
       # E9, F63 and F7 are syntax and AST violations: a file that cannot be parsed

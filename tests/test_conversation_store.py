@@ -1,5 +1,9 @@
 """Durable conversation store: restart, paging, search, deletion, corruption."""
+from contextlib import closing
+from pathlib import Path
+import re
 import sqlite3
+import sys
 import uuid
 
 import pytest
@@ -217,6 +221,44 @@ def test_future_schema_is_rejected_without_reset(tmp_path):
         ConversationStore(tmp_path / 'conversations.sqlite3')
     with sqlite3.connect(tmp_path / 'conversations.sqlite3') as db:
         assert db.execute('PRAGMA user_version').fetchone()[0] == 99
+
+
+def test_failed_initialization_rolls_back_ddl_and_preserves_existing_data(tmp_path):
+    path = tmp_path / 'conversations.sqlite3'
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute('CREATE TABLE conversations (legacy_text TEXT)')
+        db.execute('INSERT INTO conversations VALUES (?)', ('existing user data',))
+        original_schema = db.execute('SELECT name, sql FROM sqlite_schema ORDER BY name').fetchall()
+
+    with pytest.raises(StorageError):
+        ConversationStore(path)
+
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 0
+        assert db.execute('SELECT name, sql FROM sqlite_schema ORDER BY name').fetchall() == original_schema
+        assert db.execute('SELECT legacy_text FROM conversations').fetchall() == [('existing user data',)]
+
+
+def test_documented_database_inspection_accepts_only_existing_paths(tmp_path, monkeypatch, capsys):
+    path = tmp_path / 'profile #1' / 'conversations.sqlite3'
+    with ConversationStore(path) as store:
+        _, row = seed(store)
+        store.append(row['id'], event_id='user-event', kind='user', payload={'text': 'fixture private chat'})
+    guide = Path(__file__).resolve().parents[1] / 'docs/database/README.md'
+    example, = re.findall(r'^```python\n(.*?)^```[ \t]*$', guide.read_text(encoding='utf-8'), re.M | re.S)
+    program = compile(example, str(guide), 'exec')
+    monkeypatch.setattr(sys, 'argv', ['inspect_history.py', str(path)])
+    before = path.read_bytes()
+    exec(program, {})
+    printed = capsys.readouterr().out
+    assert 'conversation_events' in printed and 'fixture private chat' not in printed
+    assert path.read_bytes() == before
+
+    missing = path.with_name('missing.sqlite3')
+    monkeypatch.setattr(sys, 'argv', ['inspect_history.py', str(missing)])
+    with pytest.raises(FileNotFoundError):
+        exec(program, {})
+    assert not missing.exists()
 
 
 def test_disk_failure_is_not_acknowledged(tmp_path):

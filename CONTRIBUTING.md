@@ -29,41 +29,29 @@ Small docs, test, CI and behavior-preserving refactor PRs are welcome. Explain w
 
 ## Path to area ownership
 
-Comment on the issue with your reproduction and scope. Start with one change and its check. After a few reviewed contributions, you can propose looking after an area’s docs, tests and bug triage. Agree on the scope and your availability with the maintainer. Repository access and maintainer roles require a separate decision.
+Start with one issue, one change and its test. After a few reviewed contributions,
+agree on an area's maintenance scope with a maintainer. Repository access is a
+separate decision.
 
-Get maintainer review for policy and dispatch, credentials, host identity and pairing, installation ownership, and restore safety. The desktop and Dart client have local review rules for controllers and shared contracts. [Architecture](docs/ARCHITECTURE.md) · [Desktop instructions](apps/desktop/AGENTS.md) · [Dart client instructions](packages/odessy_client/AGENTS.md)
+Get maintainer review for policy and dispatch, credentials, peer identity and
+pairing, installation ownership, and restore safety. Follow the scoped
+[desktop](apps/desktop/AGENTS.md) and [Dart client](packages/odessy_client/AGENTS.md) rules.
 
 ## Before opening an issue
 
-Search existing issues and pull requests, including closed and merged ones, to
-avoid duplicate work. Check the relevant source and [known limitations](LIMITATION.md)
-for existing behavior and constraints. If a PR already addresses the problem,
-consider helping review or improve it.
-
-Keep each issue focused on one problem. For a bug report, include:
-
-- The version or commit, operating system, architecture, and model backend.
-- Steps to reproduce the problem, including the commands you ran.
-- Expected and actual behavior, with redacted diagnostics where useful.
-
-For a feature proposal, describe the use case, the desired behavior, and any
-alternatives you considered. For larger work, comment on the issue before starting
-so contributors can avoid overlapping efforts.
+Search open and closed issues and PRs, and read the [known limits](LIMITATION.md).
+Report one problem with the version or commit, OS, architecture, model backend,
+reproduction commands, expected and actual behavior, and redacted diagnostics.
+For larger proposals, discuss the use case and alternatives before starting.
 
 ## Prepare a pull request
 
-Target `develop` and keep the change small enough to review. Separate unrelated
-fixes, formatting changes, and dependency updates.
+Target `develop` and use the [branch naming rule](AGENTS.md#branch-naming). Keep
+unrelated fixes, formatting, and dependency changes separate.
 
-Before requesting review:
-
-- Explain the problem and how the change addresses it. Link related issues.
-- Add or update tests for behavior changes. Never remove tests or weaken security
-  assertions just to make checks pass. Use [LIMITATION.md](LIMITATION.md) to help
-  determine whether the implementation or a test expectation needs correcting.
-- Update documentation when setup, configuration, or user-visible behavior changes.
-- List the exact checks you ran and their results, including failures, skipped
-  checks, and any validation you could not perform.
+- Explain the change and link the issue.
+- Test changed behavior without weakening security assertions. Update affected setup or user docs.
+- List the checks that ran, their results, and any failures, skips or unverified behavior.
 - Remove secrets and private data from code, fixtures, logs, and screenshots.
 
 ## Changelog

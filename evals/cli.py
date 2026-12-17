@@ -10,6 +10,7 @@ import os
 import platform
 import subprocess
 import sys
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -92,6 +93,7 @@ def main(argv: list[str] | None = None) -> int:
 
     listing = commands.add_parser("list", help="List the cases.")
     listing.add_argument("--smoke", action="store_true", help="List only the ids in evals/smoke.txt.")
+    listing.add_argument("--summary", action="store_true", help="Show case counts by category instead of prompts.")
 
     summarize = commands.add_parser("summarize", help="Regenerate summary.md/json for a run directory.")
     summarize.add_argument("run_dir", type=Path)
@@ -141,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "gate":
         return _gate(args)
     if args.command == "list":
-        return _list(smoke=args.smoke)
+        return _list(smoke=args.smoke, summary=args.summary)
     if args.command == "summarize":
         from evals.report import write_summary
 
@@ -153,13 +155,18 @@ def main(argv: list[str] | None = None) -> int:
     return asyncio.run(_run(args))
 
 
-def _list(smoke: bool = False) -> int:
+def _list(*, smoke: bool = False, summary: bool = False) -> int:
     cases = load_cases()
     if smoke:
         cases = _select(cases, None, load_smoke_ids())
-    width = max((len(case.id) for case in cases), default=36)
-    for case in cases:
-        print(f"{case.category:14s} {case.id:{width}s}  {case.prompt}")
+    if summary:
+        counts = Counter(case.category for case in cases)
+        for category in sorted(counts):
+            print(f"{category}: {counts[category]}")
+    else:
+        width = max((len(case.id) for case in cases), default=36)
+        for case in cases:
+            print(f"{case.category:14s} {case.id:{width}s}  {case.prompt}")
     print(f"{len(cases)} cases")
     return 0
 

@@ -1,10 +1,9 @@
-# Monitoring contract revision monitoring-v1
+# Monitoring contract
 
-JSON Schema2020-12. Bootstrap/private worker and public routes follow the outer
-multihost-monitoring-codex-plan.md section2. Units: bytes, bytes/second, ms, Celsius, watts.
-Unsupported values are null with quality, not zero. Max worker line256KiB, runtime64KiB,
-public JSON2MiB. Heartbeat5s, basic10s, GPU15s, capacity60s. Inventory1s/trust lease3s.
+Start with `openapi.yaml` for the public route inventory and the JSON schemas in
+this directory for worker, runtime, and observation messages. Limits and sampling
+intervals are defined in `services/monitoring/internal/protocol/types.go`.
 
-Private worker ops: inventory, heartbeat, sample, cancel. No arbitrary commands.
-Public events use epoch:sequence IDs and Last-Event-ID; expired cursor requires resync.
-Trust, connectivity, service health and collector quality are independent.
+Unsupported readings are null with a quality indicator, not zero. Trust,
+connectivity, service health, and collector quality can change independently.
+See `docs/monitoring/api.md` for client recovery and presentation guidance.

@@ -1,5 +1,7 @@
 # Odessy review rules
 
+If creating a branch, follow the [repository branch naming rule](../AGENTS.md#branch-naming).
+
 Report actionable defects introduced by the change, with a concrete trigger and
 impact. Avoid speculative findings, style-only comments, and claims that a check
 or test ran when it did not. Review against the current code and the documented
@@ -18,8 +20,8 @@ limitations; do not treat a documented limitation alone as a newly introduced bu
 
 ## Desktop and client behavior
 
-- Desktop presentation must use existing controllers and must not introduce
-  direct network clients, provider SDKs, command execution, or trust-file edits.
+- Flag new transport or trust access through existing allowed imports; CI already
+  checks the listed Dart dependency boundaries.
 - Preserve unsaved drafts, pending approvals, session identity, and existing
   navigation and shutdown guards. Selecting a device must not change the
   conversation's execution target or grant access.

@@ -1,4 +1,6 @@
 import asyncio
+import json
+from pathlib import Path
 import httpx
 from odessy.application.api import create_app
 
@@ -26,6 +28,29 @@ def test_monitoring_auth_disabled_state_and_no_arbitrary_proxy():
                     assert (await client.get('/v1/monitoring?url=http://evil', headers=headers)).status_code == 400
                     stream = await client.get('/v1/monitoring/events', headers=headers)
                     assert 'monitor.health' in stream.text
+    asyncio.run(run())
+
+
+def test_openapi_monitoring_routes_match_application():
+    root = Path(__file__).resolve().parents[1]
+    contract = json.loads((root / 'contracts' / 'monitoring' / 'openapi.yaml').read_text(encoding='utf-8'))
+    verbs = {'get', 'post', 'put', 'delete', 'patch', 'options', 'head', 'trace'}
+    documented = {(path, verb.upper()) for path, operations in contract['paths'].items()
+                  for verb in operations.keys() & verbs}
+    app = create_app(lambda: None, token='fixture-token', monitoring=Monitor())
+    registered = {(route.path.replace('{host_id}', '{id}'), verb) for route in app.routes
+                  if route.path == '/v1/monitoring' or route.path.startswith('/v1/monitoring/')
+                  for verb in route.methods}
+    assert documented == registered
+    assert {verb for _, verb in registered} == {'GET'}
+    assert contract['security'] == [{'bearerAuth': []}]
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+            for path, _ in documented:
+                response = await client.get(path.replace('{id}', 'host_fixture'))
+                assert response.status_code == 401, path
+
     asyncio.run(run())
 
 

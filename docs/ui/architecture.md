@@ -1,37 +1,5 @@
 # Desktop foundation boundaries
 
-The local OpenClaw checkout separates apps, packages, extensions, security and
-tests. DeepSeek Harness separates desktop, desktop-host and web apps from reusable
-client/API packages. Odessy adopts the useful separation of responsibilities,
-without copying their runtime or adding directories merely to resemble them.
+Widgets call controllers, which use the typed Dart client to talk to the authenticated Python API. Python owns policy and agent execution, Rust owns host identity and paired transport, and the Node host runs MCP tools. When a screen lacks an operation, request a typed API instead of calling a provider, editing host state or inventing success in the UI.
 
-```text
-apps/desktop/                    Flutter app and native platform runners
-  lib/app/                      composition, connection, session lifecycle
-  lib/features/<feature>/
-    controllers/                protected state and validated commands
-    presentation/               feature views
-  lib/widgets/                  reusable presentation primitives
-  test/                         controller, widget, visual and architecture checks
-packages/odessy_client/          pure Dart HTTP/SSE contracts and credentials seam
-docs/ui/                        contracts, settings inventory, design and handoff
-scripts/                           contract checks and opt-in real API fixtures
-src/odessy/application/          existing Python authority and session API
-native/odessy-link/              existing Rust host security subsystem
-tools/                          existing Node MCP execution host
-```
-
-Widgets → controllers → typed client → authenticated Python API. Host management
-will have its own narrow typed interface; it is not arbitrary remote execution.
-No provider credentials, policy engine, model loop or trust registry moves to Dart.
-
-## Review enforcement
-
-Architecture tests and CI are local/repository checks, not an authorization system.
-The owner must configure GitHub branch protection to require the desktop check and
-review before merging contributor PRs. Protected paths are listed in AGENTS.md;
-no fictional CODEOWNERS username or enforced branch rule is claimed.
-
-New contributor branches start from current reviewed `develop`; target `develop` through a focused pull request. Historical preview-branch instructions no longer apply. Submit small
-feature PRs with tests and screenshots. A missing API is a contract request, not
-permission to edit host files, call providers, or invent successful live responses.
+Run `python scripts/check_dart_boundaries.py` from the repository root to check Dart feature and client imports. The [desktop CI workflow](../../.github/workflows/desktop-preview.yml) runs the full client and Flutter checks. Neither check authorizes changes to the [protected foundation](../../apps/desktop/AGENTS.md).

@@ -1,5 +1,7 @@
 """Preview composition, offline fallback, and inference-time drift."""
 import asyncio
+import re
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -7,21 +9,38 @@ from fastapi.testclient import TestClient
 
 from odessy.application.context.composition import build_wave2_services
 from odessy.application.retrieval.embeddings import EmbeddingBackend
-from odessy.application.retrieval.local_e5 import FILES
+from odessy.application.retrieval.local_e5 import FILES, MODEL_DIR_ENV, REPOSITORY, REVISION
 
 from test_retrieval_hybrid import BACKEND, vector_rows
 from test_retrieval_service import ingest, setup
 
 
+def test_documented_preview_downloads_match_pinned_assets():
+    guide = Path(__file__).resolve().parents[1] / 'docs/ui/context-memory-retrieval.md'
+    text = guide.read_text(encoding='utf-8')
+    blocks = re.findall(r'^```powershell\n(.*?)^```[ \t]*$', text, re.M | re.S)
+    setup, = [block for block in blocks if '.[test,ui,local-retrieval]' in block]
+    lines = setup.splitlines()
+    assert f"$revision = '{REVISION}'" in lines
+    assert f'$base = "https://huggingface.co/{REPOSITORY}/resolve/$revision"' in lines
+    download = re.compile(r'Invoke-WebRequest "\$base/(?P<remote>[^"]+)" '
+                          r'-OutFile "\$modelDir/(?P<local>[^"]+)" -ErrorAction Stop')
+    requests = [download.fullmatch(line) for line in lines if line.startswith('Invoke-WebRequest ')]
+    assert all(requests)
+    assert sorted(item['local'] for item in requests) == sorted(FILES)
+    assert all(item['remote'].split('/')[-1] == item['local'] for item in requests)
+    assert f'$env:{MODEL_DIR_ENV} = $modelDir.FullName' in lines
+    assert f'Remove-Item Env:{MODEL_DIR_ENV} -ErrorAction SilentlyContinue' in text
+
+
 @pytest.mark.parametrize('status', ('keyword', 'model_missing', 'model_failed'))
 def test_desktop_composition_keeps_keyword_search(tmp_path, monkeypatch, status):
-    name = 'ODESSY_LOCAL_RETRIEVAL_MODEL_DIR'
     if status == 'keyword':
-        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(MODEL_DIR_ENV, raising=False)
     else:
         model = tmp_path / 'model'
         model.mkdir()
-        monkeypatch.setenv(name, str(model))
+        monkeypatch.setenv(MODEL_DIR_ENV, str(model))
         if status == 'model_failed':
             for asset in FILES:
                 (model / asset).write_bytes(b'corrupt')

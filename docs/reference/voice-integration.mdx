@@ -72,19 +72,10 @@ audio cannot supply a response. Capture opens after settling and the cue. A fres
 wake supersedes the pending interaction and starts replacement capture. Stop,
 cancel and shutdown invalidate outstanding replies; completed tools remain done.
 
-Defaults are three clarification requests per turn, two STT reprompts, a 30-second
-response window, and 120 seconds for keyboard/UI-only approval. Reprompts do not
-extend expiry or consume clarification requests. A missing answer ends the turn
-explicitly. Human waiting is excluded from the optional generation deadline;
-independent operation timeouts keep their original bounds.
-
-| Environment setting | Default | Accepted values |
-| --- | --- | --- |
-| `ODESSY_INTERACTION_MAX_QUESTIONS` | 3 | integer 1–20 |
-| `ODESSY_INTERACTION_RESPONSE_TIMEOUT` | 30 seconds | greater than 0, at most 300 |
-| `ODESSY_INTERACTION_STRONG_RESPONSE_TIMEOUT` | 120 seconds | greater than 0, at most 600 |
-| `ODESSY_INTERACTION_PROMPT_TIMEOUT` | 30 seconds | greater than 0, at most 120 |
-| `ODESSY_VOICE_SETTLING_MS` | 300 ms | integer 0–10000 |
+See [interaction timing and limits](../runtime-environment.md#interaction-and-files)
+for the configuration values. STT reprompts do not extend the response window or
+use up clarification requests. A missing answer ends the turn explicitly. Waiting
+for a person does not use the generation deadline or extend operation timeouts.
 
 The initial prompt timeout bounds cue preparation; the response window starts
 once capture is ready. Text CLI uses cancellation-safe terminal input and one-use confirmations through the shared controller. Redirected

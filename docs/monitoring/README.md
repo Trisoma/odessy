@@ -33,16 +33,10 @@ token delivered through a private parent pipe; never configure that token in UI.
 
 ## What is implemented
 
-- Rust telemetry-only grants, additive registry migration, negotiated mTLS channel,
-  exact certificate matching, request/reply authority checks and worker protocol.
-- CPU warmup, RAM/swap, disk capacity, per-interface network counters/rates.
-  Unavailable disk I/O and unsupported sensors are explicitly unsupported.
-- Optional fixed-path vendor helpers: set `ODESSY_TELEMETRY_GPU=on` on the
-  collecting host to allow `/usr/bin/tegrastats` or the documented NVIDIA utility.
-  No download, elevation or inference. Shared RAM/power domains remain labeled.
-- Python supervision, nonblocking allowlisted local runtime telemetry, public
-  authenticated REST/SSE and pure Dart monitoring transport/models.
-- Go fleet state, SQLite aggregate history, bounded replay and internal API.
+The [API and client notes](api.md) describe read-only metrics, history and events.
+Set `ODESSY_TELEMETRY_GPU=on` on the collecting host to enable supported fixed-path
+GPU helpers. This does not download software, elevate privileges or run inference.
+Unavailable sensors remain unsupported rather than reporting zero.
 
 ## Remaining acceptance gaps
 
@@ -61,8 +55,6 @@ complete redistribution inventory and clean-machine portable/visual acceptance
 remain outstanding. Optional Go component inclusion and the Windows Flutter build
 are verified; they do not establish final packaged acceptance. No per-host daemon
 is introduced.
-
-See [API and UI handoff](api.md) and [monitoring scope](README.md).
 
 ## Desktop panel
 

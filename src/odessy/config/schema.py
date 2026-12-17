@@ -40,6 +40,8 @@ from urllib.parse import urlparse
 
 from odessy.authority.redaction import redact_text
 from odessy.config.deployment import DEPLOYMENTS
+from odessy.config.interaction_timing import INTERACTION_TIMINGS, VOICE_SETTLING, TimingSetting
+from odessy.models import AUTO_CAPABLE_BACKENDS, AUTO_CLOUD_FALLBACK_FLAGS
 
 Level = Literal["error", "warning"]
 
@@ -142,6 +144,12 @@ def _s(name: str, kind: Kind, summary: str, **options: object) -> Setting:
     return Setting(name=name, kind=kind, summary=summary, **options)  # type: ignore[arg-type]
 
 
+def _timing(setting: TimingSetting) -> Setting:
+    return _s(setting.name, setting.kind, setting.summary,
+              minimum=setting.minimum, maximum=setting.maximum,
+              exclusive_minimum=setting.exclusive_minimum)
+
+
 def _wake_model_default(environ: Mapping[str, str]) -> str:
     """What ``voice --listen`` loads when ``ODESSY_WAKE_MODEL`` is unset.
 
@@ -200,10 +208,9 @@ SETTINGS: tuple[Setting, ...] = (
     # -- automatic model selection -----------------------------------------
     _s("ODESSY_AUTO_FAST_MODEL", "model", "the model used for fast text-only requests"),
     _s("ODESSY_AUTO_CAPABLE_BACKEND", "enum", "the backend used for capable requests",
-       choices=("lfm", "ollama", "llama_cpp")),
+       choices=AUTO_CAPABLE_BACKENDS),
     _s("ODESSY_AUTO_CAPABLE_MODEL", "model", "the model used for capable requests"),
-    _s("ODESSY_AUTO_CLOUD_FALLBACK", "flag", "on or off", choices=("on", "off"),
-       allow_empty=True),
+    _s("ODESSY_AUTO_CLOUD_FALLBACK", "enum", "allow cloud fallback", choices=AUTO_CLOUD_FALLBACK_FLAGS),
     _s("ODESSY_AUTO_CLOUD_BACKEND", "cloud_backend",
        "the cloud backend auto routing may fall back to", allow_empty=True),
     # -- cloud model --------------------------------------------------------
@@ -253,15 +260,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("ODESSY_CLOUD_BUDGET_COST", "float", "the per-run cost ceiling",
        minimum=0, allow_empty=True),
     # -- human interaction --------------------------------------------------
-    _s("ODESSY_INTERACTION_MAX_QUESTIONS", "int",
-       "questions allowed per turn", minimum=1, maximum=20),
-    _s("ODESSY_INTERACTION_RESPONSE_TIMEOUT", "float",
-       "seconds to wait for an answer", minimum=0, maximum=300, exclusive_minimum=True),
-    _s("ODESSY_INTERACTION_STRONG_RESPONSE_TIMEOUT", "float",
-       "seconds to wait for an approval", minimum=0, maximum=600, exclusive_minimum=True),
-    _s("ODESSY_INTERACTION_PROMPT_TIMEOUT", "float",
-       "seconds a question may stay unanswered", minimum=0, maximum=120,
-       exclusive_minimum=True),
+    *(_timing(item) for item in INTERACTION_TIMINGS),
     # -- files and logs -----------------------------------------------------
     _s("ODESSY_CONFIG_FILE", "file", "the one config file to load", allow_empty=True),
     _s("ODESSY_SERVERS_FILE", "file", "the third-party MCP servers file",
@@ -303,8 +302,7 @@ SETTINGS: tuple[Setting, ...] = (
     _s("ODESSY_VOICE_SECONDS", "int", "seconds recorded per bounded turn", minimum=1),
     _s("ODESSY_VOICE_BLANK_RETRIES", "int",
        "extra recordings after an unusable transcript", minimum=0),
-    _s("ODESSY_VOICE_SETTLING_MS", "int",
-       "milliseconds of silence that end an utterance", minimum=0, maximum=10000),
+    _timing(VOICE_SETTLING),
     _s("ODESSY_VOICE_FOLLOWUP_SECONDS", "int",
        "seconds a follow-up window stays open", minimum=1),
     _s("ODESSY_VOICE_MAX_UTTERANCE_SECONDS", "int",

@@ -111,23 +111,8 @@ and [the current support matrix](current-status.md).
 
 ## Python source organization
 
-`src/odessy` is the installable Python package. Keep code within its owning domain.
-
-| Directory | Responsibility |
-| --- | --- |
-| `application/` | API routes, session lifecycle and durable application services |
-| `runtime/` | Agent loop, scheduling, hooks and bounded conversation history |
-| `runtime_backends/` | Runtime engine contracts and Custom/Harness adapters |
-| `models/` | Model adapters, local construction, routing and usage |
-| `authority/` | Policy, approvals, redaction and audit boundaries |
-| `execution/` | Host isolation, resource limits and execution providers |
-| `tools/` | MCP clients, servers and guarded tool transport |
-| `voice/` | Audio capture, playback, speech providers and voice interaction |
-| `collaboration/` | Participants, jobs and handoffs |
-| `config/` | Configuration loading, validation and diagnostics |
-| `setup/` | Installation, maintenance and component configuration |
-| `monitoring/`, `ssh/`, `devices/` | Host monitoring, SSH identity and device declarations |
-
-Routes compose existing service owners. Model adapters produce proposals through
-shared runtime types. Authority and execution enforce grants at dispatch. Keep
-channel-independent conversation logic in `runtime/` and audio logic in `voice/`.
+Use [the repository map](repository-reference.md#layout) for package owners and
+[the package-layout tests](../tests/test_package_layout.py) for canonical domain
+imports. Routes compose existing services. Model adapters propose actions through
+shared types; authority and execution enforce grants at dispatch. Keep
+channel-independent conversation logic in `runtime/` and audio in `voice/`.
