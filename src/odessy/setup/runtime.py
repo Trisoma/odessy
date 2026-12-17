@@ -1,7 +1,6 @@
 """Explicit portable CPython inventory; external site-packages never bundled."""
 from __future__ import annotations
 import hashlib
-import json
 from pathlib import Path
 import shutil
 

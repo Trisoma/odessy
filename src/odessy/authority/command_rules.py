@@ -19,7 +19,6 @@ that the question put to a person is the right one.
 
 from __future__ import annotations
 
-import fnmatch
 import re
 from dataclasses import dataclass
 from typing import Literal
