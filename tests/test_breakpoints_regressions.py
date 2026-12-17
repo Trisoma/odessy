@@ -12,7 +12,7 @@ from odessy.application.breakpoints.service import (
     BreakpointService,
     Unsupported,
 )
-from odessy.application.conversations.store import ConversationStore
+from odessy.application.conversations.store import Conflict, ConversationStore
 
 CID = 'a' * 32
 
@@ -115,3 +115,32 @@ def test_breakpoint_hook_tolerates_malformed_context_iterables(tmp_path):
     assert res['completed']['ok_tool_calls'] == []
     assert res['completed']['files_changed'] == []
     assert res['pending']['in_flight_tool_calls'] == []
+
+def _undo_later_task(store, service):
+    first = service.record(CID, kind='task-start', session_id='sess-1')
+    second = service.record(CID, kind='task-start', session_id='sess-1')
+    service.undo(CID, second['id'], expected_revision=store.get(CID)['revision'])
+    undo_event = next(event for event in store.raw_events(CID) if event['kind'] == 'undo')
+    assert (undo_event['payload']['invalidates_from_sequence'],
+            undo_event['payload']['invalidates_through_sequence']) == (2, 2)
+    return first, undo_event
+
+
+@pytest.mark.parametrize('endpoint', ['invalidates_from_sequence', 'invalidates_through_sequence'])
+@pytest.mark.parametrize('bad_bound', [True, False, '2', None, 2.0, [], {}])
+def test_malformed_undo_range_cannot_hide_a_later_task(tmp_path, endpoint, bad_bound):
+    store, service = _make_store_and_service(tmp_path)
+    first, undo_event = _undo_later_task(store, service)
+    payload = {**undo_event['payload'], endpoint: bad_bound}
+    with closing(sqlite3.connect(store.path)) as db, db:
+        db.execute('UPDATE conversation_events SET payload_json = ? WHERE conversation_id = ? AND event_id = ?',
+                   (json.dumps(payload), CID, undo_event['event_id']))
+    with pytest.raises(Conflict, match='Only the latest task'):
+        service.undo(CID, first['id'], expected_revision=store.get(CID)['revision'])
+
+
+def test_valid_undo_range_allows_previous_task(tmp_path):
+    store, service = _make_store_and_service(tmp_path)
+    first, _ = _undo_later_task(store, service)
+    result = service.undo(CID, first['id'], expected_revision=store.get(CID)['revision'])
+    assert result['undo_of'] == first['id']

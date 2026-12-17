@@ -33,7 +33,7 @@ and release baseline. This page summarizes constraints that affect adoption.
 - **Hardware and voice:** no general minimum hardware specification or universal
   audio/provider compatibility is established. Models/assets are optional and
   subject to their own licenses. macOS and general MCU control are unqualified.
-- **Coordination:** existing Jobs/Handoffs remain reachable, but supported behavior
+- **Coordination:** existing Jobs remain reachable, but supported behavior
   depends on the engine; deferred Harness delegation parity is not implemented
   merely because consultation or a page works.
 

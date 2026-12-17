@@ -1,6 +1,13 @@
 from __future__ import annotations
 
-from odessy.runtime.types import FinalResponse, ModelAction, ToolObservation, ToolRequest
+from typing import Any
+
+from odessy.runtime.types import (
+    FinalResponse,
+    ModelAction,
+    ToolObservation,
+    ToolRequest,
+)
 
 
 class FakeModel:

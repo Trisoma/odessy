@@ -1,6 +1,6 @@
 ## Desktop change
 
-Target `feat/flutter-desktop-preview` while the v0.5.0 UI is isolated.
+Target `develop` and follow the [desktop contribution rules](../../apps/desktop/AGENTS.md).
 
 - Problem and resulting user behavior:
 - Screens/controllers/contracts touched:

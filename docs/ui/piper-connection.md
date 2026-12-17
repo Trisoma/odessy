@@ -26,29 +26,12 @@ the saved selection through the existing configuration-refresh owner. Active
 recording, playback and wake listening retain their protection; stop them before
 a deferred change applies. STT and wake settings are separate and are retained.
 
-The common TTS interface remains `synthesize(text, output_path)` with provider
-cancellation/close hooks. This connector starts the selected external program
-with a fixed argument list, sends plain text on stdin, validates its WAV, and
-publishes output only on success. Stop/timeout terminates its owned process tree;
-failed, cancelled or malformed output cannot replace an existing output file.
-The connector never imports Piper into the Odessy process, downloads packages,
-or substitutes fixtures. Custom `package.module:factory` providers and existing
-Kokoro configurations remain supported.
+The connector starts the selected program per synthesis, sends it text on stdin,
+and publishes only a valid WAV. It does not install engines or models. See the
+[provider contract](../reference/speech-providers.md) for extension and cancellation
+behavior. The evaluated laptop took about two seconds per repeat and about 14
+seconds on initial startup. These figures include external process startup and
+apply to that CPU evaluation. See the [voice performance record](voice-performance.md).
 
-This initial external CLI connector starts an engine per synthesis request;
-it does not claim warm-session latency or word-level streaming. The selected
-Piper CLI controls inference providers and thread settings; this CPU-tested
-connection does not claim GPU qualification. A local repeat through the connector
-took about 2 seconds including process startup on the evaluated laptop; initial
-startup was about 14 seconds. These differ from warm in-memory benchmark timings.
-
-The engine and voice remain optional resources. The setup executable contains
-their pinned download manifest; after consent it fetches the wheel and model
-directly from upstream, rather than embedding them in the installer payload.
-The earlier local evaluation
-uses a persistent `<Voice>/piper/runtime` and `<Voice>/piper/models` directory,
-outside versioned app files. See the [license review](../../benchmark/tts/license-review.md)
-before distributing an engine, model or combined installer; process separation
-alone does not settle GPL or model redistribution obligations. Downloaded models
-and metadata live in the persistent Voice directory; automatic setup uses the
-active Odessy Python environment for the engine.
+Check redistribution rights for the engine, model and combined installer before
+shipping. See the [license review](../../benchmark/tts/license-review.md).

@@ -39,9 +39,6 @@ MAX_QUERY = 512
 MAX_SNIPPET = 400
 KINDS = ('user', 'assistant_delta', 'assistant', 'tool_call', 'tool_result',
          'activity', 'attachment', 'interrupted', 'breakpoint', 'undo')
-#: Kinds that are execution metadata, not transcript messages. They are stored in
-#: the same append-only stream but never surface as messages, search hits or exports.
-NON_MESSAGE_KINDS = frozenset({'assistant_delta', 'breakpoint', 'undo'})
 # SQL fragments for message-facing reads; kinds are fixed literals, never user input.
 _MESSAGE_ONLY = "kind NOT IN ('assistant_delta','breakpoint','undo')"
 _MESSAGE_ONLY_E = "e.kind NOT IN ('assistant_delta','breakpoint','undo')"
@@ -283,40 +280,42 @@ class ConversationStore:
                     raise SchemaTooNew(
                         f'Conversation database schema {version} is newer than supported {SCHEMA_VERSION}')
                 if version == 0:
-                    db.executescript('''
-                        CREATE TABLE IF NOT EXISTS projects (
-                            id TEXT PRIMARY KEY,
-                            label TEXT NOT NULL,
-                            created_at TEXT NOT NULL);
-                        CREATE TABLE IF NOT EXISTS conversations (
-                            id TEXT PRIMARY KEY,
-                            project_id TEXT NOT NULL REFERENCES projects(id),
-                            engine TEXT NOT NULL,
-                            profile TEXT NOT NULL,
-                            title TEXT NOT NULL,
-                            pinned INTEGER NOT NULL DEFAULT 0,
-                            archived INTEGER NOT NULL DEFAULT 0,
-                            revision INTEGER NOT NULL DEFAULT 0,
-                            created_at TEXT NOT NULL,
-                            updated_at TEXT NOT NULL);
-                        CREATE INDEX IF NOT EXISTS conversations_list
-                            ON conversations(project_id, archived, pinned, updated_at, id);
-                        CREATE TABLE IF NOT EXISTS conversation_events (
-                            conversation_id TEXT NOT NULL
-                                REFERENCES conversations(id) ON DELETE CASCADE,
-                            sequence INTEGER NOT NULL,
-                            event_id TEXT NOT NULL,
-                            kind TEXT NOT NULL,
-                            payload_json TEXT NOT NULL,
-                            created_at TEXT NOT NULL,
-                            PRIMARY KEY (conversation_id, sequence),
-                            UNIQUE (conversation_id, event_id));
-                        CREATE INDEX IF NOT EXISTS conversation_events_page
-                            ON conversation_events(conversation_id, kind, sequence);
-                        CREATE TABLE IF NOT EXISTS schema_extensions (
-                            name TEXT PRIMARY KEY,
-                            version INTEGER NOT NULL);
-                    ''')
+                    # executescript() would commit the transaction before the DDL.
+                    for statement in (
+                        '''CREATE TABLE IF NOT EXISTS projects (
+                        id TEXT PRIMARY KEY,
+                        label TEXT NOT NULL,
+                        created_at TEXT NOT NULL)''',
+                        '''CREATE TABLE IF NOT EXISTS conversations (
+                        id TEXT PRIMARY KEY,
+                        project_id TEXT NOT NULL REFERENCES projects(id),
+                        engine TEXT NOT NULL,
+                        profile TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        pinned INTEGER NOT NULL DEFAULT 0,
+                        archived INTEGER NOT NULL DEFAULT 0,
+                        revision INTEGER NOT NULL DEFAULT 0,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL)''',
+                        '''CREATE INDEX IF NOT EXISTS conversations_list
+                        ON conversations(project_id, archived, pinned, updated_at, id)''',
+                        '''CREATE TABLE IF NOT EXISTS conversation_events (
+                        conversation_id TEXT NOT NULL
+                            REFERENCES conversations(id) ON DELETE CASCADE,
+                        sequence INTEGER NOT NULL,
+                        event_id TEXT NOT NULL,
+                        kind TEXT NOT NULL,
+                        payload_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        PRIMARY KEY (conversation_id, sequence),
+                        UNIQUE (conversation_id, event_id))''',
+                        '''CREATE INDEX IF NOT EXISTS conversation_events_page
+                        ON conversation_events(conversation_id, kind, sequence)''',
+                        '''CREATE TABLE IF NOT EXISTS schema_extensions (
+                        name TEXT PRIMARY KEY,
+                        version INTEGER NOT NULL)''',
+                    ):
+                        db.execute(statement)
                 db.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
                 db.commit()
             except sqlite3.DatabaseError as exc:
@@ -457,13 +456,25 @@ class ConversationStore:
             args.append(project_id)
         if cursor is not None:
             position = _decode_cursor(cursor)
-            if {key: position.get(key) for key in scope} != scope:
+            if (not isinstance(position.get('archived'), bool)
+                    or {key: position.get(key) for key in scope} != scope):
                 raise Conflict('Cursor does not belong to this query')
+            cursor_pinned = position.get('pinned')
+            cursor_updated_at = position.get('updated_at')
+            cursor_id = position.get('id')
+            if (isinstance(cursor_pinned, bool)
+                    or not isinstance(cursor_pinned, int)
+                    or cursor_pinned not in (0, 1)
+                    or not isinstance(cursor_updated_at, str)
+                    or not cursor_updated_at
+                    or not isinstance(cursor_id, str)
+                    or not _ID.match(cursor_id)):
+                raise Invalid('Invalid cursor')
             conditions.append('(pinned < ? OR (pinned = ? AND (updated_at < ? '
                               'OR (updated_at = ? AND id < ?))))')
-            args.extend((position.get('pinned'), position.get('pinned'),
-                         position.get('updated_at'), position.get('updated_at'),
-                         position.get('id')))
+            args.extend((cursor_pinned, cursor_pinned,
+                         cursor_updated_at, cursor_updated_at,
+                         cursor_id))
         where = ' WHERE ' + ' AND '.join(conditions)
         rows = self._read(lambda db: [dict(row) for row in db.execute(
             'SELECT * FROM conversations' + where +
@@ -548,6 +559,8 @@ class ConversationStore:
         if before_undo is not None and (kind != 'undo' or expected_revision is None):
             raise Invalid('A guarded restore requires a revision and an undo event')
         _check_id(conversation_id)
+        if expected_revision is not None:
+            expected_revision = _check_int(expected_revision, 'expected_revision', 0)
         event_id = _check_text(event_id, 'event_id', 200)
         if kind not in KINDS:
             raise Invalid('Unknown event kind')
@@ -643,6 +656,14 @@ class ConversationStore:
             position = _decode_cursor(cursor)
             if {key: position.get(key) for key in scope} != scope:
                 raise Conflict('Cursor does not belong to this query')
+            cursor_cid = position.get('conversation_id')
+            cursor_seq = position.get('sequence')
+            if (not isinstance(cursor_cid, str)
+                    or not _ID.match(cursor_cid)
+                    or isinstance(cursor_seq, bool)
+                    or not isinstance(cursor_seq, int)
+                    or cursor_seq < 0):
+                raise Invalid('Invalid cursor')
         else:
             position = None
 

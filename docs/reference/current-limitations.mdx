@@ -19,9 +19,9 @@ Configurable collaboration adds an authenticated loopback session API and coding
 ## Harness coordination migration
 
 Explicit participant consultation works with the Harness backend. Harness-owned multi-agent
-delegation, background jobs and handoff execution are deferred: approved child execution,
-inherited permission ceilings, descendant cancellation and durable handoff output have not
-passed their acceptance gates. The plugin's subagent-service access remains unresolved;
+delegation and background jobs are deferred: approved child execution, inherited permission
+ceilings and descendant cancellation have not passed their acceptance gates. The plugin's
+subagent-service access remains unresolved;
 plugin loading or a consent exchange does not prove a child can execute safely.
 
 Unsupported Harness delegation must remain visibly refused. Existing supported legacy
@@ -71,29 +71,37 @@ This page records the limits future agents must keep visible when changing the r
 | Model | LFM2.5-Thinking is the default Ollama backend; Gemma remains an explicit fallback; an optional cloud backend (Claude, or any OpenAI-compatible API) can replace both | The October 18 agent-eval runs provide fixture-based measurements for LFM and DeepSeek, not full quality, latency, memory, or long-run reliability validation. The cloud backend is opt-in and off by default — see **Data egress** below. |
 | Voice | Staged voice loop is integrated and has completed live Jetson turns | Automated tests still use fakes for hardware components, and physical audio quality depends on the configured device. |
 | GUI automation | Out of scope | No mouse, keyboard injection, screen capture, browser automation, desktop automation, or robotics. |
-| Multi-agent behavior | Confirmed delegation and two-step handoff runs | No background autonomy, scheduler, parallel writers, or multi-session agent orchestration. Handoff runs are local and process-local; see [agent handoff](../agent-handoff.md). |
+| Multi-agent behavior | Confirmed single-job delegation | No built-in multi-step handoff or parallel writers. See [model collaboration](model-collaboration.mdx) for supported delegation. |
 | Writes | Node provides `filesystem.write` and `log.append` | Writes remain subject to tool validation and authority checks; availability depends on the mounted server. This is not arbitrary filesystem access. |
 
 ## Security Boundary Limits
 
-| Area | Current control | Limitation |
-|---|---|---|
-| Workspace confinement | Python `WorkspaceAuthority` plus Node path guard defense in depth, **and** an isolation layer that confines wherever a backend exists | Path validation is still user-space, so TOCTOU races remain possible between validation and access. Kernel isolation is a separate, additive control — see **Isolation Layer**. |
-| Symlinks/reparse points | Canonical path resolution blocks existing symlink escapes where the platform resolver exposes them | This is not a claim of complete coverage for every Windows reparse-point or filesystem race edge case. |
-| Sensitive paths | Obvious sensitive names and segments are denied | The classifier is intentionally conservative, not a perfect secret detector. It may miss unusual secret filenames and may deny some legitimate files. |
-| Command parsing | Policy denies destructive, credential-seeking, and obvious detached/background patterns, download-and-run (`curl … \| sh`, `iwr … \| iex`, `bash <(curl …)`), and writes to operating-system locations (`C:\Windows`, `/etc`, `/usr`, …) | Odessy splits a command into simple commands and judges each by its program and arguments ([permissions](permissions.mdx)), but it does not implement a full shell parser: an obfuscated command can evade the rules, `python -c` is opaque, and an interpreter fed by a download is denied even when it only formats data. Execution-level timeout cleanup is a backstop, not a universal containment proof. |
-| Low-risk allow rule | Run without confirmation, only as a single command: listing (`pwd`, `ls`, `dir`, `Get-ChildItem`/`gci`, `Get-Location`); locating programs (`which`, `where`, `Get-Command`); `echo` without variables; `--version`/`--help` of a named list of well-known programs; read-only git (`status`, `log`, `show`, `diff`, `branch` listing, without `--output`, `--ext-diff`, `--textconv` or `--no-index`); file readers (`cat`, `type`, `Get-Content`, `head`, `tail`, `wc`) only when every file named is inside the workspace and not a credential file | Before, only the first word was checked, so `ls && python evil.py` was "low risk"; any chaining (`;`, `&&`, `\|`, backticks, `$(`) now needs confirmation. Parentheses and braces also require confirmation because PowerShell can execute commands inside expressions. This remains conservative pattern matching, not a shell parser. As with `git status`, a repository's own git config can make an allowed git command run a program; allowed commands run in read-only mode. Commands listed in `commands.toml` for a workspace skip the question but keep `workspace-write` mode and every earlier rule; prefix matching means an entry such as `pytest` also approves its arguments (`pytest -p plugin`). |
-| Failed tool calls | A tool call that runs and fails (a wrong path) is returned to the model as an observation it can correct | The next call is validated and authorized like any other, and the per-turn model-call limit (`ODESSY_MAX_MODEL_CALLS`: for cloud backends 8 for a spoken turn and 20 for a typed one, 4 for local ones) still bounds retries. Before, one wrong path ended the turn. |
-| Third-party MCP servers | **Implemented.** Only servers listed in `servers.toml` execute; their tools are namespaced, schema-checked, budgeted, and sent through the normal policy and authorization path | Annotations are self-reported: marking a server `trusted` means believing them. Listing a stdio server launches that command; an HTTP entry trusts the configured endpoint. A stdio server keeps one session per run, and a failed call is not retried. The audit log records argument hashes, not values; a guessable value can be recovered from its hash. Third-party tools do not automatically inherit Odessy's own command sandbox. See `docs/reference/external-servers.mdx`. |
-| Hooks | Programs and rules listed in `hooks.toml` (user config only, never the workspace) run before tool calls and escalations, after calls and at turn end; they can only deny or ask, and a failing one never allows. Desktop jobs are screened too, and a delegated job's changed files are checked against the write rules | A hook runs as the user, outside the sandbox, with an allowlisted environment and no API keys. Odessy does not confine what a hook program itself does; only configure programs you trust. The check that stops the agent naming the hooks file is textual; the fingerprint check is what catches a change. Hooks cannot see inside a delegated coding CLI while it runs, only its result. Hooks are not run by the evaluation suite. |
-| Cross-OS paths | The workspace check treats a Windows drive or UNC path as outside the workspace, and a backslash as a separator, on any host | Before this, on the Linux Jetson `C:\Windows\System32\x` was a relative file name inside the workspace, so a write there (bound for the Windows laptop) was only confirmed. The laptop's own path guard still rejected it. |
-| Timeout cleanup | Windows uses process-tree termination; POSIX uses process-group termination where practical | Cleanup is best effort. Intentionally detached descendants may evade request-scoped cleanup without stronger OS primitives. |
-| Environment isolation | `terminal.run` receives a sanitized allowlisted environment | Some legitimate tools may require additional non-secret environment variables later. Additions must be explicit and reviewed. |
-| Output bounds | stdout/stderr are bounded with head-and-tail retention; the full text is spilled to `.odessy/spill/` and replaced inline with a preview, an exact omitted-byte count, and a locator | Truncation is no longer lossy, but bounded is not the same as sanitized. See the credential handling row below for what is and is not redacted. |
-| Credential handling | Policy is **defined but not enforced**; name-based redaction covers **both** terminal executors (Python, and Node since v0.3.0) and, since v0.4.0, every MCP tool result at the observation boundary, including file reads, search matches, Git text, and credential-named fields | There is no credential store, vault, or reference resolver. Detection is name-based and misses unrecognised secret shapes in unnamed fields, and a credential written by a tool's own side effects is outside the returned-result boundary. See `docs/security/credential-handling.mdx`. |
-| Data egress | Local inference avoids model-provider requests. Configured external HTTP servers receive their tool-call arguments; stdio server programs may perform their own I/O. Cloud backends send the user's text and redacted tool observations to their provider. | A local model does not guarantee local-only data flow when external tools are configured. Cloud redaction is best effort, and there is no comprehensive egress policy for external servers. See `docs/reference/cloud-models.mdx` and `docs/reference/external-servers.mdx`. |
-| MCP server exposure | Node HTTP transport is intended for local/controlled use | There is no production authentication layer for a LAN-exposed MCP endpoint yet. Prefer loopback or SSH tunneling for Jetson/laptop development. In the `single` deployment the server binds loopback on a random free port for the length of one run, but it is still unauthenticated: another process on the same computer could call it during that run. |
-| Single-machine degraded mode | Without Node dependencies, `single` mode mounts and advertises only time, calculator, and the Python `terminal.run` | That `terminal.run` selects from the Python backends (bwrap, landlock, seatbelt, windows-acl) per call. windows-acl reuses the Node runner, so on Windows without Node commands run unconfined, each result reports `enforcement: "none"`, a warning is printed at start, and `ODESSY_ISOLATION=required` refuses them. |
+- **Filesystem:** Workspace path validation and [OS isolation](#isolation-layer)
+  are separate. Validation does not rule out races between checking a path and
+  opening it or cover every Windows reparse point. Sensitive-name checks can
+  miss unusual secret filenames or refuse legitimate ones.
+- **Shell commands:** [Command policy](permissions.mdx) is a conservative screen,
+  not a shell parser or an enforcement boundary. An allowed command may still
+  invoke other programs through tool or repository configuration. A workspace
+  prefix allowlist covers the arguments as well as the executable; it is not
+  sandboxing. Timeout cleanup is best effort for detached processes.
+- **External tools and hooks:** Third-party tool annotations are self-reported,
+  not evidence of confinement. A configured stdio server or hook is a program
+  you trust to run; inspect its privileges and what it can send. Argument hashes
+  are not confidentiality for guessable values. The eval harness exercises
+  hook rules, not user-installed hook programs. See [external servers](external-servers.mdx)
+  and [hooks](hooks.mdx).
+- **Credentials and egress:** Output bounds and spill do not guarantee secrecy.
+  Redaction is best effort and cannot stop a tool's own side effects. Managed
+  model credentials are not a general credential resolver for tools
+  ([credential handling](../security/credential-handling.mdx)). A local model
+  does not guarantee local-only data flow; configured tools can still make
+  requests. For cloud inference, review [what leaves the machine](cloud-models.mdx#data-that-leaves-the-machine).
+- **Local transport:** Do not expose the unauthenticated Node MCP endpoint as a
+  production LAN service. Another local process can reach it even on loopback.
+  In `single` mode without Node, the Python terminal fallback cannot apply the
+  Node-backed Windows isolation; inspect reported enforcement rather than
+  assuming confinement. `ODESSY_ISOLATION=required` refuses unconfined calls.
 
 ## Isolation Layer
 
@@ -309,54 +317,8 @@ count or live coverage of every provider.
 
 ## Architecture Limits
 
-Odessy is currently designed for:
-
-```text
-single user
-local workspace
-command-line tools
-Python runtime authority
-MCP tool protocol
-Node laptop-side tool server
-```
-
-It is not currently designed for:
-
-- untrusted multi-user hosting;
-- public network MCP exposure;
-- automatic discovery or blanket trust of arbitrary third-party MCP servers (explicitly configured servers only);
-- production-grade sandbox isolation (the isolation layer is host-dependent,
-  documented above, not production-grade coverage);
-- long-running autonomous jobs;
-- GUI/desktop operation;
-- hardware/robotics control.
-
-## Write Tools: The Questions Step 8 Answered
-
-This list is historical -- it was the pre-Step-8 checklist. Step 8 shipped the escalation
-and isolation machinery, so the answers are recorded here as context rather than as open
-work:
-
-1. Which writes require confirmation -- decided by policy classification; anything
-   outside the low-risk allow rules requires confirmation.
-2. Which writes, if any, can be automatically allowed -- only those matching the low-risk
-   allow rules.
-3. How output redaction should work for reads, grep results, Git diffs, and terminal
-   output -- both terminal executors are redacted (Node since v0.3.0), and v0.4.0
-   development redacts every tool observation, including reads, grep, and Git results.
-4. Whether write paths need further restrictions beyond current tool and workspace
-   checks remains a policy-design question; write tools now exist.
-5. How confirmation is represented so the model cannot approve itself -- the model
-   requests, an `EscalationApprover` decides, and a denied `danger-full-access` request
-   cannot fall back to a wider mode. The shared controller combines ordinary confirmation with sandbox expansion.
-   Medium-risk confirmation supports the exact spoken phrase; high-risk actions
-   and all sandbox expansion require keyboard or authenticated UI. No spoken
-   identity or replay-resistance assurance is claimed. Bounded clarification and
-   pending-question API controls have offline coverage; real microphone/Jetson
-   qualification remains separate. See [voice integration](voice-integration.mdx).
-
-These limitations should be updated whenever Odessy adds Gemma, voice, write tools, public MCP exposure, or further OS-level containment. v0.3.0 added the isolation layer, and the **Isolation Layer** section above is where its coverage is recorded per host.
-
-Where this page still names an earlier version -- for example the Jetson voice benchmark
-figures measured in v0.2.0 -- the version is stated so the claim is not read as a fresh
-v0.3.0 measurement.
+Odessy targets a single user and authorized workspaces. It is not a multi-tenant
+service, a public MCP host or a production-grade sandbox. Third-party MCP servers
+must be explicitly configured; installing an integration grants no trust. See
+[current desktop, device and job support](../current-status.md) for the bounded
+capabilities that are available today.

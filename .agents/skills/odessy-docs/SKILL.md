@@ -11,7 +11,7 @@ Use first person for the maintainer’s welcome or a recorded observation. Use �
 
 Check changed facts against source, tests, or the exact release artifact. Put the relevant permissions, target identity, credential handling, platform limits, and cost beside the step they affect. Label simulated, source, installed, and hardware evidence accurately. Keep historical receipts and license text intact.
 
-Use the English page as the canonical source. Update its Chinese and Spanish counterparts together. Compare copied commands byte for byte with their source and across translations. Check paths, backslashes and quoting in the rendered text. Keep model IDs intact. Check relative links, translated anchors, images, and the run, change, and test routes.
+Use the English page as the canonical source. Update its Chinese and Spanish counterparts together. Run `python scripts/check_translated_commands.py` for covered guides. Check uncovered commands and rendered paths and quoting. Keep model IDs intact. Check rendered links, translations, and the run, change, and test routes; CI checks tracked agent links and Markdown headings.
 
 Follow the MLX quick start’s structure. Lead with a runnable example and its expected result. Put setup, diagnostics, and reference details where readers need them. Check that a newcomer can find how to run it, which file to change, and the test command and working directory.
 

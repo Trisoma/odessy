@@ -47,7 +47,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import urlparse
 
 from odessy.models.ollama_model import (
@@ -70,7 +70,7 @@ from odessy.runtime.types import (
     ToolCall,
 )
 
-from odessy.model_providers import CLOUD_PROVIDERS, CloudProvider, Protocol
+from odessy.model_providers import CLOUD_PROVIDERS, Protocol
 
 
 #: Claude models that accept server-side refusal fallbacks (``fallbacks: "default"``).

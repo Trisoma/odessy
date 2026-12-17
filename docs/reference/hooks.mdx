@@ -6,9 +6,9 @@ A hook is a program you configure to run at a fixed point of a turn: before a
 tool call, before a sandbox escalation, after a call, or when the turn has its
 answer. A rule is the same idea without a program: a few lines of TOML that deny
 or confirm calls matching a pattern. Use them to block a command your policy
-would allow, to ask before a call outside office hours, to stop the agent sending
-anything out after it read a secret, to run a linter after the model writes a
-file, or to get a desktop notification.
+would allow, ask before a call outside office hours, restrict network on
+matched calls after a sensitive read, run a linter after the model writes a
+file, or get a desktop notification.
 
 Hooks and rules never widen what the model may do. They can deny a call or ask
 for confirmation of one; they cannot allow a call the policy denies, skip a
@@ -56,6 +56,7 @@ command = ["notify-send", "Odessy finished a turn"]
 | `match` | all but `turn_end` | Tool-name patterns (`*`, `?`), default `"*"` (`pre_escalation`: the two terminal tools) |
 | `risk` | all but `turn_end` | Policy risk levels to run for (`low`, `medium`, `high`); default all |
 | `workspace` | all | Run only when Odessy works in this folder |
+| `sandbox` | all | Set `"read-only"` for hooks that run workspace code. The hook fails if the required isolation is unavailable. |
 | `timeout` | all | Seconds, at most 60. Default 5 for `pre_tool` and `pre_escalation`, 10 otherwise |
 | `on_error` | `pre_tool`, `pre_escalation` | `deny` (default) or `confirm` when the hook fails |
 
@@ -63,8 +64,8 @@ Each event allows at most 8 hooks. Hooks of one event run in file order.
 
 ## Protecting the hooks themselves
 
-A hook runs as you, outside the sandbox, so the hooks are a way out of it for
-anyone who can change them. Odessy guards them three ways:
+By default hooks run as you, outside the sandbox. Keep their config and
+programs under your control:
 
 - **The agent may not touch them.** A local `terminal.run` that names the hooks
   file, its folder or a hook's script is denied, and so is a `filesystem.write`
@@ -98,8 +99,7 @@ anyone who can change them. Odessy guards them three ways:
 
 ## Rules
 
-A rule runs in-process, before the hook programs, so it costs nothing per call.
-Every condition a rule names must hold for it to fire.
+Rules run in-process before hook programs. Every condition must match.
 
 ```toml
 presets = ["recommended"]
@@ -135,7 +135,7 @@ decision = "deny"
 | Key | Meaning |
 |---|---|
 | `name` | 1-32 lowercase letters, digits, `-` or `_`; unique among rules |
-| `decision` | `deny`, `confirm`, or `taint` (mark the turn after a matching call runs) |
+| `decision` | `deny`, `confirm`, `taint` (mark the turn after a matching call runs), or `restrict` (requires `network = "deny"`) |
 | `match`, `risk`, `workspace` | As for hooks |
 | `command_regex` | A regular expression searched in the call's `command` (case-insensitive) |
 | `arguments` | A table of argument name = regular expression, e.g. `{ task = "deploy" }` |
@@ -151,8 +151,7 @@ decision = "deny"
 Rules see the arguments as the model wrote them: they never leave the process.
 At most 64 rules, presets included. Taints last for one turn.
 
-A `confirm` rule can raise the call's risk with `raise_risk = "high"`, which needs a
-typed `yes`. `policy_rule` matches the policy's own rule for the call
+`policy_rule` matches the policy's own rule for the call
 ([permissions](permissions.mdx)), so a rule need not repeat what the policy recognised:
 
 ```toml
@@ -184,18 +183,12 @@ marked the turn, and a post-tool hook that stops the turn stops the calls after 
 `presets = ["recommended"]` adds rules for what most people never want an agent
 to do on its own. A rule of yours with the same name replaces the preset's.
 
-| Rule | Decision | Covers |
-|---|---|---|
-| `no-force-push` | deny | `git push --force`, `-f`, `--force-with-lease`, `+ref` |
-| `no-pipe-to-shell` | deny | A download piped into a shell (`curl ... \| sh`, `iwr ... \| iex`) |
-| `no-world-writable` | deny | `chmod 777`, `a+w`, `o+w` |
-| `no-privileged-containers` | deny | `docker`/`podman run --privileged`, host namespaces, `/` mounted |
-| `no-package-publish` | deny | `npm publish`, `twine upload`, `cargo publish` and friends |
-| `no-git-dir-removal` | deny | Deleting `.git` |
-| `no-persistence` | deny | `reg add`, `schtasks /create`, `crontab`, `systemctl enable` |
-| `confirm-history-rewrite` | confirm | `git reset --hard`, `clean -f`, `rebase`, `branch -D`, `stash drop` |
-| `confirm-ci-and-hooks-edits` | confirm | Writing `.github/`, `.gitlab-ci.yml`, `.git/`, `.husky/`, pre-commit config |
-| `no-full-access-on-laptop` | deny | `danger-full-access` on the paired laptop |
+The [preset registry](../../src/odessy/runtime/hook_rules.py) defines the
+matching conditions. Run `python -m odessy doctor` in the workspace to check
+which presets apply to your configuration.
+
+```{hook-preset-table} recommended
+```
 
 ## How a hook runs
 

@@ -6,7 +6,6 @@ enum DemoDestination {
   devices,
   activityUsage,
   jobs,
-  handoffs,
   installation,
   maintenance,
   pairing,

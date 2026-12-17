@@ -4,7 +4,7 @@ An approval binds an execution target: the host, the server identity, its transp
 and any enrolled peer metadata. Two checks use it:
 
 - ``identity()`` builds the target for the approval snapshot, including the
-  preflight a delegation/handoff/plan tool adds.
+  preflight a delegation tool adds.
 - ``assert_authorized()`` refuses to dispatch to a server that was not declared an
   execution target at the composition root.
 
@@ -32,13 +32,9 @@ class ExecutionTargetResolver:
         authorized_targets: tuple[Any, ...],
         *,
         delegation_jobs: Any = None,
-        delegation_runs: Any = None,
-        delegation_plan_runs: Any = None,
     ) -> None:
         self._authorized = tuple(authorized_targets)
         self._jobs = delegation_jobs
-        self._runs = delegation_runs
-        self._plan_runs = delegation_plan_runs
 
     def identity(self, action: Any, registry: Mapping[str, tuple[Any, Any]]) -> dict[str, Any]:
         """The execution target an approval for ``action`` must bind to."""
@@ -58,26 +54,17 @@ class ExecutionTargetResolver:
             # A paired host carries its enrolled alias here, so the approval binds the
             # peer identity the operator enrolled rather than just a namespace string.
             target.update(dict(getattr(config, 'target_metadata', {}) or {}))
-        if name in {'ssh.run', 'device.status', 'device.image', 'servo.move', 'servo.gesture'} and callable(getattr(server, 'execution_identity', None)):
+        if name in {'ssh.run', 'device.status', 'device.image', 'servo.move', 'servo.gesture'}:
             operation_identity = getattr(server, 'operation_identity', None)
+            execution_identity = getattr(server, 'execution_identity', None)
             if callable(operation_identity):
                 target.update(operation_identity(name, action.arguments))
-            else:
-                target.update(server.execution_identity(action.arguments))
+            elif callable(execution_identity):
+                target.update(execution_identity(action.arguments))
         if name == 'agent.delegate':
             if self._jobs is None:
                 raise PermissionError('Delegation target preflight is unavailable')
             target.update(self._jobs.preflight_submission(**action.arguments))
-        if name in {'agent.run', 'agent.run_continue'}:
-            if self._runs is None:
-                raise PermissionError('Handoff target preflight is unavailable')
-            check = self._runs.preflight_start if name == 'agent.run' else self._runs.preflight_continue
-            target.update(check(**action.arguments))
-        if name in {'agent.plan_run', 'agent.plan_continue'}:
-            if self._plan_runs is None:
-                raise PermissionError('Plan target preflight is unavailable')
-            check = self._plan_runs.preflight_plan if name == 'agent.plan_run' else self._plan_runs.preflight_continue
-            target.update(check(**action.arguments))
         return target
 
     def assert_authorized(self, name: str, registry: Mapping[str, tuple[Any, Any]]) -> None:

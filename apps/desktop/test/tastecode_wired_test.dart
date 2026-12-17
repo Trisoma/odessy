@@ -16,7 +16,6 @@ import 'component_settings_test.dart' show SavedComponents;
 import 'conversation_presentation_test.dart'
     show ConversationFixtureApi, interactionFixture;
 import 'project_catalog_test.dart' show CatalogApi;
-import 'handoff_page_test.dart' show HandoffFixtureApi, runFixture;
 import 'voice_controller_test.dart' show AudioApi;
 
 class CaptureProjects implements ProjectCatalogStore {
@@ -46,10 +45,9 @@ class WiredCaptureApi extends ConversationFixtureApi
         WorkspaceInspectorApi,
         UsageHistoryApi,
         JobsApi,
-        HandoffRunsApi,
         DesktopVoiceApi {
   final catalog = CatalogApi();
-  final handoffFixture = HandoffFixtureApi(), audioFixture = AudioApi();
+  final audioFixture = AudioApi();
   @override
   Future<VoiceSnapshot> voiceState(String sid) => audioFixture.voiceState(sid);
   @override
@@ -82,21 +80,6 @@ class WiredCaptureApi extends ConversationFixtureApi
   @override
   Future<Json> cancelJob(String sid, String id) async =>
       throw StateError('Capture does not cancel jobs');
-  @override
-  Future<Json> startRun(String sid, Json request) =>
-      handoffFixture.startRun(sid, request);
-  @override
-  Future<Json> readRun(String sid, String id) =>
-      handoffFixture.readRun(sid, id);
-  @override
-  Future<Json> readRunArtifact(String sid, String id) =>
-      handoffFixture.readRunArtifact(sid, id);
-  @override
-  Future<Json> continueRun(String sid, String id, String sha) =>
-      handoffFixture.continueRun(sid, id, sha);
-  @override
-  Future<Json> cancelRun(String sid, String id) =>
-      handoffFixture.cancelRun(sid, id);
 
   @override
   Future<Json> usageHistory(
@@ -174,21 +157,15 @@ class WiredCaptureApi extends ConversationFixtureApi
       });
 }
 
-class NoHandoffsApi extends WiredCaptureApi {
-  @override
-  Future<Session> snapshot(String sid) async =>
-      Session('demo', handoffsAvailable: false);
-}
-
 void main() {
-  testWidgets('disabled handoffs disappear from navigation but Jobs remains',
+  testWidgets('retired Handoffs page is not reachable but Jobs remains',
       (tester) async {
     tester.view.physicalSize = const Size(1600, 1050);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(OdessyApp(
-        api: NoHandoffsApi(),
+        api: WiredCaptureApi(),
         projectStore: CaptureProjects(),
         setupBackend: SavedComponents()));
     await tester.pumpAndSettle();
@@ -289,7 +266,7 @@ void main() {
     }
 
     Future<void> nav(String name) async {
-      if (const {'Activity & usage', 'Jobs', 'Handoffs'}.contains(name)) {
+      if (const {'Activity & usage', 'Jobs'}.contains(name)) {
         await openViewDestination(tester, name);
         await tester.pumpAndSettle();
         return;
@@ -381,7 +358,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('My retained draft'), findsOneWidget);
     api.pending = [];
-    api.activity = [...api.activity, SessionEvent(2, 'run', runFixture())];
     await tester
         .widget<ConversationPage>(find.byType(ConversationPage))
         .controller
@@ -422,13 +398,10 @@ void main() {
         await tester.pumpAndSettle();
       }
     }
-    for (final name in ['Jobs', 'Handoffs']) {
-      await nav(name);
-      await capture(name.toLowerCase());
-    }
+    await nav('Jobs');
+    await capture('jobs');
     tester.view.physicalSize = const Size(720, 900);
     await tester.pumpAndSettle();
-    await capture('narrow-handoffs');
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
     await capture('narrow-navigation');

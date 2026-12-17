@@ -46,9 +46,16 @@ class DesktopAudio:
         await asyncio.to_thread(prepare_device, self.config.audio_input_device, 'input', self.config.audio_backend)
         stream=recorder(self.config,command_factory=CommandAudioStream)
         self.stream=stream
-        await asyncio.to_thread(stream.start)
-        self.adapter.begin_capture('push-to-talk')
-        self.reader=asyncio.create_task(self._read(stream))
+        try:
+            await asyncio.to_thread(stream.start)
+            self.adapter.begin_capture('push-to-talk')
+            self.reader=asyncio.create_task(self._read(stream))
+        except BaseException:
+            if self.stream is stream:
+                self.stream=None
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(stream.close)
+            raise
 
     async def _read(self,stream):
         limit=min(self.config.max_utterance_seconds,30)*SAMPLE_RATE*2
@@ -65,11 +72,13 @@ class DesktopAudio:
     async def _stop_reader(self):
         self.stopping=True
         stream,self.stream=self.stream,None
-        if stream is not None:await asyncio.to_thread(stream.close)
         reader=self.reader
-        if reader is not None:
-            await asyncio.wait_for(asyncio.shield(reader),6)
-            self.reader=None
+        try:
+            if stream is not None:await asyncio.to_thread(stream.close)
+        finally:
+            if reader is not None:
+                await asyncio.wait_for(asyncio.shield(reader),6)
+                self.reader=None
 
     async def finish(self):
         await self._stop_reader()

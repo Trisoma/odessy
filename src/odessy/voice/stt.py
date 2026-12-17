@@ -59,12 +59,17 @@ class WhisperCppSTT:
             return STTResult(text="", status="empty", error="Whisper produced no transcript text")
         # Read detection only from diagnostics, not spoken text on stdout.
         detection = re.search(
-            r"^whisper_full(?:_with_state)?: auto-detected language: ([a-z]+) \(p = ([0-9.]+)\)\s*$",
+            r"^whisper_full(?:_with_state)?: auto-detected language: ([a-z]+) \(p = ([0-9]+(?:\.[0-9]+)?)\)\s*$",
             completed.stderr or "", re.MULTILINE,
         )
         language, confidence = None, None
         if detection:
-            language, confidence = detection[1], float(detection[2])
+            try:
+                confidence = float(detection[2])
+            except ValueError:
+                confidence = None
+            else:
+                language = detection[1]
         return STTResult(text=text, status="ok", language=language, language_confidence=confidence)
 
 

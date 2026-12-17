@@ -2,7 +2,6 @@
 from __future__ import annotations
 import json
 import os
-from pathlib import Path
 import re
 import tempfile
 from .maintenance import guard, ManagedInstallation, read_json
@@ -56,6 +55,8 @@ def _receipt(root, launch_id):
     if not path.is_file() or path.stat().st_size > 4096:
         raise ValueError('unknown launch identifier')
     value = read_json(path)
+    if not isinstance(value, dict):
+        raise ValueError('invalid launch receipt')
     if (value.get('root') != str(root) or value.get('installation_id') != record.get('id')
             or value.get('version') != version or value.get('launch_id') != launch_id):
         raise ValueError('obsolete launch identifier')

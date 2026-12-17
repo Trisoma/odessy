@@ -10,10 +10,12 @@ import time
 from dataclasses import asdict, dataclass, fields
 from typing import Any, Callable, Mapping
 
+from odessy.model_providers import CLOUD_PROVIDERS
 from odessy.models.generation_control import generation_guard
 from odessy.runtime.types import FinalResponse, ModelTurnDiagnostics
 
-from . import DEFAULT_CHAT_MODEL as DEFAULT_CAPABLE_MODEL, DEFAULT_FAST_MODEL
+from . import AUTO_CAPABLE_BACKENDS, AUTO_CLOUD_FALLBACK_FLAGS, DEFAULT_FAST_MODEL
+from . import DEFAULT_CHAT_MODEL as DEFAULT_CAPABLE_MODEL
 
 POLICY_VERSION = "conservative-v1"
 
@@ -43,9 +45,8 @@ class RoutingConfig:
     cloud_backend: str | None = None
 
     def __post_init__(self):
-        from odessy.models.cloud_model import CLOUD_PROVIDERS
-        if self.capable_backend not in {"lfm", "ollama", "llama_cpp"}:
-            raise ValueError("ODESSY_AUTO_CAPABLE_BACKEND must be lfm, ollama, or llama_cpp")
+        if self.capable_backend not in AUTO_CAPABLE_BACKENDS:
+            raise ValueError("ODESSY_AUTO_CAPABLE_BACKEND must be one of: " + ", ".join(AUTO_CAPABLE_BACKENDS))
         if not self.fast_model.strip() or not self.capable_model.strip():
             raise ValueError("ODESSY_AUTO model names must not be empty")
         if self.cloud_fallback and self.cloud_backend not in CLOUD_PROVIDERS:
@@ -54,13 +55,15 @@ class RoutingConfig:
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None):
         env = os.environ if env is None else env
-        flag = env.get("ODESSY_AUTO_CLOUD_FALLBACK", "off").lower()
-        if flag not in {"on", "off"}:
+        cloud_default = "on" if cls.cloud_fallback else "off"
+        flag = env.get("ODESSY_AUTO_CLOUD_FALLBACK", cloud_default).lower()
+        if flag not in AUTO_CLOUD_FALLBACK_FLAGS:
             raise ValueError("ODESSY_AUTO_CLOUD_FALLBACK must be on or off")
-        return cls(env.get("ODESSY_AUTO_FAST_MODEL", DEFAULT_FAST_MODEL),
-                   env.get("ODESSY_AUTO_CAPABLE_BACKEND", "lfm"),
-                   env.get("ODESSY_AUTO_CAPABLE_MODEL", DEFAULT_CAPABLE_MODEL),
-                   flag == "on", env.get("ODESSY_AUTO_CLOUD_BACKEND") or None)
+        return cls(fast_model=env.get("ODESSY_AUTO_FAST_MODEL", cls.fast_model),
+                   capable_backend=env.get("ODESSY_AUTO_CAPABLE_BACKEND", cls.capable_backend).lower(),
+                   capable_model=env.get("ODESSY_AUTO_CAPABLE_MODEL", cls.capable_model),
+                   cloud_fallback=flag == "on",
+                   cloud_backend=env.get("ODESSY_AUTO_CLOUD_BACKEND", cls.cloud_backend) or None)
 
 
 class _GenerationStopped(RuntimeError):

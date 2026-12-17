@@ -11,7 +11,7 @@ import inspect
 import os
 from pathlib import Path, PureWindowsPath
 import stat
-from typing import Callable
+from typing import Callable, Mapping
 
 from odessy.authority.redaction import redact_text
 from odessy.authority.workspace_authority import WorkspaceAuthorityError
@@ -167,7 +167,7 @@ class WorkspaceInspector:
                         decision = await screen_request(load_hooks(binding.policy.authority.workspace_root), request, decision)
                         if decision.action != 'allow':
                             continue
-                    except InspectorError:
+                    except (InspectorError, OSError, PermissionError, ValueError):
                         continue
                     entries.append({'name': entry.name, 'path': relative,
                                     'kind': 'directory' if stat.S_ISDIR(mode) else 'file'})
@@ -267,13 +267,18 @@ class ReviewedWrite:
 
     @classmethod
     async def capture(cls, inspector, sid, request_id, request):
-        if request.name != 'filesystem.write' or set(request.arguments) != {'path', 'content'}:
+        args = getattr(request, 'arguments', None)
+        if (getattr(request, 'name', None) != 'filesystem.write'
+                or not isinstance(args, Mapping)
+                or set(args) != {'path', 'content'}):
             raise InspectorError(400, 'Only an exact filesystem write can be reviewed')
-        content = request.arguments['content']
-        if not request_id or not isinstance(content, str) or len(content.encode('utf-8')) > MAX_FILE_BYTES:
+        content = args['content']
+        if (not isinstance(request_id, str) or not request_id
+                or not isinstance(content, str)
+                or len(content.encode('utf-8')) > MAX_FILE_BYTES):
             raise InspectorError(400, 'Invalid bounded write proposal')
         binding = inspector.binding(sid)
-        request_path = request.arguments['path']
+        request_path = args['path']
         file = await inspector.file(sid, request_path)
         return cls(binding.identity(), sid, request_id, file['path'], request_path, file['sha256'],
                    _hash(content.encode('utf-8')), file['text'], content)
@@ -360,14 +365,21 @@ def recorded_outputs(result, *, session_id, turn_id, sanitize=redact_text):
     """
     outputs = []
     observations = getattr(result, 'tool_observations', ())
-    if isinstance(result, dict):
+    if isinstance(result, Mapping):
         observations = result.get('tool_observations', ())
+    if not isinstance(observations, (list, tuple)):
+        return outputs
     for index, observation in enumerate(observations[:64]):
-        if isinstance(observation, dict):
-            request, value, call = observation.get('request', {}), observation.get('result', {}), observation.get('call_id')
+        if isinstance(observation, Mapping):
+            raw_request = observation.get('request')
+            request = raw_request if isinstance(raw_request, Mapping) else {}
+            value, call = observation.get('result'), observation.get('call_id')
             name = request.get('name')
         else:
-            name, value, call = observation.request.name, observation.result, observation.call_id
+            req_obj = getattr(observation, 'request', None)
+            name = getattr(req_obj, 'name', None)
+            value = getattr(observation, 'result', None)
+            call = getattr(observation, 'call_id', None)
         if name not in ('terminal.run', 'laptop.terminal.run', 'ssh.run') or not isinstance(value, dict):
             continue
         stdout, stderr = value.get('stdout', ''), value.get('stderr', '')

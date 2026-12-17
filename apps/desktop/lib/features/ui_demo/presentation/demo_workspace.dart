@@ -7,7 +7,6 @@ import '../../../app/theme.dart';
 import '../../conversation/presentation/usage_history_dashboard.dart';
 import '../../jobs/controllers/jobs_controller.dart';
 import '../../jobs/presentation/jobs_page.dart';
-import 'demo_handoffs.dart';
 import '../../../widgets/pixel_boat.dart';
 import 'demo_settings.dart';
 import 'demo_devices.dart';
@@ -270,7 +269,6 @@ class _DemoWorkspaceState extends State<DemoWorkspace> {
                         UsageHistoryDashboard(session: retainedSession),
                       DemoDestination.jobs =>
                         JobsPage(controller: retainedJobs),
-                      DemoDestination.handoffs => const DemoHandoffs(),
                       DemoDestination.installation ||
                       DemoDestination.maintenance ||
                       DemoDestination.pairing =>
@@ -326,7 +324,6 @@ class _DemoWorkspaceState extends State<DemoWorkspace> {
                               'Computers and monitoring',
                             DemoDestination.activityUsage => 'Activity & usage',
                             DemoDestination.jobs => 'Jobs',
-                            DemoDestination.handoffs => 'Handoffs',
                             DemoDestination.installation => 'Installation',
                             DemoDestination.maintenance =>
                               'Runtime maintenance',

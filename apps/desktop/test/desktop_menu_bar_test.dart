@@ -63,10 +63,10 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    for (final route in ['Activity & usage', 'Jobs', 'Handoffs']) {
+    for (final route in ['Activity & usage', 'Jobs']) {
       await choose('View', route);
     }
-    expect(destinations, ['Activity & usage', 'Jobs', 'Handoffs']);
+    expect(destinations, ['Activity & usage', 'Jobs']);
     await choose('Help', 'Tutorial');
     await choose('Help', 'Online documentation');
     await choose('Help', 'GitHub issues');

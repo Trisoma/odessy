@@ -57,7 +57,7 @@ jobs:
       - name: Resolve native dependency wheels at build time
         shell: bash
         run: 'python -m pip download --only-binary=:all: --dest wheelhouse wheelhouse/odessy-*.whl'
-      - run: python -m pytest tests/test_setup_services.py tests/test_setup_maintenance.py tests/test_setup_bundle.py tests/test_setup_native_acceptance.py -q
+      - run: python -m pytest tests/test_setup_services.py tests/test_setup_maintenance.py tests/test_setup_bundle.py tests/test_setup_native_acceptance.py tests/test_setup_provenance.py -q
       - run: python scripts/check_setup_installation.py --wheelhouse wheelhouse
       - name: Build offline Python-required bootstrap archive
         shell: python
@@ -108,6 +108,13 @@ jobs:
               'payload_files': manifest['files'],
           }
           payload.with_suffix('.provenance.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
+      - name: Independently verify the setup provenance receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="odessy-setup-${{ runner.os }}-${{ runner.arch }}.zip"
+          python scripts/verify_setup_provenance.py --archive "$archive" \
+            --receipt "${archive%.zip}.provenance.json" --revision "$GITHUB_SHA" --root .
       - uses: actions/upload-artifact@v4
         with:
           name: setup-${{ runner.os }}-${{ runner.arch }}

@@ -76,6 +76,31 @@ def test_custom_errors_are_normalized_and_cancel_is_explicit(monkeypatch, tmp_pa
     providers.cancel_provider(stt)
     assert cancelled == [True]
 
+def test_custom_provider_invalid_results_are_failures(monkeypatch, tmp_path):
+    module = types.ModuleType('invalid_speech_results')
+
+    class Speech:
+        def transcribe(self, path):
+            return STTResult('not a usable transcript', 'invalid-status')
+
+        def synthesize(self, text, path):
+            return TTSResult(path.with_name('unexpected.wav'), 'ok')
+
+    module.make = lambda config: Speech()
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    selector = module.__name__ + ':make'
+    stt = providers.create_stt(config(stt_provider=selector))
+    tts = providers.create_tts(config(tts_provider=selector))
+    try:
+        transcript = stt.transcribe(tmp_path / 'input.wav')
+        assert (transcript.status, transcript.text) == ('failed', '')
+        requested = tmp_path / 'output.wav'
+        audio = tts.synthesize('speak', requested)
+        assert (audio.status, audio.output_path) == ('failed', requested)
+    finally:
+        providers.close_providers(stt, tts)
+
+
 def test_setup_exports_custom_providers_without_default_asset_requirements():
     from odessy.setup.contracts import SetupSelection, VoiceSelection
     from odessy.setup.planning import build_plan

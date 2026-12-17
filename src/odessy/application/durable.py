@@ -28,10 +28,12 @@ crash mid-write cannot leave a half-record that a later restore would trust.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
-import sys
+import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -152,12 +154,14 @@ class SessionStore:
     def __init__(self, root: str | os.PathLike[str] | None = None, *,
                  projection_limit: int = 200, projection_bytes: int = 262_144,
                  turn_limit: int = 64):
-        if min(projection_limit, projection_bytes, turn_limit) < 1:
-            raise ValueError("Projection bounds must be positive")
+        for bound in (projection_limit, projection_bytes, turn_limit):
+            if isinstance(bound, bool) or not isinstance(bound, int) or bound < 1:
+                raise ValueError("Projection bounds must be positive integers")
         self.root = Path(root) if root is not None else default_state_dir()
         self.projection_limit = projection_limit
         self.projection_bytes = projection_bytes
         self.turn_limit = turn_limit
+        self._lock = threading.RLock()
 
     # ------------------------------------------------------------------ paths
 
@@ -230,7 +234,7 @@ class SessionStore:
                 "cursor": dict(record.get("cursor") or {}),
                 "incomplete": [turn.get("id") for turn in restore_state(record)["incomplete"]],
             })
-        summaries.sort(key=lambda item: item.get("updated") or 0, reverse=True)
+        summaries.sort(key=_updated_sort_key, reverse=True)
         return summaries
 
     # ------------------------------------------------------------------ writing
@@ -261,21 +265,30 @@ class SessionStore:
         record["updated"] = time.time()
         payload = json.dumps(_sanitise(record, _secret_values()), ensure_ascii=False,
                              sort_keys=True)
-        temporary = path.with_suffix(".json.tmp")
-        with open(temporary, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        if path.exists():
-            # The previous record stays readable if the new one turns out to be wrong, and a
-            # migration (none is implemented here) would have something to fall back to.
-            # Copied, not moved: moving it first meant a crash between the two renames left
-            # *no* main record, so `load` reported the session missing and the listing hid it.
+        fd, tmp_name = tempfile.mkstemp(dir=self.root, prefix=f".{session}-", suffix=".tmp")
+        temporary = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            with self._lock:
+                if path.exists():
+                    # The previous record stays readable if the new one turns out to be wrong, and a
+                    # migration (none is implemented here) would have something to fall back to.
+                    # Copied, not moved: moving it first meant a crash between the two renames left
+                    # *no* main record, so `load` reported the session missing and the listing hid it.
+                    try:
+                        shutil.copyfile(path, self._backup_path(session))
+                    except OSError:
+                        pass
+                _replace_file(temporary, path)
+        except BaseException:
             try:
-                shutil.copyfile(path, self._backup_path(session))
+                temporary.unlink(missing_ok=True)
             except OSError:
                 pass
-        os.replace(temporary, path)
+            raise
 
     def forget(self, session: str) -> bool:
         """Retire a record without destroying it, so a stale id cannot be restored by accident."""
@@ -341,6 +354,39 @@ def _size(events: Iterable[Mapping[str, Any]]) -> int:
     return len(json.dumps(list(events), ensure_ascii=False))
 
 
+def _replace_file(src: Path, dst: Path) -> None:
+    for attempt in range(10):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == 9:
+                raise
+            time.sleep(0.005 * (attempt + 1))
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    if isinstance(value, bool) or value is None:
+        return default
+    if isinstance(value, int):
+        return value
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _updated_sort_key(item: Mapping[str, Any]) -> float:
+    value = item.get("updated")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return float(value) if math.isfinite(value) else 0.0
+
+
 def _shape_ok(record: Mapping[str, Any]) -> bool:
     cursor = record.get("cursor")
     return (isinstance(record.get("events"), list)
@@ -348,8 +394,8 @@ def _shape_ok(record: Mapping[str, Any]) -> bool:
             and isinstance(record.get("engine"), dict)
             and isinstance(record.get("runtime"), dict)
             and isinstance(cursor, dict)
-            and isinstance(cursor.get("first"), int)
-            and isinstance(cursor.get("last"), int))
+            and _is_int(cursor.get("first"))
+            and _is_int(cursor.get("last")))
 
 
 def restore_state(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -364,6 +410,8 @@ def restore_state(record: Mapping[str, Any]) -> dict[str, Any]:
     """
     incomplete = []
     for turn in record.get("turns") or []:
+        if not isinstance(turn, Mapping):
+            continue
         status = str(turn.get("status") or "")
         if status == QUEUED:
             incomplete.append({"id": turn.get("id"), "state": NOT_SENT,
@@ -371,11 +419,12 @@ def restore_state(record: Mapping[str, Any]) -> dict[str, Any]:
         elif status == ADMITTED:
             incomplete.append({"id": turn.get("id"), "state": INTERRUPTED,
                                "text": turn.get("text", ""), "status": status})
-    cursor = dict(record.get("cursor") or {})
+    raw_cursor = record.get("cursor")
+    cursor = dict(raw_cursor) if isinstance(raw_cursor, Mapping) else {}
     return {"incomplete": incomplete,
-            "first_cursor": int(cursor.get("first") or 0),
-            "last_cursor": int(cursor.get("last") or 0),
-            "dropped": int(cursor.get("dropped") or 0)}
+            "first_cursor": _safe_int(cursor.get("first")),
+            "last_cursor": _safe_int(cursor.get("last")),
+            "dropped": _safe_int(cursor.get("dropped"))}
 
 
 __all__ = ["SCHEMA", "SessionStore", "Loaded", "RuntimeSessionUnavailable", "DURABLE_EVENTS",

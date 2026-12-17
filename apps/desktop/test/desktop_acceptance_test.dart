@@ -7,8 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:odessy_client/odessy_client.dart';
 import 'package:odessy_desktop/app/setup/native_picker.dart';
 import 'package:odessy_desktop/app/theme.dart';
-import 'package:odessy_desktop/features/devices/presentation/pairing_page.dart';
 import 'package:odessy_desktop/features/setup/controllers/maintenance_controller.dart';
+import 'package:odessy_desktop/features/setup/presentation/maintenance_page.dart';
 import 'package:odessy_desktop/features/settings/presentation/provider_probe_panel.dart';
 
 class AcceptanceBackend implements SetupBackend {
@@ -26,7 +26,7 @@ class AcceptanceBackend implements SetupBackend {
             ? {
                 'plan_id': 'exact-review',
                 'operation': p['action'],
-                'arguments': ['peers', 'revoke', p['alias']]
+                'arguments': ['peers', p['action'], p['alias']]
               }
             : {
                 'operation': 'list',
@@ -103,42 +103,94 @@ void main() {
     semantics.dispose();
     expect(t.takeException(), isNull);
   });
+  Future<void> press(WidgetTester t, String label) async {
+    final button = find.text(label);
+    await t.ensureVisible(button);
+    await t.tap(button);
+    await t.pumpAndSettle();
+  }
+
+  Future<void> reviewTelemetry(WidgetTester t) async {
+    final action = find.byType(DropdownButtonFormField<String>);
+    await t.ensureVisible(action);
+    await t.tap(action);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Grant telemetry read access').last);
+    await t.pumpAndSettle();
+    await press(t, 'Review operation');
+  }
+
   testWidgets(
-      'paired trust is distinct from connectivity and editing invalidates revocation review',
+      'verified pairing separates grants from connectivity and editing invalidates review',
       (t) async {
     viewport(t, const Size(1000, 950));
-    final c = MaintenanceController(AcceptanceBackend());
-    await t.pumpWidget(
-        MaterialApp(home: Scaffold(body: PairingPage(controller: c))));
+    final backend = AcceptanceBackend();
+    final c = MaintenanceController(backend);
+    await t.pumpWidget(MaterialApp(
+        theme: odessyTheme(Brightness.dark),
+        home: Scaffold(body: MaintenancePage(controller: c, pairing: true))));
     await t.pumpAndSettle();
-    expect(find.textContaining('Trust: Revoked'), findsOneWidget);
-    expect(find.textContaining('Connection: unknown'), findsNWidgets(2));
-    await t.tap(find.text('Review revocation').first);
+    await t.enterText(
+        find.byKey(const ValueKey('native-link')), 'fixture-link');
+    await press(t, 'Inspect enrolled peers');
+    expect(find.text('Telemetry grant: Not present'), findsOneWidget);
+    expect(find.text('Telemetry grant: Present'), findsOneWidget);
+    expect(find.text('Execution grant: Not present'), findsNWidgets(2));
+    expect(find.text('Address: Not reported'), findsNWidgets(2));
+    expect(find.text('Workspace: Not reported'), findsNWidgets(2));
+    await press(t, 'Use peer laptop');
+    expect(backend.requests, hasLength(1));
+    await reviewTelemetry(t);
+    final review = backend.requests.last;
+    expect(review.operation, 'pair');
+    expect(review.parameters, containsPair('action', 'grant-telemetry'));
+    expect(review.parameters, containsPair('alias', 'laptop'));
+    expect(
+        review.parameters, containsPair('expected_peer_fingerprint', 'a' * 64));
+    expect(review.parameters, containsPair('expected_peer_revision', 4));
+    expect(review.parameters, containsPair('review', true));
+    expect(review.parameters.containsKey('confirm'), isFalse);
+    final confirm =
+        find.widgetWithText(FilledButton, 'Confirm reviewed operation');
+    expect(t.widget<FilledButton>(confirm).onPressed, isNotNull);
+    final alias = find.byKey(const ValueKey('native-alias'));
+    await t.ensureVisible(alias);
+    await t.enterText(alias, 'edge');
     await t.pumpAndSettle();
-    await t.ensureVisible(find.text('Review operation'));
-    await t.tap(find.text('Review operation'));
-    await t.pumpAndSettle();
-    expect(c.canApply, true);
-    expect(c.fields['alias'], 'laptop');
-    c.update({...c.fields, 'alias': 'edge'});
-    await t.pumpAndSettle();
-    expect(c.canApply, false);
+    expect(t.widget<FilledButton>(confirm).onPressed, isNull);
+    expect(backend.requests, hasLength(2));
     await t.pumpWidget(const SizedBox());
     c.dispose();
   });
+
   testWidgets(
-      'pairing remains scrollable at 200 percent text and renders review evidence',
+      'pairing review and confirmation remain usable at 200 percent text',
       (t) async {
     viewport(t, const Size(840, 640));
-    final c = MaintenanceController(AcceptanceBackend());
+    final backend = AcceptanceBackend();
+    final c = MaintenanceController(backend);
     await t.pumpWidget(MaterialApp(
         theme: odessyTheme(Brightness.dark),
         home: MediaQuery(
             data: const MediaQueryData(textScaler: TextScaler.linear(2)),
-            child: Scaffold(body: PairingPage(controller: c)))));
+            child: Scaffold(
+                body: MaintenancePage(controller: c, pairing: true)))));
     await t.pumpAndSettle();
-    await t.scrollUntilVisible(find.text('Review operation'), 500,
-        scrollable: find.byType(Scrollable).first);
+    await t.enterText(
+        find.byKey(const ValueKey('native-link')), 'fixture-link');
+    await press(t, 'Inspect enrolled peers');
+    await press(t, 'Use peer laptop');
+    await reviewTelemetry(t);
+    expect(
+        find.text('Pending operation: pair:grant-telemetry'), findsOneWidget);
+    expect(backend.requests, hasLength(2));
+    await press(t, 'Confirm reviewed operation');
+    expect(backend.requests, hasLength(3));
+    final confirmation = backend.requests.last.parameters;
+    expect(confirmation, containsPair('confirm', 'exact-review'));
+    expect(confirmation, containsPair('expected_peer_fingerprint', 'a' * 64));
+    expect(confirmation, containsPair('expected_peer_revision', 4));
+    expect(confirmation.containsKey('review'), isFalse);
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
     c.dispose();
@@ -180,7 +232,9 @@ void main() {
                 picker: const UnavailablePicker())),
         'provider-tests');
     final c = MaintenanceController(AcceptanceBackend());
-    await capture(PairingPage(controller: c), 'device-pairing');
+    await c.inspect('pair:list');
+    await capture(
+        MaintenancePage(controller: c, pairing: true), 'device-pairing');
     await t.pumpWidget(const SizedBox());
     c.dispose();
   });

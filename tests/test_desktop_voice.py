@@ -13,16 +13,23 @@ class Audio:
 def controller():return SessionController(model_factory=lambda _:object(),agent_factory=lambda *a,**k:object(),profiles={'local':{}})
 
 
-@pytest.mark.parametrize('action', ['test_output', 'start_capture'])
-@pytest.mark.parametrize('error_kind', ['runtime', 'device'])
+@pytest.mark.parametrize(('action', 'error_kind'), [
+    ('test_output', 'runtime'),
+    ('test_output', 'device'),
+    ('test_output', 'voice_unavailable'),
+    ('start_capture', 'runtime'),
+    ('start_capture', 'device'),
+])
 def test_voice_failures_do_not_expose_backend_exception_text(action, error_kind):
     httpx = pytest.importorskip('httpx')
     from odessy.application.desktop_voice import DesktopVoice
     from odessy.application.api import create_app
     from odessy.voice.native_audio import AudioDeviceUnavailable
+    from odessy.voice.tts import VoiceUnavailable
 
     private = 'private-driver-path /users/private/token-secret Traceback internal.py:123'
-    error = AudioDeviceUnavailable if error_kind == 'device' else RuntimeError
+    error = {'runtime': RuntimeError, 'device': AudioDeviceUnavailable,
+             'voice_unavailable': VoiceUnavailable}[error_kind]
 
     class BrokenAudio(Audio):
         async def start(self):
@@ -49,6 +56,7 @@ def test_voice_failures_do_not_expose_backend_exception_text(action, error_kind)
             for public_text in (response.text, state.text, str(events)):
                 assert 'token-secret' not in public_text
                 assert 'private-driver-path' not in public_text
+                assert 'internal.py:123' not in public_text
             if error_kind == 'device':
                 assert 'Settings > Audio devices' in state.json()['message']
         await voice.close()

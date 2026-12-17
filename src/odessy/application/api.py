@@ -1378,10 +1378,11 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 if voice_configuration is not None:await voice_configuration.refresh(app)
                 admission_open()
                 await desktop_voice.speak(controller,'Odessy audio output test.')
-                if desktop_voice.error:raise VoiceError(desktop_voice.error,503)
+                if desktop_voice.error:
+                    raise VoiceError('Audio output test failed. Check Settings > Audio devices and try again.',503)
                 return desktop_voice.snapshot(controller)
             raise VoiceError('Unsupported voice action',400)
-        except VoiceError as exc:raise HTTPException(exc.code,str(exc)) from None
+        except VoiceError as exc:raise HTTPException(exc.code,exc.public_message) from None
         except Exception:
             controller.emit('audio_error',{'message':'Audio unavailable; typed input remains available.'})
             raise HTTPException(503,'Audio unavailable; typed input remains available.') from None
@@ -1541,26 +1542,13 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
 
     @app.post('/v1/sessions/{sid}/plan')
     async def submit_plan(sid: str, request: Request):
-        """Build a role-based work plan from an intent and submit it for approval.
-
-        The request blocks until the high-risk approval is answered through the
-        usual approvals endpoint. Approval only authorizes the plan; execution is
-        performed separately via the agent.run tooling.
-        """
-        controller = find(sid)
-        submit_plan_fn = getattr(controller, 'submit_plan', None)
-        if not callable(submit_plan_fn):
-            raise HTTPException(503, 'Planning is not configured for this session')
+        find(sid)
         data = await body(request)
         if set(data) - {'intent', 'workspace'} or not isinstance(data.get('intent'), str):
             raise HTTPException(400, 'An intent string and optional workspace are required')
-        workspace = data.get('workspace', '')
-        if not isinstance(workspace, str):
+        if not isinstance(data.get('workspace', ''), str):
             raise HTTPException(400, 'workspace must be a string')
-        try:
-            return await submit_plan_fn(data['intent'], workspace=workspace)
-        except (ValueError, TypeError) as exc:
-            raise HTTPException(400, str(exc))
+        return {'status': 'error', 'reason': 'multi-step handoff planning is unavailable'}
 
     @app.get('/v1/sessions/{sid}/jobs')
     async def list_session_jobs(sid: str, request: Request):
@@ -1611,33 +1599,23 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
     async def cancel_session_job(sid: str, job_id: str):
         return await cancel(job_id, sid)
 
-    def runs_of(sid):
-        selected = find(sid).runs
-        if selected is None:
-            raise HTTPException(503, 'Handoff runs are not configured for this session')
-        return selected
+    # These compatibility routes only validate and reject; they never approve or start work.
+    def reject_retired_run(sid, *, plan=False):
+        find(sid)
+        family = 'Plan runs' if plan else 'Handoff runs'
+        raise HTTPException(503, f'{family} are not configured for this session')
 
-    async def confirmed_run(sid, name, values, action, *, selector=None):
-        """Each handoff decision is one approval, bound to what `confirm` shows."""
-        nonlocal pending_admissions
-        from odessy.runtime.types import ToolRequest
-        admission_open()
-        pending_admissions += 1
-        try:
-            runs = (selector or runs_of)(sid)
-            approved = await find(sid).confirm({'reason': 'Hand work between coding agents', 'risk': 'high'},
-                                               ToolRequest(name, values))
-            if not approved:
-                raise HTTPException(403, 'Handoff declined')
-            return public(await action(runs))
-        except PermissionError as exc:
-            raise HTTPException(403, str(exc))
-        except KeyError:
-            raise HTTPException(404, 'Run not found')
-        except (ValueError, TypeError) as exc:
-            raise HTTPException(400, str(exc))
-        finally:
-            pending_admissions -= 1
+    @app.get('/v1/sessions/{sid}/runs/{run_id}')
+    @app.get('/v1/sessions/{sid}/runs/{run_id}/artifact')
+    @app.post('/v1/sessions/{sid}/runs/{run_id}/cancel')
+    async def unavailable_run(sid: str, run_id: str):
+        reject_retired_run(sid)
+
+    @app.get('/v1/sessions/{sid}/plan-runs/{run_id}')
+    @app.get('/v1/sessions/{sid}/plan-runs/{run_id}/artifact')
+    @app.post('/v1/sessions/{sid}/plan-runs/{run_id}/cancel')
+    async def unavailable_plan_run(sid: str, run_id: str):
+        reject_retired_run(sid, plan=True)
 
     @app.post('/v1/sessions/{sid}/runs', status_code=202)
     async def submit_run(sid: str, request: Request):
@@ -1647,45 +1625,8 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
             raise HTTPException(400, 'flow, from_participant, from_task, to_participant and to_task are required')
         if not all(isinstance(value, str) for value in data.values()):
             raise HTTPException(400, 'Run fields must be strings')
-        return await confirmed_run(sid, 'agent.run', data, lambda runs: runs.start(**data, approved=True))
-
-    @app.get('/v1/sessions/{sid}/runs/{run_id}')
-    async def get_run(sid: str, run_id: str):
-        try:
-            return public(runs_of(sid).get(run_id))
-        except KeyError:
-            raise HTTPException(404, 'Run not found')
-
-    @app.get('/v1/sessions/{sid}/runs/{run_id}/artifact')
-    async def get_run_artifact(sid: str, run_id: str):
-        try:
-            return public(runs_of(sid).artifact(run_id))
-        except KeyError:
-            raise HTTPException(404, 'Run not found')
-        except ValueError as exc:
-            raise HTTPException(409, str(exc))
-
-    @app.post('/v1/sessions/{sid}/runs/{run_id}/continue')
-    async def continue_run(sid: str, run_id: str, request: Request):
-        data = await body(request)
-        if set(data) != {'artifact_sha256'} or not isinstance(data['artifact_sha256'], str):
-            raise HTTPException(400, 'artifact_sha256 is required')
-        values = {'run_id': run_id, 'artifact_sha256': data['artifact_sha256']}
-        return await confirmed_run(sid, 'agent.run_continue', values,
-                                   lambda runs: runs.continue_run(**values, approved=True))
-
-    @app.post('/v1/sessions/{sid}/runs/{run_id}/cancel')
-    async def cancel_run(sid: str, run_id: str):
-        try:
-            return public(await runs_of(sid).cancel(run_id))
-        except KeyError:
-            raise HTTPException(404, 'Run not found')
-
-    def plan_runs_of(sid):
-        selected = getattr(find(sid), 'plan_runs', None)
-        if selected is None:
-            raise HTTPException(503, 'Plan runs are not configured for this session')
-        return selected
+        admission_open()
+        reject_retired_run(sid)
 
     @app.post('/v1/sessions/{sid}/plan-runs', status_code=202)
     async def submit_plan_run(sid: str, request: Request):
@@ -1698,48 +1639,28 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
         for step in steps:
             if (not isinstance(step, dict) or
                     set(step) != {'role', 'participant', 'task', 'mode'} or
-                    not all(isinstance(step[key], str) for key in step)):
+                    not all(isinstance(value, str) for value in step.values())):
                 raise HTTPException(400, 'each step needs string role, participant, task and mode')
-        workspace = data.get('workspace', '')
-        if not isinstance(workspace, str):
+        if not isinstance(data.get('workspace', ''), str):
             raise HTTPException(400, 'workspace must be a string')
-        values = {'steps': steps, 'workspace': workspace}
-        return await confirmed_run(sid, 'agent.plan_run', values,
-                                   lambda manager: manager.start_plan(steps, workspace=workspace or None, approved=True),
-                                   selector=plan_runs_of)
+        admission_open()
+        reject_retired_run(sid, plan=True)
 
-    @app.get('/v1/sessions/{sid}/plan-runs/{run_id}')
-    async def get_plan_run(sid: str, run_id: str):
-        try:
-            return public(plan_runs_of(sid).get(run_id))
-        except KeyError:
-            raise HTTPException(404, 'Plan run not found')
-
-    @app.get('/v1/sessions/{sid}/plan-runs/{run_id}/artifact')
-    async def get_plan_run_artifact(sid: str, run_id: str):
-        try:
-            return public(plan_runs_of(sid).artifact(run_id))
-        except KeyError:
-            raise HTTPException(404, 'Plan run not found')
-        except ValueError as exc:
-            raise HTTPException(409, str(exc))
-
-    @app.post('/v1/sessions/{sid}/plan-runs/{run_id}/continue')
-    async def continue_plan_run(sid: str, run_id: str, request: Request):
+    async def validate_run_continuation(request):
         data = await body(request)
         if set(data) != {'artifact_sha256'} or not isinstance(data['artifact_sha256'], str):
             raise HTTPException(400, 'artifact_sha256 is required')
-        values = {'run_id': run_id, 'artifact_sha256': data['artifact_sha256']}
-        return await confirmed_run(sid, 'agent.plan_continue', values,
-                                   lambda manager: manager.continue_plan(**values, approved=True),
-                                   selector=plan_runs_of)
+        admission_open()
 
-    @app.post('/v1/sessions/{sid}/plan-runs/{run_id}/cancel')
-    async def cancel_plan_run(sid: str, run_id: str):
-        try:
-            return public(await plan_runs_of(sid).cancel(run_id))
-        except KeyError:
-            raise HTTPException(404, 'Plan run not found')
+    @app.post('/v1/sessions/{sid}/runs/{run_id}/continue')
+    async def continue_run(sid: str, run_id: str, request: Request):
+        await validate_run_continuation(request)
+        reject_retired_run(sid)
+
+    @app.post('/v1/sessions/{sid}/plan-runs/{run_id}/continue')
+    async def continue_plan_run(sid: str, run_id: str, request: Request):
+        await validate_run_continuation(request)
+        reject_retired_run(sid, plan=True)
 
     if device_jobs is not None:
         from odessy.devices.job_routes import register as register_device_jobs

@@ -46,17 +46,7 @@ See [current support](../current-status.md).
 
 ## Speech latency and acceleration
 
-Spoken main-panel turns consume genuine model-text sentences as they arrive.
-Providers without text deltas retain final-answer playback. Text-only turns do
-not start speech. Playback uses short sentences/phrases and prepares at most one
-phrase ahead; Stop invalidates remaining speech. This preserves natural phrasing
-instead of making one synthesis request per word.
-
-The external Piper runtime controls its own acceleration/thread settings; the
-current candidate uses the verified CPU-compatible runtime. Odessy's GPU fallback
-settings below describe retained Kokoro support, not a Piper GPU guarantee.
-
-Kokoro's automatic ONNX selection prefers a compatible installed accelerator and
-falls back to CPU when accelerator initialization fails. A GPU alone is not
-enough: its ONNX provider, drivers and model operators must be supported. No driver
-or GPU dependency is downloaded automatically. See [performance and verification](voice-performance.md).
+Spoken turns may play completed phrases before the answer finishes. Text-only
+turns do not start speech; providers without text deltas play the final answer.
+See [playback behavior and measurements](voice-performance.md) and
+[speech provider settings](../reference/speech-providers.md) for acceleration.

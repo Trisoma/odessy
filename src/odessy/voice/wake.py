@@ -13,7 +13,7 @@ confirmation as typed input.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
 
 from odessy.voice.frames import WAKE_FRAME_BYTES, WAKE_FRAME_MS
 
@@ -50,10 +50,16 @@ class WakeGate:
     frame_ms: int = WAKE_FRAME_MS
 
     def __post_init__(self) -> None:
-        if not 0.0 < self.threshold <= 1.0:
+        if (
+            isinstance(self.threshold, bool)
+            or not isinstance(self.threshold, (int, float))
+            or not 0.0 < self.threshold <= 1.0
+        ):
             raise ValueError("wake threshold must be greater than 0 and at most 1")
-        if self.debounce_ms < 0:
+        if isinstance(self.debounce_ms, bool) or not isinstance(self.debounce_ms, int) or self.debounce_ms < 0:
             raise ValueError("wake debounce must not be negative")
+        if isinstance(self.frame_ms, bool) or not isinstance(self.frame_ms, int) or self.frame_ms < 1:
+            raise ValueError("wake frame_ms must be positive")
 
     @property
     def debounce_frames(self) -> int:

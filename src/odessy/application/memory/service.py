@@ -14,7 +14,6 @@ from datetime import datetime, timedelta, timezone
 import difflib
 import math
 import re
-import sqlite3
 import struct
 import uuid
 from odessy.authority.redaction import redact_text
@@ -478,6 +477,8 @@ class MemoryService:
         text = _text(text)
         if kind not in CANDIDATE_KINDS:
             raise Invalid(f"kind must be one of: {', '.join(CANDIDATE_KINDS)}")
+        if isinstance(confidence, bool):
+            raise Invalid('confidence must be a number')
         try:
             confidence = float(confidence)
         except (TypeError, ValueError):
@@ -505,9 +506,10 @@ class MemoryService:
                     raise Conflict('A similar pending memory candidate already exists')
             enabled_rows = [
                 dict(row) for row in db.execute(
-                    'SELECT id, text, kind FROM memory_facts '
+                    'SELECT id, text, kind, expires_at FROM memory_facts '
                     f'WHERE {where} AND enabled = 1 ORDER BY updated_at DESC, id DESC',
                     params)
+                if not _is_expired(row['expires_at'], now)
             ]
             conflict = self._find_conflict(text, kind, enabled_rows)
             db.execute(
@@ -640,7 +642,12 @@ class MemoryService:
             now_dt = datetime.fromisoformat(now_str.replace('Z', '+00:00'))
         except ValueError:
             now_dt = datetime.now(timezone.utc)
-        cutoff = (now_dt - timedelta(days=max_age_days)).isoformat()
+        cutoff = (
+            (now_dt - timedelta(days=max_age_days))
+            .astimezone(timezone.utc)
+            .isoformat(timespec='microseconds')
+            .replace('+00:00', 'Z')
+        )
 
         def work(db):
             self._project(db, project_id)

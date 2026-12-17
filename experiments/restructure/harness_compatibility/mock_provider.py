@@ -206,6 +206,10 @@ class Handler(BaseHTTPRequestHandler):
         })
 
         if payload.get("stream"):
+            # The client can observe [DONE] before this handler reaches cleanup.
+            with _LOCK:
+                event = self.server.stream_completions.setdefault(prompt, threading.Event())
+                event.clear()
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
@@ -221,9 +225,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             finally:
                 self.close_connection = True
-                with _LOCK:
-                    event = self.server.stream_completions.setdefault(prompt, threading.Event())
-                    event.set()
+                event.set()
             return
 
         message: dict = {"role": "assistant", "content": "".join(chunks)}

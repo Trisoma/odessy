@@ -193,10 +193,6 @@ class RepeatGuard:
         self._chain_key = None
         self._count = 0
 
-    @property
-    def consecutive_count(self) -> int:
-        return self._count
-
 
 def build_guard(
     *,

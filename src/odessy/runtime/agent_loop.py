@@ -6,7 +6,7 @@ import inspect
 import json
 import time
 import uuid
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Protocol
 
@@ -16,11 +16,11 @@ from odessy.tools.mcp_client import build_client
 from odessy.execution.escalation import EscalationApproval, EscalationApprover, EscalationDeniedError, escalation_hint
 from odessy.authority.audit import current_audit
 from odessy.authority.redaction import redact_value
-from odessy.tools.external_tools import NamespacedServer, external_tool, public_name
+from odessy.tools.external_tools import external_tool, public_name
 from odessy.authority.policy import OdessyPolicy, decline_leaves_turn_open, refusal_leaves_turn_open
 from odessy.runtime.execution_target import ExecutionTargetResolver
 from odessy.runtime.hook_rules import TurnState, call_target
-from odessy.runtime.hooks import MAX_FINAL_TEXT_CHARS, HookSet, HookVerdict, tighten
+from odessy.runtime.hooks import MAX_FINAL_TEXT_CHARS, HookSet, tighten
 from odessy.runtime.turn_state import TurnContext
 from odessy.runtime.repeat_guard import RepeatGuard, build_guard
 from odessy.tools.tool_contracts import validate_tool_arguments
@@ -333,20 +333,12 @@ class OdessyAgent:
         return self._turn.turn_id
 
     @property
-    def _turn_text(self) -> str:
-        return self._turn.text
-
-    @property
     def _call_index(self) -> int:
         return self._turn.call_index
 
     @_call_index.setter
     def _call_index(self, value: int) -> None:
         self._turn.call_index = value
-
-    @property
-    def _hook_verdicts(self) -> dict[int, tuple[ToolRequest, HookVerdict, frozenset[str]]]:
-        return self._turn.hook_verdicts
 
     @property
     def _turn_stop_event(self) -> asyncio.Event | None:
@@ -360,15 +352,13 @@ class OdessyAgent:
     def _target_resolver(self) -> ExecutionTargetResolver:
         """Build the target resolver from current construction state.
 
-        Delegation providers are attached to the agent after construction by the
-        composition layer, so this is resolved on read rather than cached in
+        The delegation job manager is attached to the agent after construction by
+        the composition layer, so this is resolved on read rather than cached in
         ``__init__``. The resolver itself is stateless apart from those inputs.
         """
         return ExecutionTargetResolver(
             self._authorized_targets,
             delegation_jobs=getattr(self, '_delegation_jobs', None),
-            delegation_runs=getattr(self, '_delegation_runs', None),
-            delegation_plan_runs=getattr(self, '_delegation_plan_runs', None),
         )
 
     async def _generate(self, call: Callable[[], ModelAction] | str, *args: Any) -> ModelAction:

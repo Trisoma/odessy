@@ -83,15 +83,15 @@ def test_grants_are_one_use_named_and_expire():
     now = [0.0]
     grants = ApprovalGrants(ttl=10, clock=lambda: now[0])
     token = grants.issue("agent.delegate")
-    assert not grants.redeem(token, "agent.run")  # wrong tool, and now spent
+    assert not grants.redeem(token, "agent.cancel")  # wrong tool, and now spent
     assert not grants.redeem(token, "agent.delegate")
     token = grants.issue("agent.delegate")
     assert grants.redeem(token, "agent.delegate")
     assert not grants.redeem(token, "agent.delegate")
-    late = grants.issue("agent.run")
+    late = grants.issue("agent.cancel")
     now[0] = 11
-    assert not grants.redeem(late, "agent.run")
-    assert not grants.redeem("", "agent.run") and not grants.redeem(None, "agent.run")
+    assert not grants.redeem(late, "agent.cancel")
+    assert not grants.redeem("", "agent.cancel") and not grants.redeem(None, "agent.cancel")
 
 
 class _Profile:
@@ -108,8 +108,15 @@ def test_direct_and_proposed_delegations_share_one_rule():
     assert patch.action == "deny" and patch.rule == "collaboration_mode"
     unknown = collaboration_decision(ToolRequest("agent.delegate", {"participant": "nobody", "task": "t"}), participants)
     assert unknown.action == "deny"
-    handoff = collaboration_decision(ToolRequest("agent.run_continue", {}), participants)
-    assert handoff.action == "confirm" and handoff.risk == "high"
+
+
+@pytest.mark.parametrize("name", [
+    "agent.run", "agent.run_continue", "agent.run_status", "agent.run_cancel",
+    "agent.plan_run", "agent.plan_continue", "agent.plan_status", "agent.plan_cancel",
+])
+def test_retired_handoff_tools_default_to_deny(name):
+    decision = collaboration_decision(ToolRequest(name, {}), {"coder": _Profile()})
+    assert decision.action == "deny" and decision.rule == "tool_without_rule"
 
 
 def test_environment_allowlists_match_case_insensitively():

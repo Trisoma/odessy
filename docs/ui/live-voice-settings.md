@@ -4,8 +4,11 @@ The desktop saves STT, TTS, wake-word and audio-device settings through the exis
 configuration owner. A running installed or configured coordinator reloads those
 voice fields without replacing conversations, model configuration or workspace.
 
-- Idle audio: the saved configuration becomes active without restarting Odessy.
-- Recording, transcription, playback or wake listening: application is deferred.
+- Idle audio: Save refreshes the backend without a restart, even if the selected
+  device names did not change. Reselect an unplugged or ambiguous device; Odessy
+  will not silently substitute a different microphone. See the
+  [source verification](../verification/idle-audio-refresh-2026-11-17.md).
+- Recording, transcription, playback, wake listening or audio cancellation still draining: application is deferred.
   Stop the active audio operation (disable wake listening when enabled); the
   coordinator applies the saved settings once audio is idle.
 - The Settings save message reports applied, deferred or unconfirmed application.
