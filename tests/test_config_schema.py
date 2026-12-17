@@ -15,7 +15,7 @@ import pytest
 import odessy.cli as cli
 from odessy.config.config_file import default_config_file, read_env_file
 from odessy.config.interaction_timing import INTERACTION_TIMINGS, VOICE_SETTLING
-from odessy.config.schema import KNOWN_NAMES, Report, enforce_config, validate_config
+from odessy.config.schema import INTERNAL_NAMES, KNOWN_NAMES, Report, enforce_config, validate_config
 from odessy.interaction.broker import InteractionBroker
 from odessy.voice.config import VoiceConfig
 
@@ -360,3 +360,37 @@ def test_every_cloud_provider_has_a_fallback_model_setting() -> None:
 
     for name in CLOUD_PROVIDERS:
         assert f"ODESSY_CLOUD_{name.upper()}_MODEL" in KNOWN_NAMES
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "ODESSY_LOCAL_RETRIEVAL_MODEL_DIR",
+        "ODESSY_PIPER_EN_MODEL",
+        "ODESSY_PIPER_ES_MODEL",
+        "ODESSY_PIPER_ZH_MODEL",
+        "ODESSY_PAIRED_HOST",
+        "ODESSY_LINK_BIN",
+        "ODESSY_HOOKS_FILE",
+        "ODESSY_HOOKS_REQUIRED",
+        "ODESSY_VOICE_ROOT",
+    ],
+)
+def test_documented_supported_settings_are_declared(name: str) -> None:
+    assert name in KNOWN_NAMES
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "ODESSY_HARNESS_EXE",
+        "ODESSY_SSH_COMPUTER",
+        "ODESSY_RUNTIME_ENGINE",
+        "ODESSY_BRIDGE_TOKEN",
+        "ODESSY_MULTILINGUAL_TEST_ASSETS",
+    ],
+)
+def test_internal_process_names_are_recognized_without_becoming_settings(name: str) -> None:
+    assert name in INTERNAL_NAMES
+    assert name not in KNOWN_NAMES
+    assert validate_config({name: "1"}).issues == ()

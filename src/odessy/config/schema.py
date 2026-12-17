@@ -19,7 +19,8 @@ Three rules, in order of how much they matter:
    recorded lesson: configuration that is silently dropped is more dangerous than
    configuration that is refused. ``ODESSY_WHISPER_MODLE=...`` *looks* set and does
    nothing, and the symptom appears far from the typo. The warning names the closest
-   real setting.
+   real setting. Internal process, installer and tooling names are recognized but are
+   not published as settings in the desktop inventory.
 
 Values are never echoed unredacted, and a secret's value is never echoed at all: an
 error message is printed to a terminal and may be pasted into a bug report.
@@ -73,6 +74,30 @@ _BOOLEAN_VALUES = ("on", "off", "true", "false", "yes", "no", "1", "0")
 #: ``ODESSY_CLOUD_<BACKEND>_MODEL`` override the primary model for one fallback
 #: backend. Kept in step with ``CLOUD_PROVIDERS`` by a test.
 _CLOUD_FALLBACK_MODELS = ("claude", "openai", "deepseek", "qwen", "kimi", "custom")
+
+#: Names Odessy reads or writes for internal process, service, installer and
+#: developer plumbing. They are recognized so validation does not misreport them
+#: as typos, but stay out of ``SETTINGS``: they are not user-editable runtime
+#: settings and must not appear in the desktop settings inventory.
+INTERNAL_NAMES: frozenset[str] = frozenset({
+    "ODESSY_ARGUMENTS", "ODESSY_BRIDGE_PORT", "ODESSY_BRIDGE_TOKEN",
+    "ODESSY_HARNESS_BRIDGE", "ODESSY_HARNESS_EXE", "ODESSY_HARNESS_EXTERNAL_TOOLS",
+    "ODESSY_HARNESS_HOME", "ODESSY_HARNESS_NODE", "ODESSY_HARNESS_NODE_TOOLS",
+    "ODESSY_HARNESS_PASS_ENV", "ODESSY_HARNESS_PATCH", "ODESSY_HARNESS_PROFILE",
+    "ODESSY_HARNESS_PROVIDER_KEY", "ODESSY_HARNESS_RUNTIME_DIR",
+    "ODESSY_HARNESS_SHUTDOWN_TIMEOUT", "ODESSY_HARNESS_STARTUP_TIMEOUT",
+    "ODESSY_HARNESS_TOOLS", "ODESSY_HARNESS_TOOL_PYTHON", "ODESSY_HARNESS_TOOL_ROSTER",
+    "ODESSY_HARNESS_TURN_TIMEOUT", "ODESSY_HARNESS_VERSION", "ODESSY_HARNESS_WORKSPACE",
+    "ODESSY_HOOK_EVENT", "ODESSY_WORKSPACE",
+    "ODESSY_LINK_NODE", "ODESSY_LINK_STATE_DIR", "ODESSY_MCP_TOKEN",
+    "ODESSY_MULTILINGUAL_TEST_ASSETS", "ODESSY_POWERSHELL", "ODESSY_RUNTIME_ENGINE",
+    "ODESSY_SESSION_STATE_DIR", "ODESSY_SETUP_PAYLOAD", "ODESSY_SHORTCUT",
+    "ODESSY_SSH_ALIAS", "ODESSY_SSH_ASKPASS", "ODESSY_SSH_AUTHENTICATION",
+    "ODESSY_SSH_BIN", "ODESSY_SSH_COMPUTER", "ODESSY_SSH_CONFIG",
+    "ODESSY_SSH_DISPLAY_NAME", "ODESSY_SSH_HOST_ID", "ODESSY_SSH_MONITORING",
+    "ODESSY_SSH_PASSWORD_TOKEN", "ODESSY_SSH_PASSWORD_URL",
+    "ODESSY_TOOL_CONTROL_TOKEN", "ODESSY_WAKE_ASSET_DIR",
+})
 
 
 @dataclass(frozen=True)
@@ -186,6 +211,8 @@ SETTINGS: tuple[Setting, ...] = (
        "bearer token returned by the paired laptop's tool server", allow_empty=True),
     _s("ODESSY_MCP_SERVER_URLS", "url_list", "comma-separated remote MCP endpoints",
        allow_empty=True),
+    _s("ODESSY_PAIRED_HOST", "text", "the configured paired execution host alias"),
+    _s("ODESSY_LINK_BIN", "file", "the odessy-link executable", allow_empty=True),
     # -- local model --------------------------------------------------------
     _s("ODESSY_MODEL_BACKEND", "backend", "the selected model backend"),
     _s("ODESSY_MODEL_NAME", "model", "the model to request from Ollama"),
@@ -259,6 +286,8 @@ SETTINGS: tuple[Setting, ...] = (
        minimum=0, allow_empty=True),
     _s("ODESSY_CLOUD_BUDGET_COST", "float", "the per-run cost ceiling",
        minimum=0, allow_empty=True),
+    _s("ODESSY_LOCAL_RETRIEVAL_MODEL_DIR", "dir",
+       "directory with the pinned local encoder files", allow_empty=True),
     # -- human interaction --------------------------------------------------
     *(_timing(item) for item in INTERACTION_TIMINGS),
     # -- files and logs -----------------------------------------------------
@@ -273,6 +302,9 @@ SETTINGS: tuple[Setting, ...] = (
     _s("ODESSY_EGRESS_FILE", "path",
        "the cloud egress log (empty turns it off)", allow_empty=True),
     _s("ODESSY_API_TOKEN", "secret", "the API server's bearer token", allow_empty=True),
+    _s("ODESSY_HOOKS_FILE", "file", "the hooks configuration file", allow_empty=True),
+    _s("ODESSY_HOOKS_REQUIRED", "flag", "refuse to start when the hooks file is missing",
+       allow_empty=True),
     # -- voice --------------------------------------------------------------
     _s("ODESSY_STT_PROVIDER", "text", "registered name or trusted module:factory"),
     _s("ODESSY_TTS_PROVIDER", "text", "registered name or trusted module:factory"),
@@ -290,6 +322,10 @@ SETTINGS: tuple[Setting, ...] = (
        required_in=("voice",), fallback="voices-v1.0.bin"),
     _s("ODESSY_KOKORO_PYTORCH_MODEL_DIR", "dir",
        "the Kokoro PyTorch model directory", allow_empty=True),
+    _s("ODESSY_PIPER_EN_MODEL", "file", "the English Piper ONNX voice", allow_empty=True),
+    _s("ODESSY_PIPER_ZH_MODEL", "file", "the Mandarin Piper ONNX voice", allow_empty=True),
+    _s("ODESSY_PIPER_ES_MODEL", "file", "the Spanish Piper ONNX voice", allow_empty=True),
+    _s("ODESSY_VOICE_ROOT", "path", "override the voice assets root", allow_empty=True),
     _s("ODESSY_WAKE_MODEL", "file", "the openWakeWord model",
        required_in=("wake",), allow_empty=True,
        fallback_provider=_wake_model_default,
@@ -477,9 +513,7 @@ def _check_value(
     kind = setting.kind
     shown = _show(setting, value)
 
-    if kind in {"text", "path"}:
-        return []
-    if kind == "secret":
+    if kind in {"text", "path", "secret"}:
         return []
 
     if kind == "int":
@@ -637,7 +671,7 @@ def _unknown_settings(source: Mapping[str, str]) -> list[Issue]:
     issues: list[Issue] = []
     for name in sorted(source):
         upper = name.upper()
-        if not upper.startswith("ODESSY_") or name in known:
+        if not upper.startswith("ODESSY_") or name in known or name in INTERNAL_NAMES:
             continue
         if any(upper.startswith(prefix) for prefix in _IGNORED_PREFIXES):
             continue
