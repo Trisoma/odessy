@@ -404,3 +404,32 @@ assert.ok(nodes.has('question-q'));
 '''
     result = subprocess.run([node, '-e', harness + script + assertions], text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_retired_handoff_routes_keep_their_unavailable_responses():
+    async def run():
+        app = create_app(lambda: SessionController(model_factory=lambda name: name,
+            agent_factory=Agent, profiles={'local': {}}), token='secret')
+        headers = {'Authorization': 'Bearer secret'}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                     headers=headers) as client:
+            sid = (await client.post('/v1/sessions')).json()['id']
+            route = '/v1/sessions/' + sid
+            assert (await client.get(route)).json()['handoffs_available'] is False
+            runs = await client.post(route + '/runs', json={
+                'flow': 'document_to_code', 'from_participant': 'claude', 'from_task': 'a',
+                'to_participant': 'codex', 'to_task': 'b'})
+            assert runs.status_code == 503
+            assert runs.json()['detail'] == 'Handoff runs are not configured for this session'
+            assert (await client.get(route + '/runs/' + 'a' * 32)).status_code == 503
+            assert (await client.post(route + '/runs/' + 'a' * 32 + '/continue',
+                                      json={'artifact_sha256': 'b' * 64})).status_code == 503
+            plan_runs = await client.post(route + '/plan-runs', json={'steps': []})
+            assert plan_runs.status_code == 503
+            assert plan_runs.json()['detail'] == 'Plan runs are not configured for this session'
+            plan = await client.post(route + '/plan', json={'intent': 'x'})
+            assert plan.status_code == 200
+            assert plan.json() == {'status': 'error', 'reason': 'multi-step handoff planning is unavailable'}
+            assert (await client.get('/v1/sessions/missing/runs/' + 'a' * 32)).status_code == 404
+            await client.delete(route)
+    asyncio.run(run())

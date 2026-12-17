@@ -71,38 +71,13 @@ def test_an_unknown_tool_is_left_to_the_dispatcher() -> None:
 def test_delegation_targets_use_the_injected_preflight() -> None:
     server = _Server()
     jobs = SimpleNamespace(preflight_submission=lambda *, host: {"host": host})
-    runs = SimpleNamespace(
-        preflight_start=lambda *, host: {"host": host, "stage": "run-start"},
-        preflight_continue=lambda *, run_id: {"run_id": run_id, "stage": "run-continue"},
-    )
-    plan_runs = SimpleNamespace(
-        preflight_plan=lambda *, host: {"host": host, "stage": "plan-start"},
-        preflight_continue=lambda *, plan_id: {"plan_id": plan_id, "stage": "plan-continue"},
-    )
-    resolver = ExecutionTargetResolver(
-        (server,), delegation_jobs=jobs, delegation_runs=runs, delegation_plan_runs=plan_runs
-    )
-    cases = (
-        (_Action("agent.delegate", host="peer-a"), {"host": "peer-a"}),
-        (_Action("agent.run", host="peer-b"), {"host": "peer-b", "stage": "run-start"}),
-        (_Action("agent.run_continue", run_id="run-1"), {"run_id": "run-1", "stage": "run-continue"}),
-        (_Action("agent.plan_run", host="peer-c"), {"host": "peer-c", "stage": "plan-start"}),
-        (_Action("agent.plan_continue", plan_id="plan-1"), {"plan_id": "plan-1", "stage": "plan-continue"}),
-    )
-    for action, expected in cases:
-        target = resolver.identity(action, {action.name: (None, server)})
-        assert {key: target[key] for key in expected} == expected
+    resolver = ExecutionTargetResolver((server,), delegation_jobs=jobs)
+    target = resolver.identity(_Action("agent.delegate", host="peer-a"), {"agent.delegate": (None, server)})
+    assert target["host"] == "peer-a"
 
 
-@pytest.mark.parametrize(("name", "provider"), (
-    ("agent.delegate", "Delegation"),
-    ("agent.run", "Handoff"),
-    ("agent.run_continue", "Handoff"),
-    ("agent.plan_run", "Plan"),
-    ("agent.plan_continue", "Plan"),
-))
-def test_a_missing_preflight_provider_fails_closed(name: str, provider: str) -> None:
+def test_a_missing_delegation_preflight_provider_fails_closed() -> None:
     server = _Server()
     resolver = ExecutionTargetResolver((server,))
-    with pytest.raises(PermissionError, match=f"{provider} target preflight is unavailable"):
-        resolver.identity(_Action(name), {name: (None, server)})
+    with pytest.raises(PermissionError, match="Delegation target preflight is unavailable"):
+        resolver.identity(_Action("agent.delegate"), {"agent.delegate": (None, server)})

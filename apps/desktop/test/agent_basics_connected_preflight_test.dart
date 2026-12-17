@@ -228,7 +228,6 @@ void main() {
           ('Devices', 'devices'),
           ('Workspaces', 'workspaces'),
           ('Jobs', 'jobs'),
-          ('Handoffs', 'handoffs'),
         ]) {
           await tester.tap(find.byTooltip(destination).first);
           await settleNetwork();
