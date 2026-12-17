@@ -40,13 +40,17 @@ class ResourceLimits:
     cpu_seconds: int | None = 120
 
     def to_arguments(self) -> dict[str, int]:
-        return {key: value for key, value in asdict(self).items() if value}
+        return {
+            key: value
+            for key, value in asdict(self).items()
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0
+        }
 
     @classmethod
     def from_arguments(cls, value: Mapping[str, Any] | None) -> "ResourceLimits | None":
         """Limits from a call, validated and clamped; None when the call sent none."""
 
-        if not value:
+        if not isinstance(value, Mapping) or not value:
             return None
         fields: dict[str, int | None] = {}
         for key, ceiling in _CEILINGS.items():
@@ -69,11 +73,11 @@ def posix_preexec(limits: ResourceLimits | None) -> Callable[[], None] | None:
     import resource
 
     wanted: list[tuple[int, int]] = []
-    if limits.memory_mb:
+    if limits.memory_mb is not None and limits.memory_mb > 0:
         wanted.append((resource.RLIMIT_DATA, limits.memory_mb * 1024 * 1024))
-    if limits.file_size_mb:
+    if limits.file_size_mb is not None and limits.file_size_mb > 0:
         wanted.append((resource.RLIMIT_FSIZE, limits.file_size_mb * 1024 * 1024))
-    if limits.cpu_seconds:
+    if limits.cpu_seconds is not None and limits.cpu_seconds > 0:
         wanted.append((resource.RLIMIT_CPU, limits.cpu_seconds))
     if not wanted:
         return None
@@ -126,6 +130,8 @@ def exceeded_limit(returncode: int | None) -> str | None:
     if returncode is None or returncode == 0 or os.name == "nt":
         return None
     signum = -returncode if returncode < 0 else returncode - 128
+    if signum <= 0:
+        return None
     if signum == getattr(signal, "SIGXCPU", -1):
         return "cpu_seconds"
     if signum == getattr(signal, "SIGXFSZ", -1):
