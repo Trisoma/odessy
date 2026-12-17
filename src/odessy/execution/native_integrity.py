@@ -36,7 +36,7 @@ def _resolve_within(base: Path, rel: str) -> Path | None:
             return None
         base_resolved = base.resolve()
         resolved = (base_resolved / candidate).resolve()
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):
         return None
     if not resolved.is_relative_to(base_resolved):
         return None
@@ -98,8 +98,11 @@ def locked_package_version(node_modules_dir: Path, package: str) -> str | None:
     package_dir = _resolve_within(node_modules_dir, package)
     if package_dir is None:
         return None
+    manifest_path = _resolve_within(node_modules_dir, str(Path(package) / "package.json"))
+    if manifest_path is None:
+        return None
     try:
-        manifest = json.loads((package_dir / "package.json").read_text("utf-8"))
+        manifest = json.loads(manifest_path.read_text("utf-8"))
     except (OSError, ValueError, TypeError):
         return None
     version = manifest.get("version") if isinstance(manifest, dict) else None
