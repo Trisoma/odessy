@@ -457,13 +457,25 @@ class ConversationStore:
             args.append(project_id)
         if cursor is not None:
             position = _decode_cursor(cursor)
-            if {key: position.get(key) for key in scope} != scope:
+            if (not isinstance(position.get('archived'), bool)
+                    or {key: position.get(key) for key in scope} != scope):
                 raise Conflict('Cursor does not belong to this query')
+            cursor_pinned = position.get('pinned')
+            cursor_updated_at = position.get('updated_at')
+            cursor_id = position.get('id')
+            if (isinstance(cursor_pinned, bool)
+                    or not isinstance(cursor_pinned, int)
+                    or cursor_pinned not in (0, 1)
+                    or not isinstance(cursor_updated_at, str)
+                    or not cursor_updated_at
+                    or not isinstance(cursor_id, str)
+                    or not _ID.match(cursor_id)):
+                raise Invalid('Invalid cursor')
             conditions.append('(pinned < ? OR (pinned = ? AND (updated_at < ? '
                               'OR (updated_at = ? AND id < ?))))')
-            args.extend((position.get('pinned'), position.get('pinned'),
-                         position.get('updated_at'), position.get('updated_at'),
-                         position.get('id')))
+            args.extend((cursor_pinned, cursor_pinned,
+                         cursor_updated_at, cursor_updated_at,
+                         cursor_id))
         where = ' WHERE ' + ' AND '.join(conditions)
         rows = self._read(lambda db: [dict(row) for row in db.execute(
             'SELECT * FROM conversations' + where +
@@ -548,6 +560,8 @@ class ConversationStore:
         if before_undo is not None and (kind != 'undo' or expected_revision is None):
             raise Invalid('A guarded restore requires a revision and an undo event')
         _check_id(conversation_id)
+        if expected_revision is not None:
+            expected_revision = _check_int(expected_revision, 'expected_revision', 0)
         event_id = _check_text(event_id, 'event_id', 200)
         if kind not in KINDS:
             raise Invalid('Unknown event kind')
@@ -643,6 +657,14 @@ class ConversationStore:
             position = _decode_cursor(cursor)
             if {key: position.get(key) for key in scope} != scope:
                 raise Conflict('Cursor does not belong to this query')
+            cursor_cid = position.get('conversation_id')
+            cursor_seq = position.get('sequence')
+            if (not isinstance(cursor_cid, str)
+                    or not _ID.match(cursor_cid)
+                    or isinstance(cursor_seq, bool)
+                    or not isinstance(cursor_seq, int)
+                    or cursor_seq < 0):
+                raise Invalid('Invalid cursor')
         else:
             position = None
 
