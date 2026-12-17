@@ -875,42 +875,44 @@ class SessionController:
         name = request_value.get('name', 'unknown action')
         arguments = request_value.get('arguments', {})
         risk = decision_value.get('risk', 'high')
-        if name == 'agent.delegate' and not hasattr(self.jobs, 'preflight_submission'):
-            await self._screen_direct(name, arguments, risk)
-        if name == 'agent.delegate' and hasattr(self.jobs, 'preflight_submission'):
-            from pathlib import Path
-            from odessy.authority.action_approval import build_action_approval
-            from odessy.authority.policy import OdessyPolicy
-            from odessy.runtime.types import PolicyDecision
-            def target():
-                return self.jobs.preflight_submission(arguments.get('participant'), arguments.get('task'),
-                    mode=arguments.get('mode', 'advice'), workspace=arguments.get('workspace'))
-            # The job manager's preflight first, for its specific messages; then the same
-            # rule the agent's policy applies to these calls, so a request from the
-            # desktop is held to exactly what a proposed one is.
-            identity = target()
-            rule = self._collaboration_rule(name, arguments)
-            if rule is not None and rule.action == 'deny':
-                # A request the config cannot carry out, reported as before (400).
-                raise ValueError(f'{name} refused: {rule.reason}')
-            # Screen against the workspace the job will really use: without a
-            # `workspace` field a delegation runs in its participant's configured one.
-            await self._screen_direct(name, {**arguments, 'workspace': identity['workspace']}, risk)
-            policy = OdessyPolicy(Path.cwd())
-            if rule is not None:
-                order = {'low': 0, 'medium': 1, 'high': 2}
-                risk = max(risk, rule.risk, key=lambda value: order.get(value, 2))
-                bound_decision = PolicyDecision('confirm', rule.reason, risk, rule=rule.rule)
+        if name == 'agent.delegate':
+            preflight = getattr(self.jobs, 'preflight_submission', None)
+            if preflight is None:
+                await self._screen_direct(name, arguments, risk)
             else:
-                bound_decision = PolicyDecision('confirm', 'Delegate using configured child-agent permissions', risk)
-            bound_request = ToolRequest(name, arguments)
-            plan = build_action_approval(bound_request, bound_decision, policy,
-                call_id=uuid.uuid4().hex, execution_target=identity)
-            if not await self.confirm_action(plan.public_dict()):
-                return False
-            if not plan.matches(bound_request, bound_decision, policy, execution_target=target()):
-                raise PermissionError('Delegation action, profile or execution target changed; new approval required')
-            return True
+                from pathlib import Path
+                from odessy.authority.action_approval import build_action_approval
+                from odessy.authority.policy import OdessyPolicy
+                from odessy.runtime.types import PolicyDecision
+                def target():
+                    return preflight(arguments.get('participant'), arguments.get('task'),
+                        mode=arguments.get('mode', 'advice'), workspace=arguments.get('workspace'))
+                # The job manager's preflight first, for its specific messages; then the same
+                # rule the agent's policy applies to these calls, so a request from the
+                # desktop is held to exactly what a proposed one is.
+                identity = target()
+                rule = self._collaboration_rule(name, arguments)
+                if rule is not None and rule.action == 'deny':
+                    # A request the config cannot carry out, reported as before (400).
+                    raise ValueError(f'{name} refused: {rule.reason}')
+                # Screen against the workspace the job will really use: without a
+                # `workspace` field a delegation runs in its participant's configured one.
+                await self._screen_direct(name, {**arguments, 'workspace': identity['workspace']}, risk)
+                policy = OdessyPolicy(Path.cwd())
+                if rule is not None:
+                    order = {'low': 0, 'medium': 1, 'high': 2}
+                    risk = max(risk, rule.risk, key=lambda value: order.get(value, 2))
+                    bound_decision = PolicyDecision('confirm', rule.reason, risk, rule=rule.rule)
+                else:
+                    bound_decision = PolicyDecision('confirm', 'Delegate using configured child-agent permissions', risk)
+                bound_request = ToolRequest(name, arguments)
+                plan = build_action_approval(bound_request, bound_decision, policy,
+                    call_id=uuid.uuid4().hex, execution_target=identity)
+                if not await self.confirm_action(plan.public_dict()):
+                    return False
+                if not plan.matches(bound_request, bound_decision, policy, execution_target=target()):
+                    raise PermissionError('Delegation action, profile or execution target changed; new approval required')
+                return True
         scopes = ['authorization']
         if arguments.get('execution_mode') == 'escalated' or arguments.get('mode') == 'escalated':
             scopes.append('escalation')
@@ -1158,19 +1160,8 @@ class SessionController:
             # are still queued. Deliver them before the turn's closing events: a
             # client must see them in the order they happened, and the turn must not
             # return with its own announcements missing from its events.
-            self._flush_thread_events()
-            if not self._stop.is_set():
-                recorder = getattr(self, '_conversation_recorder', None)
-                if recorder is not None:
-                    self._record_command_outputs(result, recorder)
-                    recorder.settle(self._public(result.final_text))
-                if remember:
-                    self.memory.add(self._public(text), self._public(result.final_text))
-                self.emit('transcript', {'role': 'assistant', 'text': result.final_text})
-            self.emit('usage', getattr(result, 'metrics', {}))
-            self.emit('cost', ledger.report())
-            self.emit('result', result)
-            self._finish_turn(turn, SETTLED)
+            self._complete_turn(turn, result, ledger, user_text=text, remember=remember,
+                                settle=not self._stop.is_set())
             return result
         except asyncio.CancelledError:
             self.emit('stopped')
@@ -1182,15 +1173,37 @@ class SessionController:
             raise
         finally:
             self._flush_thread_events()
-            self._loop = None
             if announce is not None:
                 model._announce = announce
             if self.collaboration is not None:
                 self.collaboration.event_sink = sink
-            self.interactions.end_turn()
-            self.active_profile = None
-            self._active_model = None
-            self._task = None
+            self._end_turn_state()
+
+    def _complete_turn(self, turn, result, ledger, *, user_text, remember, settle):
+        """Publish one completed turn's durable and client-visible outcomes once."""
+        self._flush_thread_events()
+        if settle:
+            recorder = getattr(self, '_conversation_recorder', None)
+            if recorder is not None:
+                self._record_command_outputs(result, recorder)
+                recorder.settle(self._public(result.final_text))
+            # The reply is complete: its last sentence is spoken before the answer is
+            # compared with what was already heard.
+            self._end_engine_speech()
+            if remember:
+                self.memory.add(self._public(user_text), self._public(result.final_text))
+            self.emit('transcript', {'role': 'assistant', 'text': result.final_text})
+        self.emit('usage', getattr(result, 'metrics', {}))
+        self.emit('cost', ledger.report())
+        self.emit('result', result)
+        self._finish_turn(turn, SETTLED)
+
+    def _end_turn_state(self):
+        self._loop = None
+        self.interactions.end_turn()
+        self.active_profile = None
+        self._active_model = None
+        self._task = None
 
     def _record_command_outputs(self, result, recorder):
         from .workspace_inspector import recorded_outputs
@@ -1262,21 +1275,8 @@ class SessionController:
             result = await self.runtime.run_turn(engine_text)
             # Transient deltas were queued while the turn ran. Deliver them before the
             # committed message so a consumer never sees text after the answer.
-            self._flush_thread_events()
-            recorder = getattr(self, '_conversation_recorder', None)
-            if recorder is not None:
-                self._record_command_outputs(result, recorder)
-                recorder.settle(self._public(result.final_text))
-            # The reply is complete: its last sentence is spoken now, before the answer
-            # is compared with what was already heard.
-            self._end_engine_speech()
-            if remember:
-                self.memory.add(self._public(original), self._public(result.final_text))
-            self.emit('transcript', {'role': 'assistant', 'text': result.final_text})
-            self.emit('usage', getattr(result, 'metrics', {}))
-            self.emit('cost', ledger.report())
-            self.emit('result', result)
-            self._finish_turn(turn, SETTLED)
+            self._complete_turn(turn, result, ledger, user_text=original,
+                                remember=remember, settle=True)
             return result
         except TurnCancelled as exc:
             # The engine confirmed the cancellation: its partial text is not the answer, and
@@ -1306,11 +1306,7 @@ class SessionController:
                 watcher.cancel()
                 await asyncio.gather(watcher, return_exceptions=True)
             self._flush_thread_events()
-            self._loop = None
-            self.interactions.end_turn()
-            self.active_profile = None
-            self._active_model = None
-            self._task = None
+            self._end_turn_state()
             self._last_stop = None
 
     def _local_cancel_outcome(self):
