@@ -123,7 +123,7 @@ and [the current support matrix](current-status.md).
 | `execution/` | Host isolation, resource limits and execution providers |
 | `tools/` | MCP clients, servers and guarded tool transport |
 | `voice/` | Audio capture, playback, speech providers and voice interaction |
-| `collaboration/` | Participants, jobs and handoffs |
+| `collaboration/` | Participants, consultations and coding jobs |
 | `config/` | Configuration loading, validation and diagnostics |
 | `setup/` | Installation, maintenance and component configuration |
 | `monitoring/`, `ssh/`, `devices/` | Host monitoring, SSH identity and device declarations |

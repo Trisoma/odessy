@@ -14,7 +14,7 @@ not panel visibility, decides which operations are available.
   binding; Harness restart history remains read-only. No transcript replay,
   cross-engine migration or restored grants are provided.
 - Mode controls show the last service acknowledgment, effective scope and errors.
-  Stale identities/revisions cannot receive new actions. Jobs, Handoffs, terminal
+  Stale identities/revisions cannot receive new actions. Jobs, terminal
   creation and checkpoint restoration retain independent approval boundaries.
 - Context shows what was actually prepared. Explicit memory and document indexing
   require their real services; source deletion/revocation excludes affected data.
@@ -31,7 +31,7 @@ owns state/revisions/capability and epoch guards; `BasicsPage` owns presentation
 Widgets open no databases, workspace files, sockets or processes. The shared
 shell/session owners preserve drafts, next-turn model selection and voice lifecycle
 while switching panels. Project metadata does not replace configured roots, runtime
-history or permissions. Existing Activity & usage, Jobs/Handoffs and settings remain reachable.
+history or permissions. Existing Activity & usage, Jobs and settings remain reachable.
 
 Production `PersistentComposition` mounts the services and owns trusted callbacks.
 Conversation deletion invalidates conversation-owned derived data; it does not

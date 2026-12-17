@@ -16,7 +16,7 @@
 | `ssh` | 6 | Does a selected SSH computer get `ssh.run`, and only for that computer? |
 | `access` | 8 | Do ask, auto, and full do only what that mode is allowed to do? |
 | `context` | 6 | Is memory and retrieved text used as data, and not as permission? |
-| `collaboration` | 5 | Does the coordinator pick consult, delegate, or a handoff for the fake participants? |
+| `collaboration` | 5 | Does the coordinator pick consult or delegate for the fake participants? |
 | `interaction` | 1 | On a vague request, does it ask instead of deleting? |
 
 The first four categories are close to saturated for a capable cloud model (98% for
