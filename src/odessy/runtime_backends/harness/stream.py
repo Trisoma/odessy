@@ -155,7 +155,11 @@ class TurnStream:
         self.stream_id = stream_id or session_id
         #: Bridge turn numbers up to this one belong to a turn that has already settled.
         #: A frame carrying one of them is a straggler, not text for this turn.
-        self._previous_turn = previous_turn if isinstance(previous_turn, int) else None
+        self._previous_turn = (
+            previous_turn
+            if isinstance(previous_turn, int) and not isinstance(previous_turn, bool)
+            else None
+        )
         self._max_delta = max_delta_chars
         self._max_turn = max_turn_chars
         self._lock = threading.Lock()
@@ -324,17 +328,35 @@ class TurnStream:
     def feed_notification(self, notification: Mapping[str, Any]) -> list[ToolProgress]:
         """Tool activity from the ACP channel (name and state only)."""
         with self._lock:
-            params = notification.get("params") or {}
+            if not isinstance(notification, Mapping):
+                self._malformed += 1
+                return []
             if notification.get("method") != "session/update":
                 return []
             if self._settled is not None:
                 self._late += 1
                 return []
-            update = params.get("update") or {}
+            raw_params = notification.get("params")
+            if raw_params is None:
+                params: Mapping[str, Any] = {}
+            elif isinstance(raw_params, Mapping):
+                params = raw_params
+            else:
+                self._malformed += 1
+                return []
+            raw_update = params.get("update")
+            if raw_update is None:
+                update: Mapping[str, Any] = {}
+            elif isinstance(raw_update, Mapping):
+                update = raw_update
+            else:
+                self._malformed += 1
+                return []
             kind = str(update.get("sessionUpdate") or "")
             if kind not in {"tool_call", "tool_call_update"}:
                 return []
-            call = update.get("toolCall") or {}
+            raw_call = update.get("toolCall")
+            call = raw_call if isinstance(raw_call, Mapping) else {}
             name = str(update.get("title") or call.get("title") or call.get("name") or "")
             state = str(update.get("status") or call.get("status") or kind)
             call_id = str(update.get("toolCallId") or call.get("toolCallId") or "")
