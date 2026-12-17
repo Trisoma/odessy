@@ -23,7 +23,6 @@ from typing import Any, Callable, Mapping
 from .contracts import (
     DEFAULT_ENGINE,
     ENGINES,
-    EngineName,
     RuntimeSelectionError,
     RuntimeSession,
     RuntimeUnavailable,
