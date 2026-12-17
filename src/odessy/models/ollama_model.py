@@ -297,40 +297,20 @@ class OllamaModel:
             self,
             user_text,
             diagnostics,
-            attempt=lambda d: self._chat_action(
-                user_text, system_prompt, tools, fallback_prompt, d
+            attempt=lambda d: _chat_action(
+                self, user_text, system_prompt, tools, fallback_prompt, d
             ),
-            repair=lambda repair_prompt, d: self._chat_action(
-                user_text, repair_prompt, tools, repair_prompt, d,
+            repair=lambda repair_prompt, d: _chat_action(
+                self,
+                user_text,
+                repair_prompt,
+                tools,
+                repair_prompt,
+                d,
                 generation_field="repair_generation_ms",
             ),
             first_failure="native tool call rejected",
             repaired="repaired native tool call",
-        )
-
-    def _chat_action(
-        self,
-        user_text: str,
-        system_prompt: str,
-        tools: list[dict[str, Any]],
-        fallback_prompt: str,
-        diagnostics: ModelTurnDiagnostics,
-        *,
-        generation_field: str = "proposal_generation_ms",
-    ) -> ModelAction:
-        messages = [
-            {"role": "system", "content": system_prompt},
-            *_history_messages(self),
-            {"role": "user", "content": user_text},
-        ]
-        return _request_action(
-            self,
-            diagnostics=diagnostics,
-            generation_field=generation_field,
-            messages=messages,
-            tools=tools,
-            parse=lambda response: _extract_model_action_from_chat(response, user_text),
-            fallback_messages=[{"role": "user", "content": fallback_prompt}],
         )
 
     def _chat(
@@ -826,6 +806,41 @@ def _request_action(
                 "proposal_parsing_ms",
                 _elapsed_ms(parse_started),
             )
+
+
+def _chat_action(
+    model: Any,
+    user_text: str,
+    system_prompt: str,
+    tools: list[dict[str, Any]] | None,
+    fallback_prompt: str | None,
+    diagnostics: ModelTurnDiagnostics,
+    *,
+    generation_field: str = "proposal_generation_ms",
+    parse: Callable[[dict[str, Any]], ModelAction] | None = None,
+    fallback_parse: Callable[[dict[str, Any]], ModelAction] | None = None,
+) -> ModelAction:
+    """Build the native request messages and parse the model action."""
+    messages = [
+        {"role": "system", "content": system_prompt},
+        *_history_messages(model),
+        {"role": "user", "content": user_text},
+    ]
+    if parse is None:
+        parse = lambda response: _extract_model_action_from_chat(response, user_text)
+    return _request_action(
+        model,
+        diagnostics=diagnostics,
+        generation_field=generation_field,
+        messages=messages,
+        tools=tools,
+        parse=parse,
+        fallback_messages=(
+            None if fallback_prompt is None
+            else [{"role": "user", "content": fallback_prompt}]
+        ),
+        fallback_parse=fallback_parse,
+    )
 
 
 def _parse_text_only_response(response: dict[str, Any]) -> ModelAction:

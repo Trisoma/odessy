@@ -14,6 +14,7 @@ from typing import Any
 from odessy.tools.tool_contracts import build_openai_tools
 from odessy.models.ollama_model import (
     _begin_proposal,
+    _chat_action,
     _default_call_timeout,
     _default_num_ctx,
     _default_num_predict,
@@ -21,7 +22,6 @@ from odessy.models.ollama_model import (
     _extract_model_action_from_chat,
     _extract_native_action_from_chat,
     _finalize_observations,
-    _history_messages,
     _last_turn_diagnostics,
     _propose_with_repair,
     _request_action,
@@ -69,57 +69,32 @@ class OllamaChatModel:
             self,
             user_text,
             diagnostics,
-            attempt=lambda d: self._chat_native_action(user_text, d),
-            repair=lambda repair_prompt, d: self._chat_text_action(
+            attempt=lambda d: _chat_action(
+                self,
                 user_text,
-                repair_prompt,
+                _system_prompt(),
+                build_openai_tools(),
+                _text_system_prompt(user_text),
                 d,
+                parse=lambda response: _extract_native_action_from_chat(
+                    response, user_text
+                ),
+                fallback_parse=lambda response: _extract_model_action_from_chat(
+                    response, user_text
+                ),
+            ),
+            repair=lambda repair_prompt, d: _request_action(
+                self,
+                diagnostics=d,
                 generation_field="repair_generation_ms",
+                messages=[{"role": "user", "content": repair_prompt}],
+                tools=None,
+                parse=lambda response: _extract_model_action_from_chat(
+                    response, user_text
+                ),
             ),
             first_failure="invalid structured output",
             repaired="repaired structured output",
-        )
-
-    def _chat_text_action(
-        self,
-        user_text: str,
-        prompt: str,
-        diagnostics: ModelTurnDiagnostics,
-        *,
-        generation_field: str = "proposal_generation_ms",
-    ) -> ModelAction:
-        return _request_action(
-            self,
-            diagnostics=diagnostics,
-            generation_field=generation_field,
-            messages=[{"role": "user", "content": prompt}],
-            tools=None,
-            parse=lambda response: _extract_model_action_from_chat(response, user_text),
-        )
-
-    def _chat_native_action(
-        self,
-        user_text: str,
-        diagnostics: ModelTurnDiagnostics,
-    ) -> ModelAction:
-        messages = [
-            {"role": "system", "content": _system_prompt()},
-            *_history_messages(self),
-            {"role": "user", "content": user_text},
-        ]
-        return _request_action(
-            self,
-            diagnostics=diagnostics,
-            generation_field="proposal_generation_ms",
-            messages=messages,
-            tools=build_openai_tools(),
-            parse=lambda response: _extract_native_action_from_chat(response, user_text),
-            fallback_messages=[
-                {"role": "user", "content": _text_system_prompt(user_text)}
-            ],
-            fallback_parse=lambda response: _extract_model_action_from_chat(
-                response, user_text
-            ),
         )
 
     def _chat(
