@@ -211,6 +211,27 @@ def test_recorder_redacts_before_persisting_and_fails_closed(tmp_path):
         ConversationRecorder(broken, second['id']).begin_turn('must not dispatch')
 
 
+def test_recorder_maps_live_events_to_durable_records(tmp_path):
+    service = new_service(tmp_path)
+    row = service.create(project_id=project(service)['id'])
+    recorder = ConversationRecorder(service, row['id'])
+    recorder.begin_turn('read the file')
+    recorder.public_event('delta', {'text': 'let me look'})
+    recorder.public_event('tool', {'phase': 'started', 'call_id': 'call-1', 'name': 'read_file',
+                                  'arguments': {'path': 'private.txt'}})
+    recorder.public_event('tool', {'phase': 'finished', 'call_id': 'call-1', 'name': 'read_file',
+                                  'status': 'ok', 'result': 'not part of the public event'})
+    recorder.settle('done')
+    events = service.store.raw_events(row['id'])
+    assert [event['kind'] for event in events] == [
+        'user', 'assistant_delta', 'activity', 'activity', 'assistant']
+    assert events[1]['payload'] == {'text': 'let me look'}
+    assert [event['payload'] for event in events[2:4]] == [
+        {'type': 'tool', 'data': {'phase': 'started', 'name': 'read_file', 'call_id': 'call-1'}},
+        {'type': 'tool', 'data': {'phase': 'finished', 'name': 'read_file', 'status': 'ok', 'call_id': 'call-1'}},
+    ]
+
+
 def test_log_maps_live_events_to_durable_records(tmp_path):
     from odessy.application.conversations.lifecycle import ConversationLog
 

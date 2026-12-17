@@ -18,7 +18,7 @@ from typing import Any, cast
 
 from odessy.runtime.agent_loop import ExecutionTarget, OdessyAgent
 from odessy.tools.mcp_client import build_client
-from odessy.models.cloud_model import CLOUD_PROVIDERS, CloudModel, CloudModelConfigError, build_cloud_model
+from odessy.models.cloud_model import CLOUD_PROVIDERS, CloudModel, CloudModelConfigError
 from odessy.config.config_file import load_config_env
 from odessy.config.deployment import (
     DEPLOYMENT_ENV,

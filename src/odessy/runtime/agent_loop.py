@@ -6,7 +6,7 @@ import inspect
 import json
 import time
 import uuid
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Protocol
 
@@ -16,11 +16,11 @@ from odessy.tools.mcp_client import build_client
 from odessy.execution.escalation import EscalationApproval, EscalationApprover, EscalationDeniedError, escalation_hint
 from odessy.authority.audit import current_audit
 from odessy.authority.redaction import redact_value
-from odessy.tools.external_tools import NamespacedServer, external_tool, public_name
+from odessy.tools.external_tools import external_tool, public_name
 from odessy.authority.policy import OdessyPolicy, decline_leaves_turn_open, refusal_leaves_turn_open
 from odessy.runtime.execution_target import ExecutionTargetResolver
 from odessy.runtime.hook_rules import TurnState, call_target
-from odessy.runtime.hooks import MAX_FINAL_TEXT_CHARS, HookSet, HookVerdict, tighten
+from odessy.runtime.hooks import MAX_FINAL_TEXT_CHARS, HookSet, tighten
 from odessy.runtime.turn_state import TurnContext
 from odessy.runtime.repeat_guard import RepeatGuard, build_guard
 from odessy.tools.tool_contracts import validate_tool_arguments
@@ -333,20 +333,12 @@ class OdessyAgent:
         return self._turn.turn_id
 
     @property
-    def _turn_text(self) -> str:
-        return self._turn.text
-
-    @property
     def _call_index(self) -> int:
         return self._turn.call_index
 
     @_call_index.setter
     def _call_index(self, value: int) -> None:
         self._turn.call_index = value
-
-    @property
-    def _hook_verdicts(self) -> dict[int, tuple[ToolRequest, HookVerdict, frozenset[str]]]:
-        return self._turn.hook_verdicts
 
     @property
     def _turn_stop_event(self) -> asyncio.Event | None:

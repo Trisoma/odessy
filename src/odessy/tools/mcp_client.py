@@ -36,7 +36,6 @@ SessionMode = Literal["stateless", "per-run", "persistent"]
 #: forward-compatibility escape hatch.
 ProtocolMode = Literal["legacy", "auto"] | str
 
-DEFAULT_SESSION_MODE: SessionMode = "per-run"
 DEFAULT_PROTOCOL_MODE: ProtocolMode = "auto"
 
 

@@ -3,7 +3,6 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-from pathlib import Path
 from .maintenance import guard,read_json,ManagedInstallation
 from .contracts import fields
 

@@ -13,7 +13,7 @@ confirmation as typed input.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
 
 from odessy.voice.frames import WAKE_FRAME_BYTES, WAKE_FRAME_MS
 
