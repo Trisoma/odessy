@@ -71,6 +71,33 @@ def test_cloud_configuration_errors_are_redacted_and_other_errors_are_not_miscla
 
     asyncio.run(run())
 
+def test_model_selection_does_not_return_a_deleted_session(monkeypatch):
+    async def run():
+        selecting, released = asyncio.Event(), asyncio.Event()
+
+        async def select_model(self, profile):
+            selecting.set()
+            await released.wait()
+
+        monkeypatch.setattr(SessionController, 'select_model_async', select_model)
+        app = create_app(lambda: SessionController(model_factory=lambda name: name,
+            agent_factory=Agent, profiles={'local': {}}), token='fixture-token')
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                                     headers={'Authorization': 'Bearer fixture-token'}) as client:
+            opened = await client.post('/v1/sessions')
+            assert opened.status_code == 201
+            route = f"/v1/sessions/{opened.json()['id']}"
+            change = asyncio.create_task(client.put(f'{route}/model', json={'profile': 'local'}))
+            try:
+                await asyncio.wait_for(selecting.wait(), 2)
+                assert (await client.delete(route)).status_code == 204
+            finally:
+                released.set()
+            assert (await change).status_code == 404
+
+    asyncio.run(run())
+
+
 def test_registered_handoff_routes_do_not_enable_runs_in_a_standard_session(monkeypatch):
     async def forbidden_approval(*args, **kwargs):
         pytest.fail('an unavailable handoff must not reach approval or execution')

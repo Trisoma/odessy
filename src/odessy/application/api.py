@@ -1098,7 +1098,7 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
             raise HTTPException(400, public(exc.message)) from exc
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(400, str(exc))
-        return snapshot(controller)
+        return snapshot(find(sid))
 
     @app.post('/v1/sessions/{sid}/turns', status_code=202)
     async def start_turn(sid: str, request: Request):
