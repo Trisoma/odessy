@@ -62,6 +62,13 @@ def test_stable_prefix_stays_byte_identical_across_different_queries(tmp_path):
     assert turns1[:end1] == turns2[:end2]
 
 
+def test_context_estimate_uses_the_shared_cjk_estimator():
+    from odessy.context_budget.estimator import count_tokens
+    for text in ('', 'plain english', 'código español', '中文测试内容',
+                 '中文 and English', 'def f():\n    return "中文"', '，。！'):
+        assert estimate_tokens(text) == count_tokens(text, chars_per_token=4)
+
+
 def test_cjk_token_budget_tightens_effective_char_cap(tmp_path):
     store, _, cid, _, context = _make_context(tmp_path)
     assert estimate_tokens('中文测试内容') > estimate_tokens('abcdef')

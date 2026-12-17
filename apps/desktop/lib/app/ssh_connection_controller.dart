@@ -25,6 +25,13 @@ class SshConnectionController extends ChangeNotifier {
     );
   }
 
+  void _readExecution(Json result) {
+    _readConnections(result);
+    execution = result['execution'] is Map
+        ? Map<String, dynamic>.from(result['execution'] as Map)
+        : null;
+  }
+
   Future<void> disconnectDevice(String connectionId) async {
     final client = api;
     if (client is! MultiHostSshApi || busy || _disposed) return;
@@ -38,10 +45,7 @@ class SshConnectionController extends ChangeNotifier {
         connectionId,
       );
       if (_disposed || epoch != _epoch) return;
-      _readConnections(result);
-      execution = result['execution'] is Map
-          ? Map<String, dynamic>.from(result['execution'] as Map)
-          : null;
+      _readExecution(result);
       await onExecutionChanged?.call();
     } catch (failure) {
       if (!_disposed && epoch == _epoch) _fail(failure);
@@ -126,10 +130,7 @@ class SshConnectionController extends ChangeNotifier {
               : await (client as SshExecutionApi).enableSshExecution()
           : await (client as SshExecutionApi).disableSshExecution();
       if (_disposed || epoch != _epoch) return;
-      _readConnections(result);
-      execution = result['execution'] is Map
-          ? Map<String, dynamic>.from(result['execution'] as Map)
-          : null;
+      _readExecution(result);
       message = enabled
           ? 'SSH commands enabled. Name this device in Chat; each command needs approval.'
           : 'SSH command execution disconnected.';
@@ -337,10 +338,7 @@ class SshConnectionController extends ChangeNotifier {
           final selectedExecution =
               await (client as SshExecutionApi).sshExecutionStatus();
           if (_disposed || epoch != _epoch) return;
-          _readConnections(selectedExecution);
-          execution = selectedExecution['execution'] is Map
-              ? Map<String, dynamic>.from(selectedExecution['execution'] as Map)
-              : null;
+          _readExecution(selectedExecution);
         } on SshConnectionFailure catch (failure) {
           if (_disposed || epoch != _epoch) return;
           if (failure.status != 404) rethrow;
@@ -470,10 +468,7 @@ class SshConnectionController extends ChangeNotifier {
           final current =
               await (client as SshExecutionApi).sshExecutionStatus();
           if (!_disposed && epoch == _epoch) {
-            _readConnections(current);
-            execution = current['execution'] is Map
-                ? Map<String, dynamic>.from(current['execution'] as Map)
-                : null;
+            _readExecution(current);
           }
         } catch (_) {
           if (!_disposed && epoch == _epoch) execution = null;
@@ -667,10 +662,7 @@ class SshConnectionController extends ChangeNotifier {
       if (client is SshExecutionApi) {
         final current = await (client as SshExecutionApi).sshExecutionStatus();
         if (_disposed || epoch != _epoch) return;
-        _readConnections(current);
-        execution = current['execution'] is Map
-            ? Map<String, dynamic>.from(current['execution'] as Map)
-            : null;
+        _readExecution(current);
       }
       if (hadExecution && expectedHostId == null) {
         await onExecutionChanged?.call();
