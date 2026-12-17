@@ -1,4 +1,6 @@
 import 'dart:async';
+
+import '../periodic_poll.dart';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
@@ -174,18 +176,18 @@ class _InstalledApplicationState extends State<InstalledApplication> {
   String _manageRoot = '';
   final Set<String> _acknowledged = {};
   final _navigator = GlobalKey<NavigatorState>();
-  Timer? _handoffTimer;
+  late final PeriodicPoll _handoffPoll;
   late final SetupBackend _handoffBackend;
-  bool _rendered = false, _checkingHandoffs = false;
+  bool _rendered = false;
 
   @override
   void initState() {
     super.initState();
     _backend = widget.backend ?? LocalSetupBackend();
     _handoffBackend = widget.backend ?? LocalSetupBackend();
-    _handoffTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      unawaited(_acceptPendingHandoffs());
-    });
+    _handoffPoll =
+        PeriodicPoll(const Duration(seconds: 1), _acceptPendingHandoffs)
+          ..start();
     _startup = (widget.startupFactory ?? _defaultStartup)(_backend);
     _startup.addListener(_changed);
     _lifecycle = AppLifecycleListener(onExitRequested: () async {
@@ -207,7 +209,7 @@ class _InstalledApplicationState extends State<InstalledApplication> {
       (_startup.phase == InstalledPhase.ready && _startup.api != null);
 
   Future<void> _desktopExitApproved() async {
-    _handoffTimer?.cancel();
+    _handoffPoll.stop();
     await _startup.shutdown();
   }
 
@@ -242,7 +244,6 @@ class _InstalledApplicationState extends State<InstalledApplication> {
   Future<void> _acceptPendingHandoffs() async {
     if (!mounted ||
         !_rendered ||
-        _checkingHandoffs ||
         _manage?.busy == true ||
         !{InstalledPhase.configure, InstalledPhase.ready}
             .contains(_startup.phase)) {
@@ -250,7 +251,6 @@ class _InstalledApplicationState extends State<InstalledApplication> {
     }
     final root = _startup.spec['root'];
     if (root is! String || root.isEmpty) return;
-    _checkingHandoffs = true;
     try {
       final reply = await _handoffBackend.execute(SetupRequest(
           id: 'pending-${DateTime.now().microsecondsSinceEpoch}',
@@ -281,8 +281,6 @@ class _InstalledApplicationState extends State<InstalledApplication> {
       }
     } catch (_) {
       // Transient helper contention never becomes readiness; retry while rendered.
-    } finally {
-      _checkingHandoffs = false;
     }
   }
 
@@ -322,7 +320,7 @@ class _InstalledApplicationState extends State<InstalledApplication> {
 
   @override
   void dispose() {
-    _handoffTimer?.cancel();
+    _handoffPoll.stop();
     if (!identical(_backend, _handoffBackend)) {
       unawaited(_handoffBackend.close());
     }
