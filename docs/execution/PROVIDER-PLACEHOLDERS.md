@@ -77,73 +77,33 @@ decides whether the vocabulary needs them.
 
 ## 2. Managed devices
 
-An MCU is a **managed device, not an execution environment**. There is no `confine` and
-no `execute`; device access is a *permission* surface under the authority layer, while a
-confined process reaching the device directly is the *isolation* layer's concern.
+ESP32, STM32 and RP2040 are unverified declarations. They have no registered
+transport or firmware contract. The declarations and their intended capabilities
+live in [the device package](../../src/odessy/devices/__init__.py).
 
-| Family | Capabilities (intended) | Status |
-|---|---|---|
-| ESP32 | gpio, pwm, adc, serial, spi, i2c, usb | **Declared** |
-| STM32 | gpio, pwm, adc, serial, spi, i2c, can, usb | **Declared** |
-| RP2040 | gpio, pwm, adc, serial, spi, i2c, usb | **Declared** |
-
-All three are declarations only:
-
-- **No transport implementation** exists for any of them.
-- **No device-conformance harness** exists, so nothing has ever been driven.
-- **No firmware contract** exists.
-- The **intended capability lists are unverified.** They are what the family is *expected*
-  to offer, not what has been confirmed against a datasheet or a device. The field name
-  says so.
-
-`default_device_providers()` returns **empty**, and nothing registers from anywhere else.
-That is the mechanism that makes a declaration unable to become a selection: there is no
-code path by which a placeholder reaches a caller, because there is nothing to return.
-
-There is deliberately **no device operation API** (read, write, transaction). That surface
-gets defined when the first device is actually driven, against something real.
-
----
+A managed device is distinct from an execution environment. Device permissions
+are governed by the [authority layer](../reference/authority-boundary.mdx).
+Use the [device guides](../devices/voice-control.md) for the supported Pi workflow.
 
 ## 3. Cross-cutting deferrals
 
-| Item | Status |
-|---|---|
-| **Host pairing** | The Rust `odessy-link` mTLS path exists (`ODESSY_PAIRED_HOST`), but Jetson, real-network and Linux/ARM64 qualification remain pending. Single mode starts a local subprocess; split mode also supports a configured remote MCP URL, which is **not** authenticated. The `ExecutionTarget` marker provides the explicit authorization gate a paired host must retain. |
-| **Voice escalation approval** | The seam is wired end to end, async, and returns a closed outcome. The prompt is still a console prompt; spoken approval waits on a composition decision. |
-| **Python Windows backend** | Python registers `WindowsAclProvider` and can confine on Windows through the built Node `windows-acl` runner, so the Python bridge is no longer always `unconfined` there. The enforcement is still `partial` (see §1.2), and it requires the Node tool server to be built; without it the provider reports unavailable and the host falls back per its isolation setting. The Jetson runs Linux, so this is not on the production path. |
-
----
+Use the [support matrix](../current-status.md) for current pairing, voice and
+platform scope. Windows enforcement is partial and requires the built Node
+runner for Python to use it. See [the sandbox reference](../reference/sandbox.mdx).
 
 ## 4. Asymmetries worth knowing
 
-- **`HostFacts` differs between languages.** TypeScript has a `windowsAcl` section Python
-  lacks. This is not a defect: Python is the policy authority while TypeScript is also an
-  execution implementation. Contract *semantics* must stay aligned; internal probe structs
-  need not be identical.
-- **The authorization gate covers all tool calls**, not only process ones — stricter than
-  the invariant states. If a legitimate read-only cross-host use appears, narrow it to
-  gate on `requirement_for(...) is not None`.
-
----
+The Python and TypeScript host probe types can differ. Keep the meaning of
+provider availability and enforcement results aligned across runtimes.
 
 ## 5. Adding a placeholder
 
-1. Add it to a **declaration**, not to a registry function.
-2. Give it a **reason** it is unbacked. A declaration without a reason is a claim without
-   evidence.
-3. Confirm it is **structurally unreachable**: no registry returns it, and a test asserts
-   that.
-4. Add it to the table above.
+Declare the capability with a reason it is unavailable. Keep it out of the
+registry and verify that selection cannot return it.
 
 ## 6. How this is verified
 
-| Property | Test |
-|---|---|
-| No device provider is shipped | `test_no_device_provider_is_shipped` |
-| A declaration cannot be a provider | `test_no_declaration_can_be_a_provider` |
-| A declaration cannot satisfy a requirement | `test_a_declaration_cannot_satisfy_an_execution_requirement` |
-| Every declared family has a reason | `test_every_declaration_gives_a_reason_it_is_unbacked` |
-| No family is silently undeclared | `test_declarations_cover_every_family_in_the_vocabulary` |
-| No invented device capabilities | `test_intended_capabilities_come_from_the_shared_vocabulary` |
-| The TS Landlock ABI is not guessed | `probe.ts` reports the ABI as unknown, by construction |
+From the repository root, run `python -m pytest tests/test_device_placeholders.py -q`
+for declaration and registry invariants. The TypeScript
+[host probe](../../services/tool-server/src/execution/probe.ts) reports an unknown
+Landlock ABI when it cannot query the kernel.

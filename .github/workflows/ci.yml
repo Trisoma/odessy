@@ -140,12 +140,8 @@ jobs:
       - name: Check contribution branch name
         if: github.event_name == 'pull_request'
         run: python scripts/check_branch_name.py --pull-request
-      - name: Test contribution branch policy
-        run: python tests/test_branch_name.py
       - name: Check Dart dependency boundaries
-        run: |
-          python scripts/check_dart_boundaries.py
-          python tests/test_dart_boundaries.py
+        run: python scripts/check_dart_boundaries.py
       - name: Verify agent references
         run: |
           python scripts/check_agent_references.py

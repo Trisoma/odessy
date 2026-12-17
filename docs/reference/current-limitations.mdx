@@ -317,54 +317,8 @@ count or live coverage of every provider.
 
 ## Architecture Limits
 
-Odessy is currently designed for:
-
-```text
-single user
-local workspace
-command-line tools
-Python runtime authority
-MCP tool protocol
-Node laptop-side tool server
-```
-
-It is not currently designed for:
-
-- untrusted multi-user hosting;
-- public network MCP exposure;
-- automatic discovery or blanket trust of arbitrary third-party MCP servers (explicitly configured servers only);
-- production-grade sandbox isolation (the isolation layer is host-dependent,
-  documented above, not production-grade coverage);
-- long-running autonomous jobs;
-- GUI/desktop operation;
-- hardware/robotics control.
-
-## Write Tools: The Questions Step 8 Answered
-
-This list is historical -- it was the pre-Step-8 checklist. Step 8 shipped the escalation
-and isolation machinery, so the answers are recorded here as context rather than as open
-work:
-
-1. Which writes require confirmation -- decided by policy classification; anything
-   outside the low-risk allow rules requires confirmation.
-2. Which writes, if any, can be automatically allowed -- only those matching the low-risk
-   allow rules.
-3. How output redaction should work for reads, grep results, Git diffs, and terminal
-   output -- both terminal executors are redacted (Node since v0.3.0), and v0.4.0
-   development redacts every tool observation, including reads, grep, and Git results.
-4. Whether write paths need further restrictions beyond current tool and workspace
-   checks remains a policy-design question; write tools now exist.
-5. How confirmation is represented so the model cannot approve itself -- the model
-   requests, an `EscalationApprover` decides, and a denied `danger-full-access` request
-   cannot fall back to a wider mode. The shared controller combines ordinary confirmation with sandbox expansion.
-   Medium-risk confirmation supports the exact spoken phrase; high-risk actions
-   and all sandbox expansion require keyboard or authenticated UI. No spoken
-   identity or replay-resistance assurance is claimed. Bounded clarification and
-   pending-question API controls have offline coverage; real microphone/Jetson
-   qualification remains separate. See [voice integration](voice-integration.mdx).
-
-These limitations should be updated whenever Odessy adds Gemma, voice, write tools, public MCP exposure, or further OS-level containment. v0.3.0 added the isolation layer, and the **Isolation Layer** section above is where its coverage is recorded per host.
-
-Where this page still names an earlier version -- for example the Jetson voice benchmark
-figures measured in v0.2.0 -- the version is stated so the claim is not read as a fresh
-v0.3.0 measurement.
+Odessy targets a single user and authorized workspaces. It is not a multi-tenant
+service, a public MCP host or a production-grade sandbox. Third-party MCP servers
+must be explicitly configured; installing an integration grants no trust. See
+[current desktop, device and job support](../current-status.md) for the bounded
+capabilities that are available today.
