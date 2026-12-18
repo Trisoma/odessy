@@ -214,13 +214,14 @@ async def wait_for_approval(broker, timeout=10.0):
 
 # -- the projection ----------------------------------------------------------
 
-def bridge(tmp_path, *, approver, epoch=None):
+def bridge(tmp_path, *, approver, epoch=None, is_closed=None):
     return HarnessApprovalBridge(
         workspace=tmp_path,
         identity=lambda: {"version": "0.2.1-rc.2", "artifact": "a" * 64,
                           "odessy_session": "sess-1"},
         approver=approver,
         epoch=epoch,
+        is_closed=is_closed,
     )
 
 
@@ -816,3 +817,49 @@ def test_a_question_request_fails_as_a_question_never_as_an_approval(
     assert caught.capability == "questions"
     assert runtime.approvals.stats.questions == 1
     assert not session.interactions.pending_approvals
+
+
+def test_begin_turn_clears_stale_live_bindings(tmp_path):
+    bridge_ = bridge(tmp_path, approver=None)
+    bridge_.begin_turn(1, session_id="acp-1")
+    observe_call(bridge_)
+    bridge_.bind("srv-1", permission_params())
+    assert bridge_.snapshot()["pending"] == ["srv-1"]
+
+    bridge_.begin_turn(2, session_id="acp-1")
+    assert bridge_.snapshot()["pending"] == []
+
+
+def test_bind_rejects_unhashable_request_id_and_duplicate_request_id(tmp_path):
+    bridge_ = bridge(tmp_path, approver=None)
+    bridge_.begin_turn(1, session_id="acp-1")
+    observe_call(bridge_, call="call-1")
+    observe_call(bridge_, call="call-2")
+
+    with pytest.raises(ApprovalBindError, match="unhashable"):
+        bridge_.bind(["bad-id"], permission_params())
+
+    bridge_.bind("srv-1", permission_params(call="call-1"))
+    with pytest.raises(ApprovalBindError, match="already pending"):
+        bridge_.bind("srv-1", permission_params(call="call-2"))
+
+
+def test_bind_rejects_when_transport_is_closed(tmp_path):
+    closed = [False]
+    bridge_ = bridge(tmp_path, approver=None, is_closed=lambda: closed[0])
+    bridge_.begin_turn(1, session_id="acp-1")
+    observe_call(bridge_)
+    closed[0] = True
+
+    with pytest.raises(ApprovalBindError, match="closed"):
+        bridge_.bind("srv-1", permission_params())
+
+
+def test_guard_response_handles_non_mapping_payloads(tmp_path):
+    bridge_, request = bound(tmp_path)
+
+    assert bridge_.guard_response(request, "not-a-dict") == "not-a-dict"  # type: ignore[arg-type]
+    assert bridge_.guard_response(request, {"result": "bad"}) == {"result": "bad"}
+    assert bridge_.guard_response(request, {"result": {"outcome": "bad"}}) == {
+        "result": {"outcome": "bad"}
+    }

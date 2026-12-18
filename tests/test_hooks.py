@@ -46,10 +46,6 @@ def test_documented_hook_configs_parse() -> None:
         assert hooks or rules, f"Empty hook configuration example in {guide}"
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 # A hook script: appends the JSON it reads to record.jsonl, then answers as told by
 # its first argument.

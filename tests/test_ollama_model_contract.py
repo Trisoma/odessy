@@ -12,6 +12,9 @@ from odessy.models.ollama_model import (
 from odessy.authority.policy import OdessyPolicy
 from odessy.runtime.types import FinalResponse, ToolObservation, ToolRequest
 
+_TERMINAL_PWD = '{"type":"tool","name":"terminal.run","arguments":{"command":"pwd"}}'
+_LAPTOP_PWD = '{"type":"tool","name":"laptop.terminal.run","arguments":{"command":"pwd"}}'
+
 
 class QueuedOllamaModel(OllamaModel):
     def __init__(self, outputs: list[str]) -> None:
@@ -29,11 +32,6 @@ class QueuedOllamaModel(OllamaModel):
         return {"message": {"content": self.outputs.pop(0)}}
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
-
 def test_system_prompt_never_preselects_a_tool() -> None:
     # Keyword routing is gone: the model always chooses among every offered tool.
     prompt = _system_prompt()
@@ -43,34 +41,29 @@ def test_system_prompt_never_preselects_a_tool() -> None:
     assert "more tools after its result" in prompt
 
 
-def test_valid_tool_json_becomes_tool_request() -> None:
-    action = _parse_model_action(
-        '{"type":"tool","name":"terminal.run","arguments":{"command":"pwd"}}'
-    )
+@pytest.mark.parametrize(
+    ("payload", "name"),
+    [(_TERMINAL_PWD, "terminal.run"), (_LAPTOP_PWD, "laptop.terminal.run")],
+)
+def test_valid_tool_json_becomes_tool_request(payload: str, name: str) -> None:
+    action = _parse_model_action(payload)
 
     assert isinstance(action, ToolRequest)
-    assert action.name == "terminal.run"
+    assert action.name == name
     assert action.arguments == {"command": "pwd"}
 
 
-def test_valid_laptop_terminal_tool_json_becomes_tool_request() -> None:
-    action = _parse_model_action(
-        '{"type":"tool","name":"laptop.terminal.run","arguments":{"command":"pwd"}}'
-    )
-
-    assert isinstance(action, ToolRequest)
-    assert action.name == "laptop.terminal.run"
-    assert action.arguments == {"command": "pwd"}
-
-
-def test_tool_json_with_list_arguments_is_rejected() -> None:
+@pytest.mark.parametrize(
+    "payload",
+    [
+        '{"type":"tool","name":"terminal.run","arguments":[]}',
+        '{"type":"tool","name":"terminal.run","arguments":{"cwd":"."}}',
+    ],
+    ids=["list-arguments", "missing-command"],
+)
+def test_tool_json_with_invalid_arguments_is_rejected(payload: str) -> None:
     with pytest.raises(ValueError, match="terminal.run"):
-        _parse_model_action('{"type":"tool","name":"terminal.run","arguments":[]}')
-
-
-def test_tool_json_missing_required_terminal_run_command_is_rejected() -> None:
-    with pytest.raises(ValueError, match="terminal.run"):
-        _parse_model_action('{"type":"tool","name":"terminal.run","arguments":{"cwd":"."}}')
+        _parse_model_action(payload)
 
 
 def test_final_response_json_remains_final_response() -> None:
@@ -81,9 +74,7 @@ def test_final_response_json_remains_final_response() -> None:
 
 
 def test_ollama_valid_first_tool_request_does_not_retry() -> None:
-    model = QueuedOllamaModel(
-        ['{"type":"tool","name":"terminal.run","arguments":{"command":"pwd"}}']
-    )
+    model = QueuedOllamaModel([_TERMINAL_PWD])
 
     action = model.propose("run pwd")
 
@@ -94,9 +85,7 @@ def test_ollama_valid_first_tool_request_does_not_retry() -> None:
 
 def test_ollama_debug_output_shows_valid_first_action(monkeypatch, capsys) -> None:
     monkeypatch.setenv("ODESSY_DEBUG_MODEL_REPAIR", "1")
-    model = QueuedOllamaModel(
-        ['{"type":"tool","name":"terminal.run","arguments":{"command":"pwd"}}']
-    )
+    model = QueuedOllamaModel([_TERMINAL_PWD])
 
     action = model.propose("run pwd")
 
@@ -111,7 +100,7 @@ def test_ollama_repairs_malformed_json_once() -> None:
     model = QueuedOllamaModel(
         [
             '{"type":"tool","name":"terminal.run","arguments":{"command":"pwd"',
-            '{"type":"tool","name":"terminal.run","arguments":{"command":"pwd"}}',
+            _TERMINAL_PWD,
         ]
     )
 
@@ -124,28 +113,16 @@ def test_ollama_repairs_malformed_json_once() -> None:
     assert "Validation error:" in model.prompts[1]
 
 
-def test_ollama_repairs_list_arguments_once() -> None:
-    model = QueuedOllamaModel(
-        [
-            '{"type":"tool","name":"terminal.run","arguments":[]}',
-            '{"type":"tool","name":"terminal.run","arguments":{"command":"pwd"}}',
-        ]
-    )
-
-    action = model.propose("run pwd")
-
-    assert isinstance(action, ToolRequest)
-    assert action.arguments == {"command": "pwd"}
-    assert len(model.prompts) == 2
-
-
-def test_ollama_repairs_invalid_argument_type_once() -> None:
-    model = QueuedOllamaModel(
-        [
-            '{"type":"tool","name":"terminal.run","arguments":{"command":123}}',
-            '{"type":"tool","name":"terminal.run","arguments":{"command":"pwd"}}',
-        ]
-    )
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        '{"type":"tool","name":"terminal.run","arguments":[]}',
+        '{"type":"tool","name":"terminal.run","arguments":{"command":123}}',
+    ],
+    ids=["list-arguments", "invalid-argument-type"],
+)
+def test_ollama_repairs_invalid_arguments_once(invalid: str) -> None:
+    model = QueuedOllamaModel([invalid, _TERMINAL_PWD])
 
     action = model.propose("run pwd")
 
@@ -158,7 +135,7 @@ def test_ollama_repairs_unknown_tool_once() -> None:
     model = QueuedOllamaModel(
         [
             '{"type":"tool","name":"terminal.execute","arguments":{"command":"pwd"}}',
-            '{"type":"tool","name":"terminal.run","arguments":{"command":"pwd"}}',
+            _TERMINAL_PWD,
         ]
     )
 
@@ -171,12 +148,7 @@ def test_ollama_repairs_unknown_tool_once() -> None:
 
 
 def test_ollama_repairs_laptop_intent_that_selected_terminal_run_once() -> None:
-    model = QueuedOllamaModel(
-        [
-            '{"type":"tool","name":"terminal.run","arguments":{"command":"pwd"}}',
-            '{"type":"tool","name":"laptop.terminal.run","arguments":{"command":"pwd"}}',
-        ]
-    )
+    model = QueuedOllamaModel([_TERMINAL_PWD, _LAPTOP_PWD])
 
     action = model.propose("on my laptop, run pwd")
 
@@ -188,29 +160,24 @@ def test_ollama_repairs_laptop_intent_that_selected_terminal_run_once() -> None:
     assert '"name": "laptop.terminal.run"' in model.prompts[1]
 
 
-def test_ollama_laptop_intent_fails_if_retry_still_selects_terminal_run() -> None:
-    model = QueuedOllamaModel(
-        [
-            '{"type":"tool","name":"terminal.run","arguments":{"command":"pwd"}}',
-            '{"type":"tool","name":"terminal.run","arguments":{"command":"pwd"}}',
-        ]
-    )
-
-    with pytest.raises(ValueError, match="Model repair failed"):
-        model.propose("on my laptop, run pwd")
-
-    assert len(model.prompts) == 2
-
-
-def test_ollama_laptop_intent_fails_if_retry_selects_other_valid_tool() -> None:
-    model = QueuedOllamaModel(
-        [
+@pytest.mark.parametrize(
+    ("initial", "retry", "match"),
+    [
+        (_TERMINAL_PWD, _TERMINAL_PWD, "Model repair failed"),
+        (
             '{"type":"tool","name":"laptop.terminal.run","arguments":{"command":"pwd","args":{"--interactive"}}}',
             '{"type":"tool","name":"time.now","arguments":{}}',
-        ]
-    )
+            "Laptop command requests must use laptop.terminal.run",
+        ),
+    ],
+    ids=["still-terminal-run", "other-valid-tool"],
+)
+def test_ollama_laptop_intent_fails_when_retry_is_not_laptop_tool(
+    initial: str, retry: str, match: str
+) -> None:
+    model = QueuedOllamaModel([initial, retry])
 
-    with pytest.raises(ValueError, match="Laptop command requests must use laptop.terminal.run"):
+    with pytest.raises(ValueError, match=match):
         model.propose("on my laptop, run pwd")
 
     assert len(model.prompts) == 2
@@ -220,7 +187,7 @@ def test_ollama_repair_prompt_recovers_tool_name_from_malformed_laptop_request()
     model = QueuedOllamaModel(
         [
             '{"type":"tool","name":"laptop.terminal.run","arguments":{"command":"pwd","args":{"--interactive"}}}',
-            '{"type":"tool","name":"laptop.terminal.run","arguments":{"command":"pwd"}}',
+            _LAPTOP_PWD,
         ]
     )
 
@@ -256,21 +223,9 @@ def test_ollama_valid_final_response_does_not_retry() -> None:
     assert len(model.prompts) == 1
 
 
-def test_ollama_blank_observation_response_falls_back_to_summary() -> None:
-    model = QueuedOllamaModel(["   "])
-    observation = ToolObservation(
-        request=ToolRequest("filesystem.list", {"path": "."}),
-        result={"entries": [{"name": "src"}, {"name": "tests"}]},
-    )
-
-    action = model.respond_to_observation("list files", observation)
-
-    assert isinstance(action, FinalResponse)
-    assert action.text == "Directory entries: src, tests"
-
-
-def test_ollama_generic_observation_response_falls_back_to_summary() -> None:
-    model = QueuedOllamaModel(["Yes."])
+@pytest.mark.parametrize("reply", ["   ", "Yes."], ids=["blank", "generic"])
+def test_ollama_blank_or_generic_observation_falls_back_to_summary(reply: str) -> None:
+    model = QueuedOllamaModel([reply])
     observation = ToolObservation(
         request=ToolRequest("filesystem.list", {"path": "."}),
         result={"entries": [{"name": "src"}, {"name": "tests"}]},
@@ -286,7 +241,7 @@ def test_ollama_repair_debug_output_is_optional(monkeypatch, capsys) -> None:
     model = QueuedOllamaModel(
         [
             '{"type":"tool","name":"terminal.run","arguments":[]}',
-            '{"type":"tool","name":"terminal.run","arguments":{"command":"pwd"}}',
+            _TERMINAL_PWD,
         ]
     )
 
@@ -298,7 +253,7 @@ def test_ollama_repair_debug_output_is_optional(monkeypatch, capsys) -> None:
     model = QueuedOllamaModel(
         [
             '{"type":"tool","name":"terminal.run","arguments":[]}',
-            '{"type":"tool","name":"terminal.run","arguments":{"command":"pwd"}}',
+            _TERMINAL_PWD,
         ]
     )
 

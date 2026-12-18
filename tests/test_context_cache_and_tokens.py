@@ -19,10 +19,6 @@ from odessy.application.conversations.store import ConversationStore
 from odessy.application.memory.service import MemoryService
 
 
-@pytest.fixture
-def anyio_backend():
-    return 'asyncio'
-
 
 class _EmptyRetrieval:
     def retrieve(self, project_id, query, *, limit=5):

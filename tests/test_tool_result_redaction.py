@@ -33,10 +33,6 @@ def test_numeric_credentials_are_redacted_without_changing_ordinary_numbers() ->
     }
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 def _agent() -> OdessyAgent:
     return OdessyAgent(

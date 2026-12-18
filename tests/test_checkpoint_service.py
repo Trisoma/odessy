@@ -1,6 +1,7 @@
 """B14 checkpoints: real Git snapshots, previewed restore, safety and preservation."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -8,7 +9,11 @@ from pathlib import Path
 import pytest
 
 from odessy.application.checkpoints import service as checkpoint_module
-from odessy.application.checkpoints.service import CheckpointError, CheckpointService
+from odessy.application.checkpoints.service import (
+    SCHEMA_VERSION,
+    CheckpointError,
+    CheckpointService,
+)
 from odessy.authority.policy import OdessyPolicy
 
 pytestmark: list = []
@@ -680,3 +685,58 @@ def test_restore_recreates_missing_parent_through_the_workspace_handle(tmp_path)
                 expected_revision=preview['expected_revision'])
 
     assert nested.read_text(encoding='utf-8') == 'Saved text\n'
+
+
+@needs_git
+@pytest.mark.parametrize(
+    'payload',
+    [
+        '[]',
+        'null',
+        '"corrupt"',
+        '123',
+        json.dumps({'schema_version': SCHEMA_VERSION, 'revision': True, 'checkpoints': []}),
+    ],
+    ids=['list', 'null', 'string', 'number', 'bool-revision'],
+)
+def test_read_metadata_rejects_malformed_metadata(tmp_path, payload):
+    root, binding = workspace(tmp_path)
+    api = service(tmp_path, binding)
+    meta_path = api._metadata_path(binding)
+    meta_path.parent.mkdir(parents=True, exist_ok=True)
+    meta_path.write_text(payload, encoding='utf-8')
+
+    with pytest.raises(CheckpointError) as exc_info:
+        api._read_metadata(binding)
+    assert exc_info.value.status == 503
+
+
+@needs_git
+def test_write_metadata_drops_out_of_bounds_and_non_int_hash_refs(tmp_path):
+    root, binding = workspace(tmp_path)
+    api = service(tmp_path, binding)
+    meta_path = api._metadata_path(binding)
+    meta_path.parent.mkdir(parents=True, exist_ok=True)
+
+    data = {
+        'schema_version': SCHEMA_VERSION,
+        'revision': 1,
+        'hash_pool': ['a.txt\x00hash0', 'b.txt\x00hash1'],
+        'checkpoints': [
+            {
+                'id': 'ckpt-1',
+                'hash_refs': {
+                    'a.txt': 0,
+                    'neg.txt': -1,
+                    'oob.txt': 99,
+                    'bool.txt': False,
+                    'bad.txt': ['unhashable'],
+                },
+            }
+        ],
+    }
+
+    api._write_metadata(binding, data)
+    saved = json.loads(meta_path.read_text('utf-8'))
+    assert saved['hash_pool'] == ['a.txt\x00hash0']
+    assert saved['checkpoints'][0]['hash_refs'] == {'a.txt': 0}

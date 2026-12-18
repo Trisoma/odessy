@@ -41,10 +41,6 @@ from odessy.tools.external_tools import (
 from odessy.tools.mcp_client import connection_fingerprint
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 STDIO = ServerConfig(name="notes", transport="stdio", command=("notes-mcp",), trust="trusted", timeout=1)
 

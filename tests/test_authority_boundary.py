@@ -13,10 +13,6 @@ from odessy.runtime.types import ToolRequest
 from odessy.authority.workspace_authority import WorkspaceAuthority, WorkspaceAuthorityError
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 def test_workspace_authority_allows_relative_and_absolute_inside_paths(tmp_path: Path) -> None:
     source = tmp_path / "src" / "main.py"

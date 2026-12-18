@@ -4,9 +4,6 @@ import pytest
 from odessy.voice.interaction import interaction_prompt, resolve_spoken_answer
 from odessy.interaction.terminal import TerminalInteractionHandler, TerminalUnavailable
 
-@pytest.fixture
-def anyio_backend(): return 'asyncio'
-
 class Broker:
     def __init__(self): self.answers=[]; self.pending=True; self.ready=[]
     def mark_ready(self, id): self.ready.append(id)

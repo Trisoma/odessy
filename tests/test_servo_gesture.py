@@ -15,7 +15,7 @@ from odessy.devices.preview import create_preview_app
 from odessy.devices.raspfan import RaspFanServer
 from odessy.devices.raspfan_controller import Request
 from odessy.devices.servo_controller import ServoController
-from odessy.devices.servo_plan import validate_gesture
+from odessy.devices.servo_plan import validate_config, validate_gesture
 from odessy.devices.servo_simulation import (
     EXAMPLE_CONFIG, ServoSimulationFleet, SimulatedPulseDriver, SimulatedServoClient,
 )
@@ -311,3 +311,38 @@ def test_gesture_adapter_reuses_cancel_and_unconfirmed_transport(tmp_path, event
             fleet.close()
 
     asyncio.run(scenario())
+
+
+def _base_servo_config() -> dict:
+    return {
+        "revision": "rev-1",
+        "step_seconds": 0.1,
+        "max_duration": 5.0,
+        "axes": {
+            "pan": {"pin": 17, "minimum": 1000, "maximum": 2000, "step_us": 20, "positive_direction": "right"},
+            "tilt": {"pin": 22, "minimum": 1000, "maximum": 2000, "step_us": 20, "positive_direction": "up"},
+        },
+    }
+
+
+@pytest.mark.parametrize("bad_axes", [["pan", "tilt"], None, 123])
+def test_validate_config_rejects_non_dict_axes_with_value_error(bad_axes) -> None:
+    cfg = _base_servo_config()
+    cfg["axes"] = bad_axes
+    with pytest.raises(ValueError, match="Both axes must be calibrated"):
+        validate_config(cfg)
+
+
+@pytest.mark.parametrize(
+    "bad_item",
+    [
+        ["pin", "minimum", "maximum", "step_us", "positive_direction"],
+        None,
+        42,
+    ],
+)
+def test_validate_config_rejects_non_dict_axis_entry_with_value_error(bad_item) -> None:
+    cfg = _base_servo_config()
+    cfg["axes"]["pan"] = bad_item
+    with pytest.raises(ValueError, match="Invalid axis calibration"):
+        validate_config(cfg)

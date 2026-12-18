@@ -28,10 +28,6 @@ from odessy.runtime.types import FinalResponse, ToolRequest
 from odessy.tools.mcp_server import build_odessy_mcp_server
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 class _Backend:
     """A selectable backend that confines read-only and workspace-write fully, and

@@ -27,10 +27,6 @@ from odessy.tools.tool_contracts import tool_description
 from odessy.runtime.types import FinalResponse, ModelAction, ToolObservation, ToolRequest
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 CASES = {case.id: case for case in load_cases()}
 

@@ -13,10 +13,6 @@ from odessy.voice.stt import WhisperCppSTT, blank_transcript_reason, parse_whisp
 from odessy.voice.tts import KokoroTTS
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 def test_parse_whisper_transcript_extracts_timestamped_text() -> None:
     output = """
