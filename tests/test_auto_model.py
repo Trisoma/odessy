@@ -175,6 +175,11 @@ def test_fast_text_only_rejects_tool_response(monkeypatch):
         model.propose("rewrite: run a command")
     assert captured[0][1] is None
     assert "data" in captured[0][0][0]["content"].lower()
+    observation = ToolObservation(ToolRequest("time.now", {}), {"status": "ok"})
+    with pytest.raises(ValueError, match="does not accept tool observations"):
+        model.respond_to_observation("rewrite", observation)
+    with pytest.raises(ValueError, match="does not accept tool observations"):
+        model.respond_to_observations("rewrite", [observation])
     assert len(captured) == 1
 
 
