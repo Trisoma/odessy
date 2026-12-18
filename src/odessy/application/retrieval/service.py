@@ -296,7 +296,6 @@ class RetrievalService:
             return False
         if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' "
                       "AND name = 'retrieval_chunks_trigram'").fetchone():
-            self._trigram = True
             return True
         try:
             db.execute("CREATE VIRTUAL TABLE retrieval_chunks_trigram "
@@ -311,7 +310,6 @@ class RetrievalService:
                    '(chunk_id, project_id, document_id, text) '
                    'SELECT c.id, d.project_id, c.document_id, c.text '
                    'FROM retrieval_chunks c JOIN retrieval_documents d ON d.id = c.document_id')
-        self._trigram = True
         return True
 
     def _drop_index(self, db, document_id):
@@ -402,7 +400,7 @@ class RetrievalService:
                         len(chunks), None, size, now,
                         existing['created_at'] if existing else now, now))
             self._fts_available(db)
-            self._trigram_available(db)
+            has_trigram = self._trigram_available(db)
             for index, chunk in enumerate(chunks):
                 cursor = db.execute(
                     'INSERT INTO retrieval_chunks '
@@ -414,7 +412,7 @@ class RetrievalService:
                     db.execute('INSERT INTO retrieval_chunks_fts '
                                '(chunk_id, project_id, document_id, text) VALUES (?,?,?,?)',
                                (cursor.lastrowid, project_id, document_id, chunk['text']))
-                if self._trigram:
+                if has_trigram:
                     db.execute('INSERT INTO retrieval_chunks_trigram '
                                '(chunk_id, project_id, document_id, text) VALUES (?,?,?,?)',
                                (cursor.lastrowid, project_id, document_id, chunk['text']))
@@ -675,7 +673,9 @@ class RetrievalService:
                 else:
                     with db:
                         db.execute('BEGIN IMMEDIATE')
-                        self._trigram_available(db)
+                        has_trigram = self._trigram_available(db)
+                    # Publish availability only once index creation and backfill commit.
+                    self._trigram = has_trigram
             return work(db)
 
     def forget_conversation(self, conversation_id):
