@@ -671,11 +671,7 @@ class _OdessyAppState extends State<OdessyApp> {
     if (!await _mayNavigate() || !mounted) return;
     await voice.release();
     if (!mounted) return;
-    setState(() {
-      page = 'Settings';
-      settingsSection = section;
-    });
-    scaffoldKey.currentState?.closeDrawer();
+    _setPage('Settings', section: section);
   }
 
   Future<void> _navigate(String route) async {
@@ -692,7 +688,14 @@ class _OdessyAppState extends State<OdessyApp> {
       }
     }
     if (!mounted) return;
-    setState(() => page = route);
+    _setPage(route);
+  }
+
+  void _setPage(String route, {String? section}) {
+    setState(() {
+      page = route;
+      if (section != null) settingsSection = section;
+    });
     scaffoldKey.currentState?.closeDrawer();
   }
 
@@ -1493,8 +1496,7 @@ class _OdessyAppState extends State<OdessyApp> {
     await voice.release();
     if (!mounted) return;
     deviceInventory.select(id);
-    setState(() => page = 'Device details');
-    scaffoldKey.currentState?.closeDrawer();
+    _setPage('Device details');
   }
 
   Widget _iconRail(
