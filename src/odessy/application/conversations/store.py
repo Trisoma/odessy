@@ -222,7 +222,17 @@ class ConversationStore:
                 os.close(fd)
             except FileExistsError:
                 pass
+        # WAL mode and file permissions belong to the database file, not each
+        # short-lived connection; configure them once at store creation.
+        try:
+            os.chmod(self.path, 0o600)
+        except OSError:
+            pass
         with closing(self._connect()) as db:
+            try:
+                db.execute('PRAGMA journal_mode = WAL')
+            except sqlite3.DatabaseError:
+                pass  # Some network filesystems refuse WAL; correctness is kept.
             self._initialize(db)
 
     def _connect(self) -> sqlite3.Connection:
@@ -234,16 +244,8 @@ class ConversationStore:
             raise CorruptDatabase(f'Conversation database cannot be opened: {exc}') from exc
         db.row_factory = sqlite3.Row
         try:
-            try:
-                os.chmod(self.path, 0o600)
-            except OSError:
-                pass
             db.execute('PRAGMA foreign_keys = ON')
             db.execute('PRAGMA busy_timeout = 5000')
-            try:
-                db.execute('PRAGMA journal_mode = WAL')
-            except sqlite3.DatabaseError:
-                pass  # Some network filesystems refuse WAL; correctness is kept.
         except sqlite3.DatabaseError as exc:
             db.close()
             raise CorruptDatabase(f'Conversation database is not usable: {exc}') from exc
