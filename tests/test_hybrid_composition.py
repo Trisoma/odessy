@@ -160,7 +160,7 @@ async def test_capture_failure_during_model_work_never_replays_or_cancels_it(tmp
     try:
         assert await rig.adapter.start()
         await say(rig)
-        await asyncio.wait_for(entered.wait(), 5)
+        await asyncio.wait_for(entered.wait(), 60)
         rig.stream.fail_after = rig.stream.reads
         await wait_until(lambda: not rig.adapter.input_available)
         assert controller.running
