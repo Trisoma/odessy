@@ -540,7 +540,15 @@ class _SetupApplicationState extends State<SetupApplication> {
 
   void _startFeaturePolling({required bool wake}) {
     (wake ? _wakePoll : _voicePoll)?.cancel();
-    final timer = Timer.periodic(const Duration(milliseconds: 600), (_) async {
+    final generation = _operationGeneration;
+    bool active(Timer timer) =>
+        timer.isActive &&
+        mounted &&
+        !_closing &&
+        generation == _operationGeneration;
+    final timer =
+        Timer.periodic(const Duration(milliseconds: 600), (timer) async {
+      if (!active(timer)) return;
       if (wake
           ? !installingWake || _wakePolling
           : !installingVoice || _voicePolling) {
@@ -563,9 +571,9 @@ class _SetupApplicationState extends State<SetupApplication> {
               if (c.context['payload_root'] is String)
                 'payload': c.context['payload_root'],
             }));
-        if (!reply.ok) return;
+        // A cancelled timer can still have a status request in flight.
+        if (!reply.ok || !active(timer)) return;
         final value = reply.result;
-        if (!mounted) return;
         final progress = value['progress'];
         final done =
             progress is Map ? (progress['downloaded_bytes'] as num?) : null;
@@ -665,6 +673,7 @@ class _SetupApplicationState extends State<SetupApplication> {
             ? 'Voice components are downloaded. $wheels Python voice packages will be installed into Odessy after it is installed.'
             : (ready ? 'Voice components are ready.' : '');
       });
+      _voicePoll?.cancel();
       await _refreshVoiceState();
       if (!mounted || _closing) return false;
       if (!_voiceComplete && ttsProvider != 'piper') {
@@ -811,6 +820,7 @@ class _SetupApplicationState extends State<SetupApplication> {
             'The wake-word model is installed. Its Python support is added to Odessy after the installation.';
       });
       _edit();
+      _wakePoll?.cancel();
       await _refreshWakeState();
       return true;
     } catch (failure) {
