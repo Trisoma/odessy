@@ -345,7 +345,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-24.04, windows-latest]
         node: [22, 24]
     defaults:
       run:
@@ -396,13 +396,13 @@ jobs:
           node --input-type=module -e "import { discoverHostFacts, renderHostFacts } from './dist/src/execution/probe.js'; console.log(renderHostFacts(discoverHostFacts()));"
 
       - name: Run tests
-        if: matrix.os != 'ubuntu-latest' || matrix.node != 24
+        if: matrix.os != 'ubuntu-24.04' || matrix.node != 24
         run: npm test
 
       # Node's coverage flag needs an explicit `node --test`, so only the newest
       # LTS on Linux takes that path; the rest of the matrix is unchanged.
       - name: Run tests with coverage
-        if: matrix.os == 'ubuntu-latest' && matrix.node == 24
+        if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
         run: npm run build --silent && node --test --experimental-test-coverage "dist/tests/*.test.js"
 
   # Branch protection can require one check per PR, not a matrix. This job waits

@@ -359,10 +359,7 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 outcome = {'execution': 'unconfirmed', 'cleanup': 'pending',
                            'requested': False, 'confirmed': False,
                            'detail': type(exc).__name__}
-            if task is not None and not task.done():
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await asyncio.wait({task}, timeout=2.0)
+            await cancel_task(task)
             affected.append({'session_id': sid, 'engine': controller.engine,
                              'reason': data['reason'].strip()[:200], **outcome})
         return {'affected': affected,
@@ -391,6 +388,40 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
         if not isinstance(data, dict):
             raise HTTPException(400, 'Expected a JSON object')
         return data
+
+    async def cancel_task(task, timeout=2.0):
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait({task}, timeout=timeout)
+
+    def settings_config(message='Collaboration settings unavailable'):
+        current = app.state.config
+        if current is None:
+            raise HTTPException(503, message)
+        return current
+
+    def require_revision(data, message='Settings changed; reload before saving'):
+        if data['instance_id'] != app.state.runtime_instance_id or data['revision'] != settings_revision:
+            raise HTTPException(409, message)
+
+    async def persist_settings(document):
+        try:
+            return await save_coordinated(document)
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, str(exc))
+
+    def editable_profile(current, name):
+        profile = current.participants.get(name)
+        if profile is None or profile.adapter not in {'cloud', 'ollama'}:
+            raise HTTPException(404, 'Editable profile not found')
+        return profile
+
+    def cloud_profile(current, name):
+        profile = current.participants.get(name)
+        if profile is None or profile.adapter != 'cloud':
+            raise HTTPException(404, 'Cloud profile not found')
+        return profile
 
     def find(sid):
         if sid not in sessions:
@@ -436,20 +467,16 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                     raise HTTPException(501, 'This build cannot select a runtime engine')
                 from odessy.tools.persistent_sessions import persistent_sessions_scope
                 with persistent_sessions_scope(app.state.persistent_mcp_sessions):
+                    factory_kwargs = {}
                     if restore is not None:
                         if not _factory_takes_restore(controller_factory):
                             # Asking for a restore and creating a fresh session instead is the exact
                             # substitution this build refuses to make silently.
                             raise HTTPException(501, 'This build cannot restore durable sessions')
-                        if runtime is not None:
-                            controller = controller_factory(
-                                restore=restore, **{runtime_keyword: runtime})
-                        else:
-                            controller = controller_factory(restore=restore)
-                    elif runtime is not None:
-                        controller = controller_factory(**{runtime_keyword: runtime})
-                    else:
-                        controller = controller_factory()
+                        factory_kwargs['restore'] = restore
+                    if runtime is not None:
+                        factory_kwargs[runtime_keyword] = runtime
+                    controller = controller_factory(**factory_kwargs)
                     if inspect.isawaitable(controller):
                         pending_controller, controller = controller, None
                         controller = await pending_controller
@@ -591,19 +618,15 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
             current = app.state.config
             if 'settings' not in data and 'participants' not in data:
                 data = {'settings': data, 'participants': current.public_dict()['participants'] if current else {}}
-            try:
-                saved = await save_coordinated(data)
-            except (ValueError, TypeError) as exc:
-                raise HTTPException(400, str(exc))
+            saved = await persist_settings(data)
             return saved.public_dict()
 
     @app.get('/v1/settings/consultation-limit')
     async def get_consultation_limit():
         async with settings_lock:
-            if app.state.config is None:
-                raise HTTPException(503, 'Collaboration settings unavailable')
+            current = settings_config()
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
-                    'max_consultations': app.state.config.settings.max_consultations}
+                    'max_consultations': current.settings.max_consultations}
 
     @app.put('/v1/settings/consultation-limit')
     async def put_consultation_limit(request: Request):
@@ -615,27 +638,20 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 or not 0 <= data['max_consultations'] <= 32):
             raise HTTPException(400, 'Invalid settings update')
         async with settings_lock:
-            if app.state.config is None:
-                raise HTTPException(503, 'Collaboration settings unavailable')
-            if (data['instance_id'] != app.state.runtime_instance_id
-                    or data['revision'] != settings_revision):
-                raise HTTPException(409, 'Settings changed; reload before saving')
-            document = app.state.config.public_dict()
+            current = settings_config()
+            require_revision(data)
+            document = current.public_dict()
             document['settings']['max_consultations'] = data['max_consultations']
-            try:
-                saved = await save_coordinated(document)
-            except (ValueError, TypeError) as exc:
-                raise HTTPException(400, str(exc))
+            saved = await persist_settings(document)
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
                     'max_consultations': saved.settings.max_consultations}
 
     @app.get('/v1/settings/context-limit')
     async def get_context_limit():
         async with settings_lock:
-            if app.state.config is None:
-                raise HTTPException(503, 'Collaboration settings unavailable')
+            current = settings_config()
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
-                    'max_context_chars': app.state.config.settings.max_context_chars}
+                    'max_context_chars': current.settings.max_context_chars}
 
     @app.put('/v1/settings/context-limit')
     async def put_context_limit(request: Request):
@@ -647,26 +663,20 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 or not 1 <= data['max_context_chars'] <= 100_000):
             raise HTTPException(400, 'Invalid context limit')
         async with settings_lock:
-            if app.state.config is None:
-                raise HTTPException(503, 'Collaboration settings unavailable')
-            if data['instance_id'] != app.state.runtime_instance_id or data['revision'] != settings_revision:
-                raise HTTPException(409, 'Settings changed; reload before saving')
-            document = app.state.config.public_dict()
+            current = settings_config()
+            require_revision(data)
+            document = current.public_dict()
             document['settings']['max_context_chars'] = data['max_context_chars']
-            try:
-                saved = await save_coordinated(document)
-            except (ValueError, TypeError) as exc:
-                raise HTTPException(400, str(exc))
+            saved = await persist_settings(document)
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
                     'max_context_chars': saved.settings.max_context_chars}
 
     @app.get('/v1/settings/round-limit')
     async def get_round_limit():
         async with settings_lock:
-            if app.state.config is None:
-                raise HTTPException(503, 'Collaboration settings unavailable')
+            current = settings_config()
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
-                    'max_rounds': app.state.config.settings.max_rounds}
+                    'max_rounds': current.settings.max_rounds}
 
     @app.put('/v1/settings/round-limit')
     async def put_round_limit(request: Request):
@@ -677,26 +687,20 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 or type(data['max_rounds']) is not int or not 0 <= data['max_rounds'] <= 32):
             raise HTTPException(400, 'Invalid round limit')
         async with settings_lock:
-            if app.state.config is None:
-                raise HTTPException(503, 'Collaboration settings unavailable')
-            if data['instance_id'] != app.state.runtime_instance_id or data['revision'] != settings_revision:
-                raise HTTPException(409, 'Settings changed; reload before saving')
-            document = app.state.config.public_dict()
+            current = settings_config()
+            require_revision(data)
+            document = current.public_dict()
             document['settings']['max_rounds'] = data['max_rounds']
-            try:
-                saved = await save_coordinated(document)
-            except (ValueError, TypeError) as exc:
-                raise HTTPException(400, str(exc))
+            saved = await persist_settings(document)
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
                     'max_rounds': saved.settings.max_rounds}
 
     @app.get('/v1/settings/collaboration-enabled')
     async def get_collaboration_enabled():
         async with settings_lock:
-            if app.state.config is None:
-                raise HTTPException(503, 'Collaboration settings unavailable')
+            current = settings_config()
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
-                    'enabled': app.state.config.settings.enabled}
+                    'enabled': current.settings.enabled}
 
     @app.put('/v1/settings/collaboration-enabled')
     async def put_collaboration_enabled(request: Request):
@@ -707,30 +711,24 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 or type(data['enabled']) is not bool):
             raise HTTPException(400, 'Invalid collaboration setting')
         async with settings_lock:
-            if app.state.config is None:
-                raise HTTPException(503, 'Collaboration settings unavailable')
-            if data['instance_id'] != app.state.runtime_instance_id or data['revision'] != settings_revision:
-                raise HTTPException(409, 'Settings changed; reload before saving')
-            document = app.state.config.public_dict()
+            current = settings_config()
+            require_revision(data)
+            document = current.public_dict()
             document['settings']['enabled'] = data['enabled']
-            try:
-                saved = await save_coordinated(document)
-            except (ValueError, TypeError) as exc:
-                raise HTTPException(400, str(exc))
+            saved = await persist_settings(document)
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
                     'enabled': saved.settings.enabled}
 
     @app.get('/v1/settings/roles')
     async def get_roles():
         async with settings_lock:
-            if app.state.config is None:
-                raise HTTPException(503, 'Collaboration settings unavailable')
+            current = settings_config()
             return {'instance_id': app.state.runtime_instance_id,
                     'revision': settings_revision,
-                    'roles': app.state.config.settings.roles,
+                    'roles': current.settings.roles,
                     'participant_roles': {
                         name: profile.roles
-                        for name, profile in app.state.config.participants.items()}}
+                        for name, profile in current.participants.items()}}
 
     @app.put('/v1/settings/roles')
     async def put_roles(request: Request):
@@ -741,16 +739,11 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 or not isinstance(data['roles'], dict)):
             raise HTTPException(400, 'Invalid role bindings')
         async with settings_lock:
-            if app.state.config is None:
-                raise HTTPException(503, 'Collaboration settings unavailable')
-            if data['instance_id'] != app.state.runtime_instance_id or data['revision'] != settings_revision:
-                raise HTTPException(409, 'Settings changed; reload before saving')
-            document = app.state.config.public_dict()
+            current = settings_config()
+            require_revision(data)
+            document = current.public_dict()
             document['settings']['roles'] = data['roles']
-            try:
-                saved = await save_coordinated(document)
-            except (ValueError, TypeError) as exc:
-                raise HTTPException(400, str(exc))
+            saved = await persist_settings(document)
             known_roles = sorted({
                 *saved.settings.roles,
                 *(role for profile in saved.participants.values() for role in profile.roles),
@@ -778,8 +771,7 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
     @app.get('/v1/settings/model-profiles')
     async def get_model_profiles():
         async with settings_lock:
-            if app.state.config is None:
-                raise HTTPException(503, 'Model configuration unavailable')
+            settings_config('Model configuration unavailable')
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
                     'profiles': editable_profiles()}
 
@@ -805,18 +797,13 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 or (data['adapter'] == 'ollama' and data['provider'] != '')):
             raise HTTPException(400, 'Invalid profile')
         async with settings_lock:
-            if app.state.config is None:
-                raise HTTPException(503, 'Model configuration unavailable')
-            if data['instance_id'] != app.state.runtime_instance_id or data['revision'] != settings_revision:
-                raise HTTPException(409, 'Settings changed; reload before saving')
-            if data['name'] in app.state.config.participants:
+            current = settings_config('Model configuration unavailable')
+            require_revision(data)
+            if data['name'] in current.participants:
                 raise HTTPException(409, 'Profile name already exists')
-            document = app.state.config.public_dict()
+            document = current.public_dict()
             document['participants'][data['name']] = {key: data[key] for key in ('adapter', 'provider', 'model', 'endpoint')}
-            try:
-                await save_coordinated(document)
-            except (ValueError, TypeError) as exc:
-                raise HTTPException(400, str(exc))
+            await persist_settings(document)
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
                     'profiles': editable_profiles()}
 
@@ -827,23 +814,15 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 or type(data['revision']) is not int or data['revision'] < 0):
             raise HTTPException(400, 'Invalid profile deletion')
         async with settings_lock:
-            current = app.state.config
-            if current is None:
-                raise HTTPException(503, 'Model configuration unavailable')
-            if data['instance_id'] != app.state.runtime_instance_id or data['revision'] != settings_revision:
-                raise HTTPException(409, 'Settings changed; reload before deleting')
-            profile = current.participants.get(name)
-            if profile is None or profile.adapter not in {'cloud', 'ollama'}:
-                raise HTTPException(404, 'Editable profile not found')
+            current = settings_config('Model configuration unavailable')
+            require_revision(data, 'Settings changed; reload before deleting')
+            editable_profile(current, name)
             if (current.settings.default_participant == name or
                     any(rule.get('participant') == name for rule in current.settings.rules)):
                 raise HTTPException(409, 'Profile is referenced by collaboration settings')
             document = current.public_dict()
             del document['participants'][name]
-            try:
-                await save_coordinated(document)
-            except (ValueError, TypeError) as exc:
-                raise HTTPException(400, str(exc))
+            await persist_settings(document)
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
                     'profiles': editable_profiles()}
 
@@ -859,35 +838,24 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 or len(data['model']) > 4096 or len(data['endpoint']) > 4096):
             raise HTTPException(400, 'Invalid profile update')
         async with settings_lock:
-            if app.state.config is None:
-                raise HTTPException(503, 'Model configuration unavailable')
-            if (data['instance_id'] != app.state.runtime_instance_id
-                    or data['revision'] != settings_revision):
-                raise HTTPException(409, 'Settings changed; reload before saving')
-            profile = app.state.config.participants.get(name)
-            if profile is None or profile.adapter not in {'cloud', 'ollama'}:
-                raise HTTPException(404, 'Editable profile not found')
-            document = app.state.config.public_dict()
+            current = settings_config('Model configuration unavailable')
+            require_revision(data)
+            profile = editable_profile(current, name)
+            document = current.public_dict()
             changed_route = (data['model'], data['endpoint']) != (profile.model, profile.endpoint)
             enabled = False if changed_route else data.get(
                 'model_written_compaction', profile.model_written_compaction)
             document['participants'][name].update(
                 model=data['model'], endpoint=data['endpoint'], model_written_compaction=enabled)
-            try:
-                await save_coordinated(document)
-            except (ValueError, TypeError) as exc:
-                raise HTTPException(400, str(exc))
+            await persist_settings(document)
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
                     'profiles': editable_profiles()}
 
     @app.get('/v1/settings/model-profiles/{name}/limits')
     async def get_model_limits(name: str):
         async with settings_lock:
-            if app.state.config is None:
-                raise HTTPException(503, 'Model configuration unavailable')
-            profile = app.state.config.participants.get(name)
-            if profile is None or profile.adapter not in {'cloud', 'ollama'}:
-                raise HTTPException(404, 'Editable profile not found')
+            current = settings_config('Model configuration unavailable')
+            profile = editable_profile(current, name)
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
                     'timeout': profile.timeout, 'max_tokens': profile.max_tokens}
 
@@ -901,19 +869,12 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 or type(data['max_tokens']) is not int or not 1 <= data['max_tokens'] <= 1_000_000):
             raise HTTPException(400, 'Invalid profile limits')
         async with settings_lock:
-            if app.state.config is None:
-                raise HTTPException(503, 'Model configuration unavailable')
-            if data['instance_id'] != app.state.runtime_instance_id or data['revision'] != settings_revision:
-                raise HTTPException(409, 'Settings changed; reload before saving')
-            profile = app.state.config.participants.get(name)
-            if profile is None or profile.adapter not in {'cloud', 'ollama'}:
-                raise HTTPException(404, 'Editable profile not found')
-            document = app.state.config.public_dict()
+            current = settings_config('Model configuration unavailable')
+            require_revision(data)
+            editable_profile(current, name)
+            document = current.public_dict()
             document['participants'][name].update(timeout=data['timeout'], max_tokens=data['max_tokens'])
-            try:
-                await save_coordinated(document)
-            except (ValueError, TypeError) as exc:
-                raise HTTPException(400, str(exc))
+            await persist_settings(document)
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
                     'profiles': editable_profiles()}
 
@@ -931,14 +892,9 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                     (not data['model'].strip() or not data['endpoint'].strip()))):
             raise HTTPException(400, 'Invalid provider change')
         async with settings_lock:
-            current = app.state.config
-            if current is None:
-                raise HTTPException(503, 'Model configuration unavailable')
-            if data['instance_id'] != app.state.runtime_instance_id or data['revision'] != settings_revision:
-                raise HTTPException(409, 'Settings changed; reload before saving')
-            profile = current.participants.get(name)
-            if profile is None or profile.adapter != 'cloud':
-                raise HTTPException(404, 'Cloud profile not found')
+            current = settings_config('Model configuration unavailable')
+            require_revision(data)
+            profile = cloud_profile(current, name)
             if profile.credential_env:
                 raise HTTPException(409, 'Profile has a custom credential reference')
             if (profile.provider or 'openai') == data['provider']:
@@ -948,22 +904,15 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
             target.update(provider=data['provider'], model=data['model'], endpoint=data['endpoint'],
                           model_written_compaction=False)
             target.pop('pricing', None)
-            try:
-                await save_coordinated(document)
-            except (ValueError, TypeError) as exc:
-                raise HTTPException(400, str(exc))
+            await persist_settings(document)
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
                     'profiles': editable_profiles()}
 
     @app.get('/v1/settings/model-profiles/{name}/pricing')
     async def get_model_pricing(name: str):
         async with settings_lock:
-            current = app.state.config
-            if current is None:
-                raise HTTPException(503, 'Model configuration unavailable')
-            profile = current.participants.get(name)
-            if profile is None or profile.adapter != 'cloud':
-                raise HTTPException(404, 'Cloud profile not found')
+            current = settings_config('Model configuration unavailable')
+            profile = cloud_profile(current, name)
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
                     'pricing': asdict(profile.pricing) if profile.pricing is not None else None}
 
@@ -985,14 +934,9 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                            for k in ('input', 'cached_input', 'output'))):
                 raise HTTPException(400, 'Invalid pricing update')
         async with settings_lock:
-            current = app.state.config
-            if current is None:
-                raise HTTPException(503, 'Model configuration unavailable')
-            if data['instance_id'] != app.state.runtime_instance_id or data['revision'] != settings_revision:
-                raise HTTPException(409, 'Settings changed; reload before saving')
-            profile = current.participants.get(name)
-            if profile is None or profile.adapter != 'cloud':
-                raise HTTPException(404, 'Cloud profile not found')
+            current = settings_config('Model configuration unavailable')
+            require_revision(data)
+            cloud_profile(current, name)
             if pricing is not None:
                 currencies = {p.pricing.currency for other, p in current.participants.items()
                               if other != name and p.pricing is not None}
@@ -1010,10 +954,7 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 target.pop('pricing', None)
             else:
                 target['pricing'] = pricing
-            try:
-                await save_coordinated(document)
-            except (ValueError, TypeError) as exc:
-                raise HTTPException(400, str(exc))
+            await persist_settings(document)
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
                     'profiles': editable_profiles()}
 
@@ -1021,12 +962,8 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
     async def get_credential_reference(name: str):
         from odessy.models.cloud_model import CLOUD_PROVIDERS
         async with settings_lock:
-            current = app.state.config
-            if current is None:
-                raise HTTPException(503, 'Model configuration unavailable')
-            profile = current.participants.get(name)
-            if profile is None or profile.adapter != 'cloud':
-                raise HTTPException(404, 'Cloud profile not found')
+            current = settings_config('Model configuration unavailable')
+            profile = cloud_profile(current, name)
             provider = CLOUD_PROVIDERS.get(profile.provider or 'openai')
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
                     'credential_env': profile.credential_env,
@@ -1045,23 +982,15 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                     and data['credential_env'] != 'ODESSY_CLOUD_API_KEY')):
             raise HTTPException(400, 'Invalid credential reference')
         async with settings_lock:
-            current = app.state.config
-            if current is None:
-                raise HTTPException(503, 'Model configuration unavailable')
-            if data['instance_id'] != app.state.runtime_instance_id or data['revision'] != settings_revision:
-                raise HTTPException(409, 'Settings changed; reload before saving')
-            profile = current.participants.get(name)
-            if profile is None or profile.adapter != 'cloud':
-                raise HTTPException(404, 'Cloud profile not found')
+            current = settings_config('Model configuration unavailable')
+            require_revision(data)
+            profile = cloud_profile(current, name)
             document = current.public_dict()
             target = document['participants'][name]
             if profile.credential_env != data['credential_env']:
                 target['model_written_compaction'] = False
             target['credential_env'] = data['credential_env']
-            try:
-                await save_coordinated(document)
-            except (ValueError, TypeError) as exc:
-                raise HTTPException(400, str(exc))
+            await persist_settings(document)
             return {'instance_id': app.state.runtime_instance_id, 'revision': settings_revision,
                     'profiles': editable_profiles()}
 
@@ -1080,17 +1009,10 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
         dependencies are missing is a 503 — never a silent fallback. A restored session keeps
         the engine its history was written with; naming a different one is refused.
         """
-        data = {}
         raw = await request.body()
-        if raw.strip():
-            try:
-                data = json.loads(raw)
-            except (ValueError, UnicodeDecodeError):
-                raise HTTPException(400, 'Expected a JSON object')
-            if not isinstance(data, dict):
-                raise HTTPException(400, 'Expected a JSON object')
-            if set(data) - {'restore', 'runtime'}:
-                raise HTTPException(400, 'Unknown session fields')
+        data = await body(request) if raw.strip() else {}
+        if set(data) - {'restore', 'runtime'}:
+            raise HTTPException(400, 'Unknown session fields')
         restore = data.get('restore')
         runtime = data.get('runtime')
         if runtime is not None:
@@ -1114,7 +1036,6 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
         finally:
             if restore is not None:
                 opening.discard(restore)
-        controller._workspace_inspector = workspace_inspector
         if conversations_enabled:
             try:
                 composition.attach(controller)
@@ -1164,8 +1085,9 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
         data = await body(request)
         if not isinstance(data.get('profile'), str):
             raise HTTPException(400, 'profile is required')
+        controller = find(sid)
         try:
-            await find(sid).select_model_async(data['profile'])
+            await controller.select_model_async(data['profile'])
         except RuntimeCapabilityUnavailable as exc:
             raise HTTPException(501, public(exc.public())) from exc
         except ModelRouteLocked as exc:
@@ -1396,13 +1318,11 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
             outcome = await controller.stop()
         except RuntimeCapabilityUnavailable as exc:
             raise HTTPException(501, public(exc.public())) from exc
-        if task is not None and outcome.get('execution') != 'stopped':
+        if outcome.get('execution') != 'stopped':
             # The engine did not confirm the end, so stop waiting for it here as well - and
             # bound that too: a handler that waits for an unconfirmed turn would hang the
             # very request that is meant to report it.
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await asyncio.wait({task}, timeout=2.0)
+            await cancel_task(task)
         return outcome
 
     @app.post('/v1/sessions/{sid}/approvals/{approval_id}')
@@ -1486,51 +1406,48 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
         admission_open()
         pending_admissions += 1
         try:
-            return await submit_admitted(data, sid)
+            from odessy.runtime.types import ToolRequest
+            allowed = {'participant', 'task', 'mode', 'workspace', 'session_id'}
+            if 'approved' in data:
+                # The session's approval decides; a client cannot approve its own job.
+                raise HTTPException(400, 'approved is not a job field; the session asks for approval')
+            if set(data) - allowed:
+                raise HTTPException(400, 'Unknown job fields')
+            if not isinstance(data.get('participant'), str) or not isinstance(data.get('task'), str) or not data['task'].strip():
+                raise HTTPException(400, 'participant and nonempty task are required')
+            if 'mode' in data and not isinstance(data['mode'], str):
+                raise HTTPException(400, 'mode must be a string')
+            if data.get('workspace') is not None and not isinstance(data['workspace'], str):
+                raise HTTPException(400, 'workspace must be a string')
+            if sid is None:
+                sid = data.get('session_id')
+            if sid is not None and not isinstance(sid, str):
+                raise HTTPException(400, 'session_id must be a string')
+            selected = manager(sid)
+            values = {key: value for key, value in data.items() if key != 'session_id'}
+            mode = values.get('mode', 'advice')
+            if sid is None:
+                raise HTTPException(400, 'A session is required for controller approval')
+            controller = find(sid)
+            try:
+                approved = await controller.confirm(
+                    {'reason': 'Delegate a coding task in ' + mode + ' mode', 'risk': 'high'},
+                    ToolRequest('agent.delegate', values))
+            except PermissionError as exc:
+                raise HTTPException(403, str(exc))
+            except (ValueError, TypeError) as exc:
+                raise HTTPException(400, str(exc))
+            if not approved:
+                raise HTTPException(403, 'Job submission declined')
+            try:
+                result = selected.submit(**values, approved=approved)
+                if inspect.isawaitable(result):
+                    result = await result
+                return public(result)
+            except (ValueError, TypeError, PermissionError) as exc:
+                raise HTTPException(400, str(exc))
         finally:
             pending_admissions -= 1
-
-    async def submit_admitted(data, sid=None):
-        from odessy.runtime.types import ToolRequest
-        allowed = {'participant', 'task', 'mode', 'workspace', 'session_id'}
-        if 'approved' in data:
-            # The session's approval decides; a client cannot approve its own job.
-            raise HTTPException(400, 'approved is not a job field; the session asks for approval')
-        if set(data) - allowed:
-            raise HTTPException(400, 'Unknown job fields')
-        if not isinstance(data.get('participant'), str) or not isinstance(data.get('task'), str) or not data['task'].strip():
-            raise HTTPException(400, 'participant and nonempty task are required')
-        if 'mode' in data and not isinstance(data['mode'], str):
-            raise HTTPException(400, 'mode must be a string')
-        if data.get('workspace') is not None and not isinstance(data['workspace'], str):
-            raise HTTPException(400, 'workspace must be a string')
-        if sid is None:
-            sid = data.get('session_id')
-        if sid is not None and not isinstance(sid, str):
-            raise HTTPException(400, 'session_id must be a string')
-        selected = manager(sid)
-        values = {key: value for key, value in data.items() if key != 'session_id'}
-        mode = values.get('mode', 'advice')
-        if sid is None:
-            raise HTTPException(400, 'A session is required for controller approval')
-        controller = find(sid)
-        try:
-            approved = await controller.confirm(
-                {'reason': 'Delegate a coding task in ' + mode + ' mode', 'risk': 'high'},
-                ToolRequest('agent.delegate', values))
-        except PermissionError as exc:
-            raise HTTPException(403, str(exc))
-        except (ValueError, TypeError) as exc:
-            raise HTTPException(400, str(exc))
-        if not approved:
-            raise HTTPException(403, 'Job submission declined')
-        try:
-            result = selected.submit(**values, approved=approved)
-            if inspect.isawaitable(result):
-                result = await result
-            return public(result)
-        except (ValueError, TypeError, PermissionError) as exc:
-            raise HTTPException(400, str(exc))
 
     @app.post('/v1/jobs', status_code=202)
     async def submit_job(request: Request):
