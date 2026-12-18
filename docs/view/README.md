@@ -34,7 +34,7 @@ The [capture manifest](current/manifest.json) identifies the test, dimensions an
 |---|---|
 | **Activity and usage**<br>[![Activity and usage](navigation/activity-and-usage.png)](navigation/activity-and-usage.png) | **Devices**<br>[![Devices](navigation/devices.png)](navigation/devices.png) |
 | **Workspace configuration**<br>[![Workspace configuration](navigation/workspaces.png)](navigation/workspaces.png) | **Jobs**<br>[![Jobs](navigation/jobs.png)](navigation/jobs.png) |
-| **Handoffs**<br>[![Handoffs](navigation/handoffs.png)](navigation/handoffs.png) |  |
+| **Handoffs (retired; historical archive)**<br>[![Handoffs](navigation/handoffs.png)](navigation/handoffs.png) |  |
 
 ## Settings
 

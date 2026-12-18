@@ -128,5 +128,5 @@ For detailed implementation and security limits, see:
 ```text
 docs/reference/authority-boundary.mdx
 docs/reference/current-limitations.mdx
-src/odessy/policy.py
+src/odessy/authority/policy.py
 ```
