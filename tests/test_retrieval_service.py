@@ -193,6 +193,20 @@ def test_refresh_same_path_is_idempotent(tmp_path):
     store.close()
 
 
+def test_keyword_retrieval_skips_later_tiers_once_filled(tmp_path, monkeypatch):
+    text = '\n'.join(f'alpha line {index}' for index in range(1, 201))
+    store, project, _, _, service = setup(tmp_path, {'many.md': text})
+    ingest(service, project['id'], 'many.md')
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('substring tier called after results filled')
+
+    monkeypatch.setattr(service, '_substring_rows', forbidden)
+    result = service.retrieve(project['id'], 'alpha', limit=1)
+    assert result['citations']
+    store.close()
+
+
 @pytest.mark.parametrize('newline', ['\n', '\r\n', '\r'])
 def test_function_citation_matches_source_with_control_characters(tmp_path, newline):
     text = newline.join(['# page\fseparator', 'def needle():', '    return 42', ''])
