@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:odessy_client/odessy_client.dart';
 
+import '../../../app/periodic_poll.dart';
 import '../../../app/setup/platform_copy.dart';
 
 /// Explicit, reviewed maintenance of one installed version.
@@ -14,7 +15,10 @@ class InstalledManageController extends ChangeNotifier {
       {SetupBackend? progressBackend, Json? spec, String? setupPayload})
       : progressBackend = progressBackend ?? backend,
         _suppliedPayload = setupPayload ?? '',
-        spec = spec ?? const {};
+        spec = spec ?? const {} {
+    _progressPoll =
+        PeriodicPoll(const Duration(milliseconds: 500), _pollProgress);
+  }
 
   final SetupBackend backend;
 
@@ -31,8 +35,7 @@ class InstalledManageController extends ChangeNotifier {
   Json _reviewParameters = const {};
   int _epoch = 0;
   bool _disposed = false;
-  Timer? _progressPoll;
-  bool _polling = false;
+  late final PeriodicPoll _progressPoll;
   bool _watchingUninstall = false;
   bool _watchingRepair = false;
   Json _repairProgress = const {};
@@ -85,6 +88,8 @@ class InstalledManageController extends ChangeNotifier {
   String? get reviewedAction => _reviewedAction;
   bool get canConfirm =>
       !busy && !uninstalled && _reviewedAction != null && _confirmation != null;
+  bool get _canInspect => !busy && !_disposed && root.isNotEmpty;
+  bool get _canManage => _canInspect && !uninstalled;
 
   Json get configuration {
     final value = status['configuration'];
@@ -148,19 +153,15 @@ class InstalledManageController extends ChangeNotifier {
     _watchingRepair = repair;
     if (identical(progressBackend, backend)) return;
     registrationProgress = const {};
-    _progressPoll = Timer.periodic(
-        const Duration(milliseconds: 500), (_) => _pollProgress());
+    _progressPoll.start();
   }
 
   void _stopProgress() {
-    _progressPoll?.cancel();
-    _progressPoll = null;
-    _polling = false;
+    _progressPoll.stop();
   }
 
   Future<void> _pollProgress() async {
-    if (_polling || _disposed) return;
-    _polling = true;
+    if (_disposed) return;
     try {
       final reply = await progressBackend.execute(SetupRequest(
           id: 'manage-progress-${DateTime.now().microsecondsSinceEpoch}',
@@ -189,8 +190,6 @@ class InstalledManageController extends ChangeNotifier {
       if (_uninstallProgress.isNotEmpty) notifyListeners();
     } catch (_) {
       // A failed progress read must never fail the operation it observes.
-    } finally {
-      _polling = false;
     }
   }
 
@@ -212,6 +211,18 @@ class InstalledManageController extends ChangeNotifier {
     notice = 'No automatic retry was performed.';
   }
 
+  Future<void> _run(Future<void> Function(int epoch) action) async {
+    final epoch = ++_epoch;
+    _begin();
+    try {
+      await action(epoch);
+    } catch (failure) {
+      _failed(epoch, failure);
+    } finally {
+      _end(epoch);
+    }
+  }
+
   Future<void> load() async {
     if (busy || _disposed) return;
     // Returning silently left the page showing empty tiles and no explanation.
@@ -220,9 +231,7 @@ class InstalledManageController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    final epoch = ++_epoch;
-    _begin();
-    try {
+    await _run((epoch) async {
       try {
         spec = await _execute('installed-spec', const {});
         notice = '';
@@ -232,51 +241,33 @@ class InstalledManageController extends ChangeNotifier {
       }
       status = await _execute('package-status', const {});
       if (_disposed || epoch != _epoch) return;
-    } catch (failure) {
-      _failed(epoch, failure);
-    } finally {
-      _end(epoch);
-    }
+    });
   }
 
   Future<void> refreshStatus() async {
-    if (busy || _disposed || root.isEmpty) return;
-    final epoch = ++_epoch;
-    _begin();
-    try {
+    if (!_canInspect) return;
+    await _run((epoch) async {
       final value = await _execute('package-status', const {});
       if (_disposed || epoch != _epoch) return;
       status = value;
-    } catch (failure) {
-      _failed(epoch, failure);
-    } finally {
-      _end(epoch);
-    }
+    });
   }
 
   Future<void> verify() async {
-    if (busy || _disposed || uninstalled || root.isEmpty) return;
-    final epoch = ++_epoch;
-    _begin();
-    try {
+    if (!_canManage) return;
+    await _run((epoch) async {
       final value = await _execute('package-verify', const {});
       if (_disposed || epoch != _epoch) return;
       result = value;
       notice = value['valid'] == true
           ? 'Installed files match the recorded hashes.'
           : 'Changed or missing files were found. Repair from the bundled payload.';
-    } catch (failure) {
-      _failed(epoch, failure);
-    } finally {
-      _end(epoch);
-    }
+    });
   }
 
   Future<void> _review(String action, Json parameters) async {
-    if (busy || _disposed || uninstalled || root.isEmpty) return;
-    final epoch = ++_epoch;
-    _begin();
-    try {
+    if (!_canManage) return;
+    await _run((epoch) async {
       final value = await _execute(action, parameters);
       if (_disposed || epoch != _epoch) return;
       final token = value['plan_id'] ?? value['service_plan_id'];
@@ -287,11 +278,7 @@ class InstalledManageController extends ChangeNotifier {
       _reviewedAction = action;
       _confirmation = token;
       _reviewParameters = parameters;
-    } catch (failure) {
-      _failed(epoch, failure);
-    } finally {
-      _end(epoch);
-    }
+    });
   }
 
   Future<void> reviewRepair() => _review('package-repair-review', {
@@ -370,11 +357,9 @@ class InstalledManageController extends ChangeNotifier {
       return;
     }
     if (busy || _disposed) return;
-    final epoch = ++_epoch;
-    _begin();
-    if (mutating == 'package-uninstall') _startProgress(uninstall: true);
-    if (mutating == 'package-repair') _startProgress(repair: true);
-    try {
+    await _run((epoch) async {
+      if (mutating == 'package-uninstall') _startProgress(uninstall: true);
+      if (mutating == 'package-repair') _startProgress(repair: true);
       final value = await _execute(mutating, {
         ...parameters,
         'confirm': confirmation,
@@ -399,11 +384,7 @@ class InstalledManageController extends ChangeNotifier {
         }
         status = await _execute('package-status', const {});
       }
-    } catch (failure) {
-      _failed(epoch, failure);
-    } finally {
-      _end(epoch);
-    }
+    });
   }
 
   String _completedNotice(String action) => switch (action) {
@@ -420,29 +401,21 @@ class InstalledManageController extends ChangeNotifier {
       };
 
   Future<void> register() async {
-    if (busy || _disposed || uninstalled || root.isEmpty) return;
-    final epoch = ++_epoch;
-    _begin();
-    _startProgress();
-    try {
+    if (!_canManage) return;
+    await _run((epoch) async {
+      _startProgress();
       final value = await _execute(
           'package-register', {if (payload.isNotEmpty) 'payload': payload});
       if (_disposed || epoch != _epoch) return;
       result = value;
       notice = registrationRewrittenCopy;
       status = await _execute('package-status', const {});
-    } catch (failure) {
-      _failed(epoch, failure);
-    } finally {
-      _end(epoch);
-    }
+    });
   }
 
   Future<void> service(String action) async {
-    if (busy || _disposed || uninstalled || root.isEmpty) return;
-    final epoch = ++_epoch;
-    _begin();
-    try {
+    if (!_canManage) return;
+    await _run((epoch) async {
       final value = await _execute(action, const {});
       if (_disposed || epoch != _epoch) return;
       result = value;
@@ -452,46 +425,30 @@ class InstalledManageController extends ChangeNotifier {
         'service-remove' => 'The recorded user service was removed.',
         _ => 'Service status read.',
       };
-    } catch (failure) {
-      _failed(epoch, failure);
-    } finally {
-      _end(epoch);
-    }
+    });
   }
 
   Future<void> launch() async {
-    if (busy || _disposed || uninstalled || root.isEmpty) return;
-    final epoch = ++_epoch;
-    _begin();
-    try {
+    if (!_canManage) return;
+    await _run((epoch) async {
       final value = await _execute('package-launch', const {});
       if (_disposed || epoch != _epoch) return;
       result = value;
       notice = 'Odessy was started from the installed application.';
-    } catch (failure) {
-      _failed(epoch, failure);
-    } finally {
-      _end(epoch);
-    }
+    });
   }
 
   /// Opens the maintenance copy cached outside the installation, which is what
   /// makes uninstall possible while this application is running.
   Future<void> openMaintenance() async {
-    if (busy || _disposed || uninstalled || root.isEmpty) return;
-    final epoch = ++_epoch;
-    _begin();
-    try {
+    if (!_canManage) return;
+    await _run((epoch) async {
       final value = await _execute('package-launch', const {'mode': 'manage'});
       if (_disposed || epoch != _epoch) return;
       result = value;
       notice =
           'The maintenance window was opened. Uninstall runs from there so the removed files are not in use.';
-    } catch (failure) {
-      _failed(epoch, failure);
-    } finally {
-      _end(epoch);
-    }
+    });
   }
 
   void cancelReview() {

@@ -1,41 +1,33 @@
 import 'dart:convert';
 import 'dart:io';
 import '../../features/workspaces/controllers/project_catalog_controller.dart';
+import '../preferences/local_json_document.dart';
 import '../preferences/local_preferences_store.dart';
-import '../setup/instance_guard.dart';
 
 /// Per-user grouping references only. No engine history, bearer or grants.
 class LocalProjectStore implements ProjectCatalogStore {
-  LocalProjectStore(this.directory);
+  LocalProjectStore(this.directory)
+      : _document = LocalJsonDocument(
+            directory: directory,
+            fileName: 'projects.json',
+            guardKey: 'projects',
+            maxBytes: LocalProjectStore.maxBytes,
+            invalidFile: 'Invalid project catalog file',
+            exceedsLimit: 'Project catalog exceeds limit',
+            unsupportedDocument: 'Unsupported project catalog');
   factory LocalProjectStore.forUser() =>
       LocalProjectStore(LocalPreferencesStore.forUser().directory);
   final Directory directory;
   static const maxBytes = 512 * 1024;
-  File get _file =>
-      File('${directory.path}${Platform.pathSeparator}projects.json');
+  final LocalJsonDocument _document;
 
   @override
   Future<ProjectCatalogSnapshot> load() async {
-    final type = await FileSystemEntity.type(_file.path, followLinks: false);
-    if (type == FileSystemEntityType.notFound) {
+    final data = await _document.read();
+    if (data == null) {
       return ProjectCatalogSnapshot([], 0);
     }
-    if (type != FileSystemEntityType.file) {
-      throw const FormatException('Invalid project catalog file');
-    }
-    final handle = await _file.open();
-    late final List<int> bytes;
-    try {
-      bytes = await handle.read(maxBytes + 1);
-    } finally {
-      await handle.close();
-    }
-    if (bytes.length > maxBytes) {
-      throw const FormatException('Project catalog exceeds limit');
-    }
-    final data = jsonDecode(utf8.decode(bytes));
-    if (data is! Map<String, dynamic> ||
-        data['schema_version'] != 1 ||
+    if (data['schema_version'] != 1 ||
         data['revision'] is! int ||
         (data['revision'] as int) < 1 ||
         data['projects'] is! List ||
@@ -66,28 +58,11 @@ class LocalProjectStore implements ProjectCatalogStore {
     if (utf8.encode(text).length > maxBytes) {
       throw const FormatException('Project catalog exceeds limit');
     }
-    final guard = await InstanceGuard.acquire('projects',
-        directory: directory, mode: 'writer');
-    if (guard == null) throw const ProjectCatalogConflict();
-    File? temporary;
-    try {
-      if ((await load()).revision != revision) {
-        throw const ProjectCatalogConflict();
-      }
-      temporary = File(
-          '${_file.path}.$pid.${DateTime.now().microsecondsSinceEpoch}.tmp');
-      await temporary.writeAsString(text, flush: true);
-      await temporary.rename(_file.path);
-      temporary = null;
-      return next;
-    } finally {
-      try {
-        if (temporary != null && await temporary.exists()) {
-          await temporary.delete();
-        }
-      } finally {
-        await guard.release();
-      }
-    }
+    await _document.replace(
+        text: text,
+        expectedRevision: revision,
+        currentRevision: () async => (await load()).revision,
+        conflict: () => const ProjectCatalogConflict());
+    return next;
   }
 }
