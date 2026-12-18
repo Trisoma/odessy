@@ -20,6 +20,20 @@ class MissingVoiceWheelsBackend extends FlowBackend {
   }
 }
 
+class DelayedWakeProgressBackend extends FlowBackend {
+  final progress = Completer<SetupReply>();
+  SetupRequest? progressRequest;
+
+  @override
+  Future<SetupReply> execute(SetupRequest request) {
+    if (request.id.startsWith('wake-progress-')) {
+      progressRequest = request;
+      return progress.future;
+    }
+    return super.execute(request);
+  }
+}
+
 /// Drives the packaged setup surface the way a person would: continue, continue,
 /// continue. The review is expected to have run by the time the third tap settles.
 Future<void> _openReview(WidgetTester tester, FlowBackend backend) async {
@@ -739,6 +753,44 @@ void main() {
         find.textContaining(
             'The wake-word Python support is installed and importable'),
         findsOneWidget);
+  });
+
+  testWidgets('a late wake progress reply cannot overwrite installed readiness',
+      (tester) async {
+    final backend = DelayedWakeProgressBackend()
+      ..pendingWakeInstall = Completer<SetupReply>();
+    await _openVoiceStep(tester, backend);
+    await _toggleWake(tester);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Install'));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 650));
+    expect(backend.progressRequest, isNotNull);
+
+    final pending = backend.pendingWakeInstall!;
+    final request = backend.requests.singleWhere(
+        (request) => request.parameters['action'] == 'voice-install');
+    backend.pendingWakeInstall = null;
+    pending.complete(await backend.execute(request));
+    for (var i = 0; i < 80; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    final ready = find.textContaining(
+        'The wake-word Python support is installed and importable');
+    expect(ready, findsOneWidget);
+
+    final dynamic setup = tester.state(find.byType(SetupApplication));
+    final settledState = setup.wakeState;
+    final id = backend.progressRequest!.id;
+    backend.progress.complete(SetupReply.fromJson({
+      'id': id,
+      'status': 'ok',
+      'result': {'severity': 'warning'},
+    }, id));
+    await tester.pump();
+    expect(setup.wakeState, same(settledState));
+    expect(ready, findsOneWidget);
   });
 
   testWidgets('a failed wake-word download offers a retry and an opt-out',

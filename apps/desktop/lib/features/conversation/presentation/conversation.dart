@@ -23,6 +23,9 @@ import '../../workspaces/controllers/workspace_inspector_controller.dart';
 
 enum _SessionAction { details, refresh, compact }
 
+const _compactButtonPadding = EdgeInsets.all(4);
+const _compactButtonConstraints = BoxConstraints(minWidth: 32, minHeight: 32);
+
 class ConversationSessionMenu extends StatelessWidget {
   const ConversationSessionMenu({super.key, required this.controller});
 
@@ -839,11 +842,8 @@ class _ConversationPageState extends State<ConversationPage> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           PopupMenuButton<String>(
-                            padding: const EdgeInsets.all(4),
-                            constraints: const BoxConstraints(
-                              minWidth: 32,
-                              minHeight: 32,
-                            ),
+                            padding: _compactButtonPadding,
+                            constraints: _compactButtonConstraints,
                             tooltip: 'Voice options',
                             onSelected: (action) {
                               if (action == 'settings') {
@@ -908,11 +908,8 @@ class _ConversationPageState extends State<ConversationPage> {
                             ),
                           ),
                           IconButton(
-                            padding: const EdgeInsets.all(4),
-                            constraints: const BoxConstraints(
-                              minWidth: 32,
-                              minHeight: 32,
-                            ),
+                            padding: _compactButtonPadding,
+                            constraints: _compactButtonConstraints,
                             visualDensity: VisualDensity.compact,
                             tooltip: voice.recording
                                 ? 'Finish recording and submit speech'
@@ -933,22 +930,16 @@ class _ConversationPageState extends State<ConversationPage> {
                           ),
                           if (voice.snapshot?.captureId != null)
                             IconButton(
-                              padding: const EdgeInsets.all(4),
-                              constraints: const BoxConstraints(
-                                minWidth: 32,
-                                minHeight: 32,
-                              ),
+                              padding: _compactButtonPadding,
+                              constraints: _compactButtonConstraints,
                               visualDensity: VisualDensity.compact,
                               tooltip: 'Cancel recording without submitting',
                               onPressed: () => voice.command('cancel_capture'),
                               icon: const Icon(Icons.close),
                             ),
                           IconButton.filled(
-                            padding: const EdgeInsets.all(4),
-                            constraints: const BoxConstraints(
-                              minWidth: 32,
-                              minHeight: 32,
-                            ),
+                            padding: _compactButtonPadding,
+                            constraints: _compactButtonConstraints,
                             visualDensity: VisualDensity.compact,
                             key: const Key('send-or-stop'),
                             style: running
@@ -982,11 +973,8 @@ class _ConversationPageState extends State<ConversationPage> {
                         children: [
                           if (widget.onOpenInspector != null)
                             IconButton(
-                              padding: const EdgeInsets.all(4),
-                              constraints: const BoxConstraints(
-                                minWidth: 32,
-                                minHeight: 32,
-                              ),
+                              padding: _compactButtonPadding,
+                              constraints: _compactButtonConstraints,
                               visualDensity: VisualDensity.compact,
                               tooltip: 'Files · Output · Changes',
                               onPressed: () => widget.onOpenInspector!(),

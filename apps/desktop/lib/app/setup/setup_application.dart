@@ -534,43 +534,78 @@ class _SetupApplicationState extends State<SetupApplication> {
     }
   }
 
-  void _startVoicePolling() {
-    _voicePoll?.cancel();
-    _voicePoll = Timer.periodic(const Duration(milliseconds: 600), (_) async {
-      if (!installingVoice || _voicePolling) return;
-      _voicePolling = true;
+  void _startVoicePolling() => _startFeaturePolling(wake: false);
+
+  void _startWakePolling() => _startFeaturePolling(wake: true);
+
+  void _startFeaturePolling({required bool wake}) {
+    (wake ? _wakePoll : _voicePoll)?.cancel();
+    final generation = _operationGeneration;
+    bool active(Timer timer) =>
+        timer.isActive &&
+        mounted &&
+        !_closing &&
+        generation == _operationGeneration;
+    final timer =
+        Timer.periodic(const Duration(milliseconds: 600), (timer) async {
+      if (!active(timer)) return;
+      if (wake
+          ? !installingWake || _wakePolling
+          : !installingVoice || _voicePolling) {
+        return;
+      }
+      if (wake) {
+        _wakePolling = true;
+      } else {
+        _voicePolling = true;
+      }
       try {
         final reply = await c.progressBackend.execute(SetupRequest(
-            id: 'voice-progress-${DateTime.now().microsecondsSinceEpoch}',
+            id: '${wake ? 'wake' : 'voice'}-progress-${DateTime.now().microsecondsSinceEpoch}',
             operation: 'manage',
             selection: const {},
             parameters: {
               'action': 'voice-status',
-              'tts_provider': ttsProvider,
-              'features': ['voice'],
+              if (!wake) 'tts_provider': ttsProvider,
+              'features': [wake ? 'wake' : 'voice'],
               if (c.context['payload_root'] is String)
                 'payload': c.context['payload_root'],
             }));
-        if (!reply.ok) return;
+        // A cancelled timer can still have a status request in flight.
+        if (!reply.ok || !active(timer)) return;
         final value = reply.result;
-        if (!mounted) return;
         final progress = value['progress'];
         final done =
             progress is Map ? (progress['downloaded_bytes'] as num?) : null;
         final total =
             progress is Map ? (progress['total_bytes'] as num?) : null;
+        final fraction = done == null || total == null || total <= 0
+            ? null
+            : (done / total).clamp(0.0, 1.0).toDouble();
         setState(() {
-          voiceState = value;
-          voiceProgress = done == null || total == null || total <= 0
-              ? null
-              : (done / total).clamp(0.0, 1.0).toDouble();
+          if (wake) {
+            wakeState = value;
+            wakeProgress = fraction;
+          } else {
+            voiceState = value;
+            voiceProgress = fraction;
+          }
         });
       } catch (_) {
         // Progress is advisory; installation reports any actual failure.
       } finally {
-        _voicePolling = false;
+        if (wake) {
+          _wakePolling = false;
+        } else {
+          _voicePolling = false;
+        }
       }
     });
+    if (wake) {
+      _wakePoll = timer;
+    } else {
+      _voicePoll = timer;
+    }
   }
 
   Future<bool> _installVoice() async {
@@ -638,6 +673,7 @@ class _SetupApplicationState extends State<SetupApplication> {
             ? 'Voice components are downloaded. $wheels Python voice packages will be installed into Odessy after it is installed.'
             : (ready ? 'Voice components are ready.' : '');
       });
+      _voicePoll?.cancel();
       await _refreshVoiceState();
       if (!mounted || _closing) return false;
       if (!_voiceComplete && ttsProvider != 'piper') {
@@ -736,44 +772,6 @@ class _SetupApplicationState extends State<SetupApplication> {
     }
   }
 
-  void _startWakePolling() {
-    _wakePoll?.cancel();
-    _wakePoll = Timer.periodic(const Duration(milliseconds: 600), (_) async {
-      if (!installingWake || _wakePolling) return;
-      _wakePolling = true;
-      try {
-        final reply = await c.progressBackend.execute(SetupRequest(
-            id: 'wake-progress-${DateTime.now().microsecondsSinceEpoch}',
-            operation: 'manage',
-            selection: const {},
-            parameters: {
-              'action': 'voice-status',
-              'features': ['wake'],
-              if (c.context['payload_root'] is String)
-                'payload': c.context['payload_root'],
-            }));
-        if (!reply.ok) return;
-        final value = reply.result;
-        if (!mounted) return;
-        final progress = value['progress'];
-        final done =
-            progress is Map ? (progress['downloaded_bytes'] as num?) : null;
-        final total =
-            progress is Map ? (progress['total_bytes'] as num?) : null;
-        setState(() {
-          wakeState = value;
-          wakeProgress = done == null || total == null || total <= 0
-              ? null
-              : (done / total).clamp(0.0, 1.0).toDouble();
-        });
-      } catch (_) {
-        // Progress is advisory; installation reports any actual failure.
-      } finally {
-        _wakePolling = false;
-      }
-    });
-  }
-
   Future<bool> _installWake() async {
     // Toggling the switch asks for the plan; pressing Install is allowed to win
     // that race, so the plan is awaited rather than assumed.
@@ -822,6 +820,7 @@ class _SetupApplicationState extends State<SetupApplication> {
             'The wake-word model is installed. Its Python support is added to Odessy after the installation.';
       });
       _edit();
+      _wakePoll?.cancel();
       await _refreshWakeState();
       return true;
     } catch (failure) {
