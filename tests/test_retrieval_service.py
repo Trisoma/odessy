@@ -52,6 +52,35 @@ def ingest(service, project_id, path):
                                       service_instance_id='svc', path=path))
 
 
+def test_failed_ingest_does_not_cache_rolled_back_trigram_index(tmp_path, monkeypatch):
+    store, project, _, _, service = setup(tmp_path, {
+        'old.md': 'prefixneedlepostfix', 'new.md': 'other content',
+    })
+    ingest(service, project['id'], 'old.md')
+    with store.connection() as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'retrieval_chunks_trigram'").fetchone():
+            pytest.skip('SQLite does not support the trigram tokenizer')
+        # Simulate opening an older database without a trigram index.
+        db.execute('DROP TABLE retrieval_chunks_trigram')
+        db.commit()
+    service._trigram = None
+
+    original = service._trigram_available
+
+    def fail(db):
+        assert original(db)
+        raise RuntimeError('fixture write failed after index creation')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service, '_trigram_available', fail)
+        with pytest.raises(RuntimeError, match='fixture write failed'):
+            ingest(service, project['id'], 'new.md')
+
+    citation, = service.retrieve(project['id'], 'needle')['citations']
+    assert citation['path'] == 'old.md'
+    store.close()
+
+
 def test_ingest_chunks_and_retrieve_citations(tmp_path):
     text = '\n'.join(f'line {index} alpha beta' for index in range(1, 601))
     store, project, conversation, workspace, service = setup(tmp_path, {'notes.md': text})
@@ -190,6 +219,20 @@ def test_refresh_same_path_is_idempotent(tmp_path):
     assert again['id'] == first['id'] and again['revision'] == first['revision'] + 1
     assert again['chunks'] == first['chunks']
     assert len(service.documents(project['id'])) == 1
+    store.close()
+
+
+def test_keyword_retrieval_skips_later_tiers_once_filled(tmp_path, monkeypatch):
+    text = '\n'.join(f'alpha line {index}' for index in range(1, 201))
+    store, project, _, _, service = setup(tmp_path, {'many.md': text})
+    ingest(service, project['id'], 'many.md')
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('substring tier called after results filled')
+
+    monkeypatch.setattr(service, '_substring_rows', forbidden)
+    result = service.retrieve(project['id'], 'alpha', limit=1)
+    assert result['citations']
     store.close()
 
 

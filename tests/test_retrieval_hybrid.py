@@ -217,6 +217,22 @@ def test_same_model_with_different_width_keeps_keyword_behavior(tmp_path):
     store.close()
 
 
+def test_hybrid_keeps_searching_tiers_below_candidate_pool(tmp_path, monkeypatch):
+    store, project, service = setup(tmp_path, {'only.md': 'alpha ' * 10}, BACKEND)
+    calls = []
+    original = service._substring_rows
+
+    def tracking(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(service, '_substring_rows', tracking)
+    result = service.retrieve(project['id'], 'alpha', limit=1)
+    assert calls == [True]
+    assert result['citations']
+    store.close()
+
+
 def test_vector_ceiling_falls_back_to_keywords_without_embedding_query(tmp_path, monkeypatch):
     store, project, service = setup(tmp_path, {'a.md': CREDENTIALS,
                                               'b.md': 'credential notes'}, BACKEND)

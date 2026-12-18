@@ -296,7 +296,6 @@ class RetrievalService:
             return False
         if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' "
                       "AND name = 'retrieval_chunks_trigram'").fetchone():
-            self._trigram = True
             return True
         try:
             db.execute("CREATE VIRTUAL TABLE retrieval_chunks_trigram "
@@ -311,7 +310,6 @@ class RetrievalService:
                    '(chunk_id, project_id, document_id, text) '
                    'SELECT c.id, d.project_id, c.document_id, c.text '
                    'FROM retrieval_chunks c JOIN retrieval_documents d ON d.id = c.document_id')
-        self._trigram = True
         return True
 
     def _drop_index(self, db, document_id):
@@ -402,7 +400,7 @@ class RetrievalService:
                         len(chunks), None, size, now,
                         existing['created_at'] if existing else now, now))
             self._fts_available(db)
-            self._trigram_available(db)
+            has_trigram = self._trigram_available(db)
             for index, chunk in enumerate(chunks):
                 cursor = db.execute(
                     'INSERT INTO retrieval_chunks '
@@ -414,7 +412,7 @@ class RetrievalService:
                     db.execute('INSERT INTO retrieval_chunks_fts '
                                '(chunk_id, project_id, document_id, text) VALUES (?,?,?,?)',
                                (cursor.lastrowid, project_id, document_id, chunk['text']))
-                if self._trigram:
+                if has_trigram:
                     db.execute('INSERT INTO retrieval_chunks_trigram '
                                '(chunk_id, project_id, document_id, text) VALUES (?,?,?,?)',
                                (cursor.lastrowid, project_id, document_id, chunk['text']))
@@ -623,19 +621,25 @@ class RetrievalService:
                 "SELECT id FROM retrieval_documents WHERE project_id = ? AND status != 'ready'",
                 (project_id,))]
             terms = query_terms(query)
-            patterns = _substring_terms(query, terms)
-            tiers = []
-            if self._fts_available(db) and terms:
-                # Every term first, so an exact multi-word hit outranks a loose one;
-                # then any term, which is what a question in ordinary prose needs.
-                tiers.append(self._fts_rows(db, project_id, terms, require_all=True,
-                                            limit=limit))
-                tiers.append(self._fts_rows(db, project_id, terms, require_all=False,
-                                            limit=limit))
-            # Then the raw text: the only tier that sees a CJK substring in the
-            # middle of a run, and the whole project rather than a row prefix.
-            tiers.append(self._substring_rows(db, project_id, patterns, limit=limit))
-            found = _merged(tiers, limit * 4)
+            # Hybrid fusion needs a wider keyword pool; keyword-only retrieval only
+            # needs the requested citations, so it can stop building tiers earlier.
+            candidate_limit = limit * 4 if self.embeddings is not None else limit
+
+            def keyword_tiers():
+                if self._fts_available(db) and terms:
+                    # Every term first, so an exact multi-word hit outranks a loose one;
+                    # then any term, which is what a question in ordinary prose needs.
+                    yield self._fts_rows(db, project_id, terms, require_all=True,
+                                         limit=limit)
+                    yield self._fts_rows(db, project_id, terms, require_all=False,
+                                         limit=limit)
+                # Then the raw text: the only tier that sees a CJK substring in the
+                # middle of a run, and the whole project rather than a row prefix.
+                yield self._substring_rows(
+                    db, project_id, _substring_terms(query, terms), limit=limit
+                )
+
+            found = _merged(keyword_tiers(), candidate_limit)
             search_status = 'keyword'
             if self.embeddings is not None:
                 try:
@@ -660,14 +664,18 @@ class RetrievalService:
             return {'citations': citations, 'stale_document_ids': stale, 'search_status': search_status}
 
         with self.store.connection() as db:
-            if self._trigram is not False and not db.execute(
-                    "SELECT 1 FROM sqlite_master WHERE name = 'retrieval_chunks_trigram'"
-            ).fetchone():
-                with db:
-                    db.execute('BEGIN IMMEDIATE')
-                    self._trigram_available(db)
-            elif self._trigram is None:
-                self._trigram = True
+            if self._trigram is None:
+                if db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                    "AND name = 'retrieval_chunks_trigram'"
+                ).fetchone():
+                    self._trigram = True
+                else:
+                    with db:
+                        db.execute('BEGIN IMMEDIATE')
+                        has_trigram = self._trigram_available(db)
+                    # Publish availability only once index creation and backfill commit.
+                    self._trigram = has_trigram
             return work(db)
 
     def forget_conversation(self, conversation_id):
