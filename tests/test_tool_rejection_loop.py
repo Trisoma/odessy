@@ -16,7 +16,7 @@ import pytest
 from odessy.runtime.agent_loop import ExecutionTarget, OdessyAgent
 from odessy.tools.mcp_server import build_odessy_mcp_server
 from odessy.authority.policy import OdessyPolicy
-from odessy.runtime.types import FinalResponse, ModelAction, ToolRequest
+from odessy.runtime.types import FinalResponse, ModelAction, ModelTurnDiagnostics, ToolRequest
 from odessy.runtime.tool_timeout import TOOL_TIMEOUT
 
 
@@ -119,6 +119,25 @@ async def test_rejected_call_is_corrected_and_then_executes(tmp_path: Path) -> N
     delivered = model.observations[0]
     assert delivered.result["status"] == "rejected"
     assert "bogus" in delivered.result["reason"]
+
+
+@pytest.mark.anyio
+async def test_refusal_follow_up_merges_provider_diagnostics(tmp_path: Path) -> None:
+    class ReportingModel(ScriptedModel):
+        def __init__(self, actions: list[ModelAction]) -> None:
+            super().__init__(actions)
+            self.last_turn_diagnostics = ModelTurnDiagnostics(model_call_count=1)
+
+        def respond_to_observation(self, user_text: str, observation: Any) -> ModelAction:
+            self.last_turn_diagnostics.model_call_count += 1
+            return super().respond_to_observation(user_text, observation)
+
+    model = ReportingModel([_bad_call(), FinalResponse(text="I cannot do that.")])
+    response = await build_agent(tmp_path, model).run_turn("run pwd")
+
+    assert model.observation_calls == 1
+    assert response.metrics.model_call_count == 2
+    assert response.metrics.final_generation_ms is not None
 
 
 @pytest.mark.anyio
@@ -264,6 +283,7 @@ async def test_second_tool_after_successful_execution_continues(tmp_path: Path) 
 
     events = [entry.event for entry in response.log]
     assert events.count("mcp_tool_called") == 2
+    assert events.count("model_tool_request") == 2
     assert response.final_text == "Both calls finished."
 
     # The reported result is the second execution's, not the first's.

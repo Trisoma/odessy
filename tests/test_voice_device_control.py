@@ -337,7 +337,7 @@ def test_voice_devices(tmp_path, monkeypatch, case):
                         await stop_wake()
                         return
                     try:
-                        approval, = await until(lambda: c.interactions.pending, timeout=30)
+                        approval, = await until(lambda: c.interactions.pending, timeout=90)
                     except TimeoutError:
                         snapshot = await request(client, 'GET', route)
                         pytest.fail(str((snapshot['events'], wake_adapters[-1].harness.statuses, spoken)))

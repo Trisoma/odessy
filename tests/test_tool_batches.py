@@ -125,6 +125,48 @@ async def test_runtime_batch_uses_policy_and_mcp(tmp_path):
     assert result.final_text == 'done'
     assert len(result.tool_observations) == 2
     assert result.tool_request.name == 'calculator.eval'
+    assert result.tool_result is not None
+    assert result.tool_result['result'] == 3
+
+@pytest.mark.anyio
+async def test_runtime_stops_batch_without_replaying_it_on_the_next_turn(tmp_path):
+    from mcp.server import MCPServer
+    from odessy.authority.policy import OdessyPolicy
+    from odessy.runtime.agent_loop import OdessyAgent, ExecutionTarget
+    from odessy.runtime.types import FinalResponse
+
+    server = MCPServer('stop-batch')
+    stop = asyncio.Event()
+    dispatched = []
+
+    @server.tool(name='calculator.eval')
+    async def calculate(expression: str) -> dict:
+        dispatched.append(expression)
+        if expression == '1':
+            stop.set()
+        return {'status': 'ok', 'result': int(expression)}
+
+    class Model:
+        def propose(self, text):
+            values = ('1', '2') if text == 'first' else ('3',)
+            return ToolBatch(tuple(ToolCall(value, ToolRequest('calculator.eval',
+                {'expression': value})) for value in values))
+
+        def respond_to_observations(self, text, observations):
+            assert text == 'next'
+            assert [row.call_id for row in observations] == ['3']
+            return FinalResponse('next answer')
+
+    agent = OdessyAgent(model=Model(), policy=OdessyPolicy(tmp_path),
+        mcp_server=ExecutionTarget(server), tool_concurrency=1)
+    stopped = await agent.run_turn('first', stop_event=stop)
+    assert [row.result['status'] for row in stopped.tool_observations] == ['ok', 'skipped']
+    assert dispatched == ['1']
+
+    next_turn = await agent.run_turn('next')
+    assert next_turn.final_text == 'next answer'
+    assert dispatched == ['1', '3']
+
 
 @pytest.mark.anyio
 async def test_preflight_denial_never_discovers(tmp_path):
