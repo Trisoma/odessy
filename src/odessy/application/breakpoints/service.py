@@ -17,6 +17,7 @@ import hashlib
 import math
 import time
 import uuid
+from itertools import islice
 from typing import Any, Callable, Mapping
 
 from odessy.authority.redaction import looks_like_secret_name, redact_text
@@ -84,15 +85,9 @@ def _argument_projection(arguments: Any) -> dict[str, Any]:
 
 
 def _safe_str_list(value: Any, *, max_items: int, max_len: int | None = None) -> list[str]:
-    if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple, set, frozenset)):
+    if not isinstance(value, (list, tuple, set, frozenset)):
         return []
-    out: list[str] = []
-    for item in value:
-        if len(out) >= max_items:
-            break
-        entry = str(item)
-        out.append(entry[:max_len] if max_len is not None else entry)
-    return out
+    return [str(item)[:max_len] for item in islice(value, max_items)]
 
 
 def _hash_files(files: Mapping[str, str] | None) -> dict[str, str]:
@@ -152,6 +147,7 @@ class BreakpointService:
             raise Invalid('Unknown breakpoint kind')
         step_index = _check_int(step_index, 'step_index', 0)
         bp_id = 'bp_' + uuid.uuid4().hex
+        resume = resume if isinstance(resume, Mapping) else {}
         payload = {
             'version': BREAKPOINT_SCHEMA,
             'id': bp_id,
@@ -173,10 +169,10 @@ class BreakpointService:
             'cursor': self._cursor_payload(cursor),
             'resume': {
                 'continuation': self._safe_choice(
-                    (resume if isinstance(resume, Mapping) else {}).get('continuation'),
+                    resume.get('continuation'),
                     ('continuable', 'history_only'), 'history_only'),
                 'engine': self._safe_choice(
-                    (resume if isinstance(resume, Mapping) else {}).get('engine'),
+                    resume.get('engine'),
                     ENGINES, DEFAULT_ENGINE),
                 'undo_boundaries': _safe_str_list(undo_boundaries, max_items=64, max_len=80),
             },
@@ -287,7 +283,8 @@ class BreakpointService:
         version = payload.get('version')
         if isinstance(version, bool) or version != BREAKPOINT_SCHEMA:
             raise Unsupported('This breakpoint schema cannot be undone')
-        resume_data = payload.get('resume') if isinstance(payload.get('resume'), Mapping) else {}
+        resume_data = payload.get('resume')
+        resume_data = resume_data if isinstance(resume_data, Mapping) else {}
         boundaries = _safe_str_list(resume_data.get('undo_boundaries'), max_items=64, max_len=80)
         baseline = anchor
         if boundaries:
@@ -295,7 +292,8 @@ class BreakpointService:
             if candidate is not None and candidate['kind'] == 'breakpoint':
                 baseline = candidate
         events = self.store.raw_events(cid)
-        undo_events = [e['payload'] for e in events if e['kind'] == 'undo']
+        undo_events = [e['payload'] for e in events
+                       if e['kind'] == 'undo' and isinstance(e['payload'], Mapping)]
         if any(e.get('undo_of') == baseline['event_id'] for e in undo_events):
             raise Conflict('This breakpoint has already been undone')
         start = baseline['sequence']
@@ -307,11 +305,8 @@ class BreakpointService:
         undone_ranges = [
             (e['invalidates_from_sequence'], e['invalidates_through_sequence'])
             for e in undo_events
-            if isinstance(e, Mapping)
-            and isinstance(e.get('invalidates_from_sequence'), int)
-            and not isinstance(e.get('invalidates_from_sequence'), bool)
-            and isinstance(e.get('invalidates_through_sequence'), int)
-            and not isinstance(e.get('invalidates_through_sequence'), bool)
+            if all(type(e.get(key)) is int for key in
+                   ('invalidates_from_sequence', 'invalidates_through_sequence'))
         ]
         if any(e['sequence'] > baseline['sequence']
                and ((e['kind'] == 'breakpoint' and e['payload'].get('kind') == 'task-start')
