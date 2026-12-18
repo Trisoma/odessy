@@ -92,9 +92,9 @@ class LiveBridge:
         """Initialize the owned state and synchronization used by this component."""
         if not token:
             raise BridgeError("the bridge requires a non-empty token")
-        if not 0 < int(port) < 65536:
+        if isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
             raise BridgeError("the bridge requires a valid port")
-        self.host, self.port = host, int(port)
+        self.host, self.port = host, port
         self._queue: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=max(1, queue_size))
         self.dropped = 0
         #: Lines received / queued, for diagnostics only. Never carries content.
@@ -113,9 +113,12 @@ class LiveBridge:
             self._sock.sendall((json.dumps({"token": token}) + "\n").encode("utf-8"))
             self.hello, self._pending_bytes = self._read_line_blocking(timeout=5.0)
             if self.hello.get("type") != "hello":
-                raise BridgeError(f"the bridge did not greet: {self.hello!r}"[:200])
-            if int(self.hello.get("protocol") or 0) != PROTOCOL:
-                raise BridgeError(f"the bridge speaks protocol {self.hello.get('protocol')!r},"
+                raise BridgeError("the bridge did not greet with a hello frame")
+            protocol = self.hello.get("protocol")
+            if isinstance(protocol, bool) or not isinstance(protocol, int):
+                raise BridgeError("the bridge greeting has an invalid protocol type")
+            if protocol != PROTOCOL:
+                raise BridgeError(f"the bridge speaks protocol {protocol!r},"
                                   f" expected {PROTOCOL}")
         except OSError as exc:
             self.close()
@@ -123,16 +126,20 @@ class LiveBridge:
         except Exception:
             self.close()
             raise
-        self._reader = threading.Thread(target=self._read_loop, name="harness-bridge",
-                                        daemon=True)
-        self._reader.start()
         #: What the installed plugin says it implements. Capabilities gate on this, so an
         #: older plugin cannot make the engine claim a channel it does not have.
-        self.features = tuple(str(item) for item in (self.hello.get("features") or ())
-                              if isinstance(item, str))
+        raw_features = self.hello.get("features")
+        self.features = (
+            tuple(item for item in raw_features if isinstance(item, str))
+            if isinstance(raw_features, list)
+            else ()
+        )
         self.dropped_sends = 0
         self._send_queue: queue.Queue[dict[str, Any] | None] = queue.Queue(
             maxsize=MAX_QUEUED_SENDS)
+        self._reader = threading.Thread(target=self._read_loop, name="harness-bridge",
+                                        daemon=True)
+        self._reader.start()
         self._writer = threading.Thread(target=self._write_loop, name="harness-bridge-write",
                                         daemon=True)
         self._writer.start()
@@ -317,7 +324,11 @@ class LiveBridge:
                 continue
             if message is None:
                 return
-            line = json.dumps(message, ensure_ascii=False, separators=(",", ":")) + "\n"
+            try:
+                line = json.dumps(message, ensure_ascii=False, separators=(",", ":")) + "\n"
+            except (TypeError, ValueError):
+                self.dropped_sends += 1
+                continue
             try:
                 self._sock.sendall(line.encode("utf-8"))
             except OSError:
