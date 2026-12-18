@@ -26,10 +26,6 @@ from odessy.authority.policy import OdessyPolicy
 from odessy.tools.tool_contracts import build_openai_tools
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 async def _tool_names(server: Any) -> set[str]:
     async with Client(server) as client:

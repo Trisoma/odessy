@@ -32,10 +32,6 @@ from odessy.runtime.types import FinalResponse, ToolBatch, ToolCall, ToolRequest
 from odessy.tools.mcp_server import build_odessy_mcp_server
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 class Scripted:
     """Returns the given actions in order, and keeps what it was told."""

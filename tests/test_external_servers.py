@@ -35,10 +35,6 @@ from odessy.tools.tool_contracts import build_openai_tools, tool_description, va
 from odessy.runtime.types import FinalResponse, ToolRequest
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 def _write(tmp_path: Path, text: str) -> Path:
     path = tmp_path / "servers.toml"

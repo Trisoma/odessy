@@ -386,10 +386,6 @@ def test_secret_absent_from_observation_spill_and_debug_log(
 # --------------------------------------------------------------------------
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 class _RecordingModel:
     """Records the observation the loop would hand to the model."""

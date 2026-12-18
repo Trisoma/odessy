@@ -9,10 +9,6 @@ from odessy.tools.mcp_server import build_odessy_mcp_server
 from odessy.authority.policy import OdessyPolicy
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 def build_agent(workspace_root: Path, confirm=False) -> OdessyAgent:
     return OdessyAgent(

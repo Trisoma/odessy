@@ -12,10 +12,6 @@ from odessy.tools.mcp_server import build_odessy_mcp_server
 from odessy.authority.policy import OdessyPolicy
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 @pytest.mark.anyio
 async def test_agent_routes_tool_calls_across_multiple_mcp_servers(tmp_path: Path) -> None:

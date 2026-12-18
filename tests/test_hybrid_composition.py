@@ -69,10 +69,6 @@ async def test_text_pause_during_device_start_does_not_admit_voice(tmp_path):
         await controller.close()
 
 
-@pytest.fixture
-def anyio_backend():
-    return 'asyncio'
-
 
 def connect(tmp_path, callback=None, **audio_options):
     console, controller, _, output, seen = fixture_console(callback)

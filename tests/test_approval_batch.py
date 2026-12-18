@@ -22,10 +22,6 @@ from odessy.runtime.types import AgentTurnMetrics, FinalResponse, PolicyDecision
 from odessy.tools.external_tools import NamespacedServer, ServerConfig, discover_tools, external_tool_scope
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 def _commands_file(tmp_path: Path, workspace: Path, *commands: str) -> Path:
     path = tmp_path / "commands.toml"

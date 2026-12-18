@@ -20,10 +20,6 @@ from odessy.runtime.types import FinalResponse, ModelAction, ToolRequest
 from odessy.runtime.tool_timeout import TOOL_TIMEOUT
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 class ScriptedModel:
     """Returns a scripted sequence of actions, then repeats the last one.

@@ -9,10 +9,6 @@ from odessy.runtime.types import AgentTurnResult
 from odessy.application.hybrid import HybridConsole, ForegroundBusy
 
 
-@pytest.fixture
-def anyio_backend():
-    return "asyncio"
-
 
 class Tty(io.StringIO):
     def isatty(self):

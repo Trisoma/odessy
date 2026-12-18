@@ -9,6 +9,11 @@ from collections.abc import Iterator
 import pytest
 
 
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
 def discard_fixture_git(root: Path) -> None:
     """Remove only metadata belonging to this test and its patch-job siblings.
 

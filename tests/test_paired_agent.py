@@ -22,10 +22,6 @@ from odessy.tools.paired import PairedTrustError
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 class _Tool:
     def __init__(self, name: str) -> None:

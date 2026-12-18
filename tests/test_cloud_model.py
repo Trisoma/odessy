@@ -37,10 +37,6 @@ def test_deepseek_omits_unsupported_tool_choice(tools_allowed):
     assert bool(payload.get("tools")) is tools_allowed
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 # -- fakes -----------------------------------------------------------------
 

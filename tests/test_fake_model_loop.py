@@ -6,10 +6,6 @@ from odessy.tools.mcp_server import build_odessy_mcp_server
 from odessy.authority.policy import OdessyPolicy
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 @pytest.mark.anyio
 async def test_fake_model_time_request_flows_through_policy_and_mcp() -> None:

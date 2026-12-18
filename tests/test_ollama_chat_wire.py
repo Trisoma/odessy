@@ -42,10 +42,6 @@ from odessy.authority.policy import OdessyPolicy
 from odessy.runtime.types import FinalResponse, ToolObservation, ToolRequest
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 def _line(payload: dict) -> str:
     return json.dumps(payload) + "\n"

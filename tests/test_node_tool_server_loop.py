@@ -11,10 +11,6 @@ from odessy.tools.node_mcp import (
 from odessy.authority.policy import OdessyPolicy
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 @pytest.mark.anyio
 async def test_python_runtime_calls_node_filesystem_read_through_mcp(

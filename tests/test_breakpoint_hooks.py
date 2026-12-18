@@ -17,10 +17,6 @@ from odessy.runtime.agent_loop import ExecutionTarget, OdessyAgent
 from odessy.tools.mcp_server import build_odessy_mcp_server
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 class RecordingHook:
     def __init__(self):

@@ -48,10 +48,6 @@ from odessy.runtime.types import FinalResponse, LogEntry, ToolRequest
 from odessy.tools.mcp_server import build_odessy_mcp_server
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 def facts(*, bwrap: str = "available_userns", seatbelt: bool = True) -> HostFacts:
     return HostFacts(

@@ -25,10 +25,6 @@ from odessy.runtime.types import FinalResponse, LogEntry, PolicyDecision, ToolRe
 from odessy.tools.mcp_server import build_odessy_mcp_server
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
 
 @pytest.fixture(autouse=True)
 def fresh_baselines():

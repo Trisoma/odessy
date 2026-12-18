@@ -87,10 +87,6 @@ def test_patch_apply_contract_requires_preview_hash_and_human_confirmation(tmp_p
         assert policy.evaluate(request).requires_confirmation
 
 
-@pytest.fixture
-def anyio_backend():
-    return 'asyncio'
-
 
 @pytest.mark.anyio
 async def test_apply_patch_tool_redeems_one_human_grant_before_dispatch():
