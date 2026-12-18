@@ -6,8 +6,10 @@ settings window. The images cover conversation/history, navigation, workspace
 panels and all eight settings groups.
 
 `manifest.json` preserves the recorded image hashes, source/build identities and
-fixture/provider scope. Its capture snapshot predates subsequent merge/review
-fixes, so the gallery is a visual reference, not final package qualification.
+fixture/provider scope. Source paths recorded there include files removed or renamed
+by later refactors; they are kept as capture provenance, not current file references.
+Its capture snapshot predates subsequent merge/review fixes, so the gallery is a
+visual reference, not final package qualification.
 
 The current [source preview manifest](../current/manifest.json) records Flutter widget renders separately. For connected captures, use the production `main.dart` entry, an isolated profile and
 explicitly labeled deterministic provider output. Record source hashes, window

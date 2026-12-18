@@ -257,11 +257,8 @@ tests that fail if a blank turn reaches the model:
 -> returns status "blank" and the caller offers a retry
 ```
 
-Reference (outside this docs set, in the benchmark tree):
-
-```text
-benchmark/tts/jetson-voice-benchmark.mdx
-```
+Reference: the [voice integration tests](../../tests/test_voice_integration.py) cover
+this regression, including the path where a blank transcript must never reach the model.
 
 ## Windows installation
 
