@@ -189,6 +189,33 @@ async def test_invalid_deployment_is_reported_as_a_clean_exit(
 
 
 @pytest.mark.anyio
+async def test_node_spawn_failure_closes_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(node_mcp, "node_tool_server_dependencies_installed", lambda: True)
+    monkeypatch.setattr(node_mcp.shutil, "which", lambda name: sys.executable)
+    monkeypatch.setattr(node_mcp, "_build_is_current", lambda tools_dir: True)
+    error = FileNotFoundError("Node executable unavailable")
+    stderr_files = []
+
+    def fail_launch(*args, stderr, **kwargs):
+        stderr_files.append(stderr)
+        raise error
+
+    monkeypatch.setattr(node_mcp.subprocess, "Popen", fail_launch)
+    server = node_mcp.NodeToolServerHttp(tmp_path, port=12345)
+
+    with pytest.raises(FileNotFoundError) as exc_info:
+        async with server:
+            pytest.fail("server entered despite spawn failure")
+
+    assert exc_info.value is error
+    assert len(stderr_files) == 1
+    assert stderr_files[0].closed
+    assert server._stderr is None
+
+
+@pytest.mark.anyio
 async def test_node_startup_failure_reports_the_server_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
