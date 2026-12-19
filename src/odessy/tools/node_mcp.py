@@ -9,7 +9,7 @@ import sys
 import tempfile
 from odessy.credentials import tool_environment
 from collections.abc import Mapping
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractAsyncContextManager, suppress
 from pathlib import Path
 from types import TracebackType
 from typing import IO, Any
@@ -95,16 +95,22 @@ class NodeToolServerHttp(AbstractAsyncContextManager):
             command = [npm, "run", "start:http", "--silent"]
         # stderr goes to a file, not a pipe: nobody drains a pipe while the server runs,
         # and a full pipe would block it. The file is read only if startup fails.
-        self._stderr = tempfile.TemporaryFile()
-        self._process = subprocess.Popen(
-            command,
-            cwd=tools_dir,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=self._stderr,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-        )
+        stderr = tempfile.TemporaryFile()
+        try:
+            self._process = subprocess.Popen(
+                command,
+                cwd=tools_dir,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=stderr,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+        except BaseException:
+            with suppress(OSError):
+                stderr.close()
+            raise
+        self._stderr = stderr
         self.url = f"http://{self._host}:{port}/mcp"
         try:
             await _wait_for_port(self._host, port, self._process)
