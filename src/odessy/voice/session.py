@@ -34,7 +34,11 @@ import io
 import wave
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
-from typing import Literal
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from odessy.voice.timing import VoiceTiming
 
 from odessy.runtime.speech import SpeechStream, speech_scope
 from odessy.runtime.types import ConversationContext
