@@ -291,8 +291,10 @@ def _file_problem(path: Path, declared: Mapping[str, Any]) -> str | None:
     if not path.is_file():
         return f"{path} is missing"
     expected_size = declared.get("bytes")
-    if isinstance(expected_size, int) and path.stat().st_size != expected_size:
-        return (f"{path} is {path.stat().st_size} bytes, declared {expected_size}")
+    if isinstance(expected_size, int) and not isinstance(expected_size, bool):
+        actual_size = path.stat().st_size
+        if actual_size != expected_size:
+            return f"{path} is {actual_size} bytes, declared {expected_size}"
     actual = _sha256(path)
     expected = str(declared.get("sha256") or "")
     if actual != expected:
@@ -351,7 +353,7 @@ def installed_runtime_dir(environ: Mapping[str, str] | None = None) -> Path | No
     environ = os.environ if environ is None else environ
     raw = (environ.get(INSTALLED_ENV) or "").strip()
     return Path(raw).expanduser() if raw else None
-
+    
 
 def installed_executable(environ: Mapping[str, str] | None = None) -> Path:
     """The executable a *production* launch must use, verifying the staged payload.
