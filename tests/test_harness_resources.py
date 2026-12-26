@@ -231,3 +231,11 @@ def test_the_wheel_ships_the_inventory_and_the_bundle(tmp_path):
     assert Path(reported["inventory"]).is_relative_to(payload)
     assert reported["problems"] == []
     assert reported["version"] == "0.0.3"
+
+
+def test_harness_config_type_hints_resolve():
+    import typing
+    from odessy.runtime_backends.harness.config import HarnessConfig
+
+    hints = typing.get_type_hints(HarnessConfig)
+    assert "profile_record" in hints

@@ -17,7 +17,7 @@ import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Mapping
+from typing import Any, Iterable, Mapping
 
 from odessy.runtime_backends.contracts import RuntimeUnavailable
 from odessy.runtime_backends.harness import resources
