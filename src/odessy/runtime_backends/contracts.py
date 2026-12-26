@@ -309,7 +309,7 @@ class RuntimeEvent:
             raise TypeError("runtime events must be mappings")
         event_id = event.get("id")
         event_type = event.get("type")
-        if not isinstance(event_id, int) or not isinstance(event_type, str) or not event_type:
+        if isinstance(event_id, bool) or not isinstance(event_id, int) or not isinstance(event_type, str) or not event_type:
             raise ValueError("runtime events require an integer id and a non-empty type")
         data = event["data"] if "data" in event else {}
         if not _valid_payload(data):
@@ -422,4 +422,3 @@ class RuntimeSession(Protocol):
 
     async def close(self) -> None:
         """Release the session. Idempotent; later turns must fail."""
-

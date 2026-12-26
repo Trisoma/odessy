@@ -111,7 +111,7 @@ def test_a_registered_backend_becomes_available_and_cannot_be_overwritten(monkey
     def builder(session):
         calls.append(session)
         return "runtime-for-" + session
-
+        
     # Start from a registry with no harness backend, so registration is observable.
     monkeypatch.setattr(selection_module, "_BACKENDS",
                         {"legacy": selection_module._legacy_builder})
@@ -389,3 +389,11 @@ def test_malformed_engine_is_a_400():
             assert not app.state.sessions
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("bad_id", [True, False])
+def test_runtime_event_from_public_rejects_bool_id(bad_id: bool) -> None:
+    from odessy.runtime_backends.contracts import RuntimeEvent
+
+    with pytest.raises(ValueError, match="integer id"):
+        RuntimeEvent.from_public({"id": bad_id, "type": "delta", "time": 0.0, "data": {}})
