@@ -176,3 +176,21 @@ def test_review_forks_changed_configuration_without_overwriting(tmp_path):
     assert target.read_bytes()==original
     spec=execute(dict(operation='launch',selection=changed,output=str(new)))
     assert spec['selection']['model']['name']=='deepseek-flash'
+
+
+def test_remember_reads_existing_utf8_desktop_state(tmp_path, monkeypatch):
+    from odessy.setup import configured
+    state = tmp_path / 'desktop.json'
+    state.write_text(json.dumps({'owner': 'odessy-desktop-v1', 'workspace': '/tmp/café'}, ensure_ascii=False), encoding='utf-8')
+    monkeypatch.setattr(configured, 'desktop_state_file', lambda: state)
+    spec = {
+        'config': str(tmp_path / 'setup.json'),
+        'format': 'selection',
+        'selection': {'role': 'combined'},
+        'sha256': '0' * 64,
+        'workspace': '/tmp/naïve',
+    }
+    configured.remember(spec)
+    saved = json.loads(state.read_text(encoding='utf-8'))
+    assert saved['owner'] == 'odessy-desktop-v1'
+    assert saved['workspace'] == '/tmp/naïve'

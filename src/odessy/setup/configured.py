@@ -56,7 +56,7 @@ def remember(spec):
         raise ValueError('Desktop state must not be a symbolic link.')
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if path.exists():
-        if path.stat().st_size > 65536 or json.loads(path.read_text()).get('owner') != 'odessy-desktop-v1':
+        if path.stat().st_size > 65536 or json.loads(path.read_text(encoding='utf-8')).get('owner') != 'odessy-desktop-v1':
             raise ValueError('Existing desktop state is not owned by Odessy.')
     data = {key: spec[key] for key in ('config', 'format', 'selection', 'sha256', 'workspace')}
     data.update(owner='odessy-desktop-v1', schema_version=1)
