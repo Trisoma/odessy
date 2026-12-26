@@ -342,3 +342,17 @@ def test_ollama_model_tools_unsupported_fallback_counts_each_call(monkeypatch) -
     assert len(calls) == 2
     assert calls[0] is not None and calls[1] is None
     assert model.last_turn_diagnostics.model_call_count == 2
+
+
+def test_add_duration_ms_ignores_bool_values():
+    from odessy.models.ollama_model import _add_duration_ms
+    from odessy.runtime.types import ModelTurnDiagnostics
+
+    diagnostics = ModelTurnDiagnostics()
+    _add_duration_ms(diagnostics, "model_total_duration_ms", True)
+    _add_duration_ms(diagnostics, "model_total_duration_ms", False)
+    assert diagnostics.model_total_duration_ms is None
+
+    _add_duration_ms(diagnostics, "model_total_duration_ms", 2_500_000)
+    _add_duration_ms(diagnostics, "model_total_duration_ms", True)
+    assert diagnostics.model_total_duration_ms == 2.5
