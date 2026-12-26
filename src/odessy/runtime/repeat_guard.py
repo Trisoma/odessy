@@ -22,6 +22,7 @@ always compares the full canonical string. That distinction is preserved here.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from dataclasses import dataclass, field
@@ -80,6 +81,7 @@ def canonicalize(arguments_value: Any) -> str:
         return repr(arguments_value)
 
 
+@functools.lru_cache(maxsize=256)
 def wildcard_to_regex(pattern: str) -> re.Pattern[str]:
     """Compile one ``*``-wildcard pattern to an anchored regex.
 
@@ -170,7 +172,8 @@ class RepeatGuard:
         if not self.config.tracks(tool_name):
             return None
 
-        key = f"{tool_name}\u0000{canonicalize(arguments)}"
+        canonical = canonicalize(arguments)
+        key = f"{tool_name}\u0000{canonical}"
         if key == self._chain_key:
             self._count += 1
         else:
@@ -183,7 +186,6 @@ class RepeatGuard:
         if self._count == self.config.thresholds[0]:
             return GENTLE_REMINDER
 
-        canonical = canonicalize(arguments)
         preview = preview_arguments(canonical, self.config.arguments_preview_chars)
         return detailed_reminder(tool_name, self._count, preview)
 
