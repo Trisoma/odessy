@@ -377,46 +377,6 @@ pub(crate) fn parse_with_switches(
     Ok(options)
 }
 
-#[cfg(test)]
-mod cli_switch_tests {
-    #[test]
-    fn switches_preserve_values_and_reject_invalid_input() {
-        for arguments in [
-            vec!["--discover", "--peer", "laptop"],
-            vec!["--peer", "laptop", "--discover"],
-        ] {
-            let arguments: Vec<String> = arguments.into_iter().map(String::from).collect();
-            let options = crate::parse_with_switches(&arguments, &["--peer"], &["--discover"])
-                .unwrap_or_else(|_| panic!("valid switch rejected"));
-            assert_eq!(options.get("--peer").map(String::as_str), Some("laptop"));
-            assert!(options.contains_key("--discover"));
-        }
-        for arguments in [
-            vec!["--discover", "--discover"],
-            vec!["--discover", "true"],
-            vec!["--peer", "--discover"],
-            vec!["--unknown"],
-            vec!["--peer", "one", "--peer", "two"],
-        ] {
-            let arguments: Vec<String> = arguments.into_iter().map(String::from).collect();
-            assert!(crate::parse_with_switches(&arguments, &["--peer"], &["--discover"]).is_err());
-        }
-        assert!(crate::parse(&["--discover".into()], &[]).is_err());
-    }
-
-    #[test]
-    fn advertise_is_a_bare_serve_switch() {
-        let error = crate::commands::serve(&["--advertise".into()]).unwrap_err();
-        assert!(matches!(error, crate::Failure::Usage(message) if message == "missing --listen"));
-    }
-
-    #[test]
-    fn discover_is_a_bare_connect_switch() {
-        let error = crate::commands::connect(&["--discover".into()]).unwrap_err();
-        assert!(matches!(error, crate::Failure::Usage(message) if message == "missing --peer"));
-    }
-}
-
 fn no_extra(arguments: &[String]) -> Result<(), Failure> {
     match arguments.first() {
         Some(extra) => Err(Failure::Usage(format!("unexpected argument: {extra}"))),
@@ -508,4 +468,44 @@ pub(crate) fn open_registry() -> Result<Registry, String> {
     let path = state_dir()?.join("trust.sqlite3");
     store::ensure_state_dir(&state_dir()?)?;
     Registry::open(&path)
+}
+
+#[cfg(test)]
+mod cli_switch_tests {
+    #[test]
+    fn switches_preserve_values_and_reject_invalid_input() {
+        for arguments in [
+            vec!["--discover", "--peer", "laptop"],
+            vec!["--peer", "laptop", "--discover"],
+        ] {
+            let arguments: Vec<String> = arguments.into_iter().map(String::from).collect();
+            let options = crate::parse_with_switches(&arguments, &["--peer"], &["--discover"])
+                .unwrap_or_else(|_| panic!("valid switch rejected"));
+            assert_eq!(options.get("--peer").map(String::as_str), Some("laptop"));
+            assert!(options.contains_key("--discover"));
+        }
+        for arguments in [
+            vec!["--discover", "--discover"],
+            vec!["--discover", "true"],
+            vec!["--peer", "--discover"],
+            vec!["--unknown"],
+            vec!["--peer", "one", "--peer", "two"],
+        ] {
+            let arguments: Vec<String> = arguments.into_iter().map(String::from).collect();
+            assert!(crate::parse_with_switches(&arguments, &["--peer"], &["--discover"]).is_err());
+        }
+        assert!(crate::parse(&["--discover".into()], &[]).is_err());
+    }
+
+    #[test]
+    fn advertise_is_a_bare_serve_switch() {
+        let error = crate::commands::serve(&["--advertise".into()]).unwrap_err();
+        assert!(matches!(error, crate::Failure::Usage(message) if message == "missing --listen"));
+    }
+
+    #[test]
+    fn discover_is_a_bare_connect_switch() {
+        let error = crate::commands::connect(&["--discover".into()]).unwrap_err();
+        assert!(matches!(error, crate::Failure::Usage(message) if message == "missing --peer"));
+    }
 }
