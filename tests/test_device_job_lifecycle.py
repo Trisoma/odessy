@@ -392,3 +392,19 @@ def test_dispatch_storage_failure_never_sends(rig,monkeypatch):
     with pytest.raises(sqlite3.OperationalError):service.dispatch(job.session_id,job.id)
     assert not transport.dispatched
     assert service.get(job.session_id,job.id).state=='queued'
+
+
+def test_artifact_store_closes_db_on_init_failure(tmp_path, monkeypatch):
+    import sqlite3
+    closed = {'called': False}
+    class FailingConn:
+        def execute(self, *args, **kwargs):
+            raise sqlite3.DatabaseError('corrupt db')
+        def commit(self):
+            pass
+        def close(self):
+            closed['called'] = True
+    monkeypatch.setattr(sqlite3, 'connect', lambda *args, **kwargs: FailingConn())
+    with pytest.raises(sqlite3.DatabaseError, match='corrupt db'):
+        ArtifactStore(tmp_path / 'corrupt.sqlite')
+    assert closed['called'] is True
