@@ -200,7 +200,7 @@ class UsageLedger:
                 pricing, turn, total = entry['pricing'], entry['turn'], entry['total']
                 if pricing is not None:
                     currencies.add(pricing.currency)
-                def amount(totals):
+                def amount(totals, pricing=pricing):
                     return None if pricing is None else pricing.cost(
                         prompt=totals.prompt, cached=totals.cached, completion=totals.completion)
                 profiles.append({'participant': participant, 'provider': provider, 'model': model,
@@ -280,7 +280,7 @@ class UsageLedger:
             return True
         cost = self.cost()
         return self.budget_cost is not None and cost is not None and cost >= self.budget_cost
-
+        
     def _warning(self) -> str | None:
         if self._warned or self._exhausted() or self._spent_share() < WARN_AT:
             return None
