@@ -197,3 +197,8 @@ def test_pair_host_without_a_choice_explains_itself(monkeypatch, capsys):
     monkeypatch.setattr(cli, 'scan_execution_hosts', lambda timeout: [])
     assert cli.main(['pair-host', '--non-interactive']) == 1
     assert 'No execution hosts found on this LAN.' in capsys.readouterr().err
+
+
+def test_entry_rejects_bool_port():
+    info = SimpleNamespace(port=True, parsed_addresses=lambda: ['192.168.1.10'], server='', properties={})
+    assert lan_pair._entry(info, 'Jetson.' + lan_pair.SERVICE_TYPE) is None
