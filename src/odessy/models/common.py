@@ -27,7 +27,7 @@ def add_tokens(
     field_name: str,
     value: Any,
 ) -> None:
-    if not isinstance(value, int):
+    if isinstance(value, bool) or not isinstance(value, int):
         return
     current = getattr(diagnostics, field_name)
     setattr(diagnostics, field_name, value if current is None else current + value)
