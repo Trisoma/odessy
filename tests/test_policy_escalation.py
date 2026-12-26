@@ -373,3 +373,16 @@ async def test_an_action_with_no_mode_cannot_be_escalated(tmp_path: Path) -> Non
         await policy.resolve_execution_mode(
             request, policy.evaluate(request), approval=_approval(_Approver())
         )
+
+
+@pytest.mark.parametrize("bad_timeout", [True, False])
+def test_command_policy_rejects_bool_timeout(tmp_path: Path, bad_timeout: bool) -> None:
+    policy = _policy(tmp_path)
+    request = ToolRequest(
+        name="terminal.run",
+        arguments={"command": "echo hi", "timeout": bad_timeout},
+    )
+    decision = policy.evaluate(request)
+    assert decision.action == "deny"
+    assert decision.rule == "tool_arguments"
+    assert "timeout must be an integer" in decision.reason

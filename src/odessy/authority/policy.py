@@ -372,7 +372,7 @@ class OdessyPolicy:
             return PolicyDecision("deny", f"{tool_name} requires a non-empty command", "high", rule="tool_arguments")
         if not isinstance(cwd, str) or not cwd.strip():
             return PolicyDecision("deny", f"{tool_name} requires a valid cwd", "high", rule="tool_arguments")
-        if not isinstance(timeout, int):
+        if isinstance(timeout, bool) or not isinstance(timeout, int):
             return PolicyDecision("deny", f"{tool_name} timeout must be an integer", "high", rule="tool_arguments")
         if timeout < 1:
             return PolicyDecision(
