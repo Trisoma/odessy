@@ -212,7 +212,7 @@ def _native_inventory(recorder, player):
     try:
         module=library();apis=module.query_hostapis()
         default=getattr(getattr(module,'default',None),'device',())
-        defaults={index for index in default if isinstance(index,int) and index>=0}
+        defaults={index for index in default if isinstance(index,int) and not isinstance(index,bool) and index>=0}
         devices=[]
         for index,device in enumerate(module.query_devices()):
             if index>=MAX_LISTED_DEVICES:break

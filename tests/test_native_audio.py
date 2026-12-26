@@ -266,3 +266,20 @@ def test_output_stop_invalidates_playback_without_closing_an_inflight_write(tmp_
         worker.join(5)
     assert not worker.is_alive()
     assert calls == [(name, owner[0]) for name in ('write', 'abort', 'close')]
+
+
+def test_native_inventory_ignores_bool_default_device_indices(monkeypatch):
+    from types import SimpleNamespace
+    from odessy.voice import native_audio
+
+    fake = SimpleNamespace(
+        default=SimpleNamespace(device=(False, True)),
+        query_hostapis=lambda: [{'name': 'CoreAudio'}],
+        query_devices=lambda: [
+            {'name': 'Mic', 'hostapi': 0, 'max_input_channels': 1, 'max_output_channels': 0},
+            {'name': 'Spk', 'hostapi': 0, 'max_input_channels': 0, 'max_output_channels': 2},
+        ],
+    )
+    monkeypatch.setattr(native_audio, 'library', lambda: fake)
+    report = native_audio._native_inventory(None, None)
+    assert all('is_default' not in device for device in report['devices'])
