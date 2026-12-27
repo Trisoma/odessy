@@ -316,3 +316,27 @@ def test_policy_allows_laptop_terminal_run_for_safe_command(tmp_path: Path) -> N
     )
 
     assert decision.action == "allow"
+
+
+def test_terminate_process_tree_bounds_windows_taskkill(monkeypatch) -> None:
+    import subprocess
+    from types import SimpleNamespace
+    from odessy.authority import command_bridge
+
+    calls = []
+    killed = []
+
+    def fake_run(args, **kwargs):
+        calls.append((args, kwargs))
+        raise subprocess.TimeoutExpired(args, kwargs.get("timeout", 0))
+
+    process = SimpleNamespace(pid=4242, poll=lambda: None, kill=lambda: killed.append(True))
+    monkeypatch.setattr(command_bridge.os, "name", "nt")
+    monkeypatch.setattr(command_bridge.subprocess, "run", fake_run)
+
+    command_bridge.terminate_process_tree(process)
+
+    assert len(calls) == 1
+    assert calls[0][0] == ["taskkill", "/PID", "4242", "/T", "/F"]
+    assert calls[0][1]["timeout"] == 5
+    assert killed == [True]
