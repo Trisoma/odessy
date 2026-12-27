@@ -26,6 +26,9 @@ MIN_TEXT_LEN = 6
 _OPEN_FENCE = re.compile(r'^[ \t]*(`{3,}|~{3,})(.*)$')
 _SENTENCE_SPLIT = re.compile(r'(?:\r?\n|[。；;]|(?<!\d)\.(?:\s+|$)|(?<=？)\s*|(?<=\?)(?:\s+|$))+')
 _QUESTION_END = re.compile(r'[?？]\s*$')
+_MULTI_SPACE = re.compile(r'\s+')
+_FENCE_START = re.compile(r'^```[a-zA-Z0-9_-]*\s*')
+_FENCE_END = re.compile(r'\s*```$')
 
 _PREFERENCE_CUES = (
     re.compile(r'^(?:please\s+)?(?:always|never)\s+.+', re.I),
@@ -81,7 +84,7 @@ def _strip_code_fences(text: str) -> str:
 
 
 def _clean_sentence(raw: str) -> str:
-    text = re.sub(r'\s+', ' ', raw).strip(' -*\t"\'“”')
+    text = _MULTI_SPACE.sub(' ', raw).strip(' -*\t"\'“”')
     return text
 
 
@@ -135,8 +138,8 @@ def parse_llm_candidates(raw: Any, *, min_confidence: float = DEFAULT_MIN_CONFID
     if isinstance(raw, str):
         text = raw.strip()
         if text.startswith('```'):
-            text = re.sub(r'^```[a-zA-Z0-9_-]*\s*', '', text)
-            text = re.sub(r'\s*```$', '', text)
+            text = _FENCE_START.sub('', text)
+            text = _FENCE_END.sub('', text)
         try:
             payload = json.loads(text)
         except json.JSONDecodeError:
