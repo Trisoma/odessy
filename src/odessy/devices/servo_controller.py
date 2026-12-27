@@ -64,7 +64,7 @@ class ServoController:
         self.directory = Path(directory)
         self.driver = driver or PigsDriver()
         self.sleep = sleep
-        self.boot_id = boot_id or Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        self.boot_id = boot_id or Path('/proc/sys/kernel/random/boot_id').read_text(encoding='utf-8').strip()
 
     @contextmanager
     def locked(self):
@@ -89,7 +89,7 @@ class ServoController:
                 yield db
 
     def config(self):
-        config = validate_config(json.loads((self.directory / 'servo-config.json').read_text()))
+        config = validate_config(json.loads((self.directory / 'servo-config.json').read_text(encoding='utf-8')))
         digest = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
         return config, digest
 
