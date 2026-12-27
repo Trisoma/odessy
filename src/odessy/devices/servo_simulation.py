@@ -135,7 +135,7 @@ class ServoSimulationFleet(RaspFanFleet):
         directory.mkdir(parents=True, exist_ok=True)
         config = directory / 'servo-config.json'
         if not config.exists():
-            config.write_text(json.dumps(EXAMPLE_CONFIG))
+            config.write_text(json.dumps(EXAMPLE_CONFIG), encoding='utf-8')
         self.driver = SimulatedPulseDriver()
         controller = ServoController(directory, driver=self.driver, boot_id='simulation')
         if not (directory / 'servo.sqlite').exists():
