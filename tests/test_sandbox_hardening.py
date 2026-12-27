@@ -521,3 +521,16 @@ def test_cleanup_lists_only_workspace_sids(monkeypatch, tmp_path, capsys):
     assert acl_cleanup.main(tmp_path, apply=False) == 0 and "--apply" in capsys.readouterr().out
     assert acl_cleanup.main(tmp_path, apply=True) == 0
     assert calls[-1][1:3] == ("/remove:g", "*S-1-4-11-22")
+
+
+def test_acl_cleanup_icacls_uses_timeout(monkeypatch):
+    from odessy.execution import acl_cleanup
+    captured = {}
+    def fake_run(argv, **kwargs):
+        captured['argv'] = argv
+        captured['timeout'] = kwargs.get('timeout')
+        return subprocess.CompletedProcess(argv, 0, stdout='', stderr='')
+    monkeypatch.setattr(acl_cleanup.subprocess, 'run', fake_run)
+    acl_cleanup._icacls('workspace')
+    assert captured['argv'] == ['icacls', 'workspace']
+    assert captured['timeout'] == 60

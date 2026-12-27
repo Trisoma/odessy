@@ -107,12 +107,16 @@ class ArtifactStore:
     def __init__(self, path: str | Path):
         self.lock = threading.RLock()
         self.db = sqlite3.connect(path, check_same_thread=False)
-        self.db.execute('PRAGMA foreign_keys=ON')
-        self.db.execute('''CREATE TABLE IF NOT EXISTS device_artifacts (
-            artifact_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, job_id TEXT NOT NULL,
-            media_type TEXT NOT NULL, byte_size INTEGER NOT NULL, display_name TEXT NOT NULL,
-            sha256 TEXT NOT NULL, content BLOB NOT NULL)''')
-        self.db.commit()
+        try:
+            self.db.execute('PRAGMA foreign_keys=ON')
+            self.db.execute('''CREATE TABLE IF NOT EXISTS device_artifacts (
+                artifact_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, job_id TEXT NOT NULL,
+                media_type TEXT NOT NULL, byte_size INTEGER NOT NULL, display_name TEXT NOT NULL,
+                sha256 TEXT NOT NULL, content BLOB NOT NULL)''')
+            self.db.commit()
+        except BaseException:
+            self.db.close()
+            raise
 
     @contextmanager
     def transaction(self):

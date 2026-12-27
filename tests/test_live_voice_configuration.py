@@ -340,3 +340,11 @@ def test_save_keeps_actual_audio_operation_until_stop_then_uses_saved_device(mon
             await voice.close()
             await controller.close()
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('raw', ['nan', 'inf', '-inf', 'NaN', 'Infinity'])
+def test_env_float_rejects_nonfinite_values(monkeypatch, raw):
+    from odessy.voice.config import _env_float
+    monkeypatch.setenv('ODESSY_TEST_FLOAT', raw)
+    with pytest.raises(ValueError, match='finite number'):
+        _env_float('ODESSY_TEST_FLOAT', 0.5)

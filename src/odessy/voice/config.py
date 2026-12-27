@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import tempfile
 import sys
@@ -162,9 +163,12 @@ def _env_float(name: str, default: float) -> float:
     if value is None or not value.strip():
         return default
     try:
-        return float(value)
+        parsed = float(value)
     except ValueError as error:
         raise ValueError(f"{name} must be a number (got {value!r})") from error
+    if not math.isfinite(parsed):
+        raise ValueError(f"{name} must be a finite number (got {value!r})")
+    return parsed
 
 
 def _env_path(name: str) -> Path | None:

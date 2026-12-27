@@ -97,9 +97,9 @@ def motion_ready(directory, remaining):
     except ImportError:
         from servo_plan import validate_config, _plan_directions
     try:
-        config = validate_config(json.loads((directory / 'servo-config.json').read_text()))
+        config = validate_config(json.loads((directory / 'servo-config.json').read_text(encoding='utf-8')))
         digest = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
-        boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        boot = Path('/proc/sys/kernel/random/boot_id').read_text(encoding='utf-8').strip()
         db = sqlite3.connect((directory / 'servo.sqlite').as_uri() + '?mode=ro', uri=True, timeout=.25)
         try:
             row = db.execute('SELECT value FROM state WHERE id=1').fetchone()

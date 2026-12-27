@@ -380,3 +380,15 @@ def test_guard_counts_final_provider_input(monkeypatch, provider, large_field):
     exchange()
     assert len(sent) == 1
     assert sent[0]['tools'] == tools
+
+
+def test_ledger_ignores_bool_counts():
+    ledger = ContextBudgetLedger(BudgetRegistry(enabled=True, window_tokens=100))
+    ledger.record('memory', True)
+    ledger.record_chars('prepared', True)
+    assert ledger.snapshot() == {}
+    assert ledger.total() == 0
+    ledger.record('memory', 10)
+    ledger.record('memory', False)
+    ledger.record_chars('memory', True)
+    assert ledger.snapshot() == {'memory': 10}

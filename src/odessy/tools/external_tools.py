@@ -26,6 +26,7 @@ from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Literal
 
 from odessy.authority.environment import MCP_SERVER_ENV, inherit
@@ -716,7 +717,7 @@ async def _list_tools(server: ServerConfig) -> list[Any]:
 
 # --- the tools of this run ----------------------------------------------------------
 
-_external_tools: ContextVar[Mapping[str, ExternalTool]] = ContextVar("external_tools", default={})
+_external_tools: ContextVar[Mapping[str, ExternalTool]] = ContextVar("external_tools", default=MappingProxyType({}))
 
 
 @contextmanager

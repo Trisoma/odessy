@@ -55,3 +55,24 @@ def test_listener_is_limited_and_approval_returns_real_mcp_url(tmp_path):
             await asyncio.to_thread(listener.shutdown)
             listener.server_close()
     asyncio.run(run())
+
+
+def test_approval_releases_busy_lock_when_thread_start_fails(monkeypatch):
+    import threading
+    real_start = threading.Thread.start
+    failed = {'once': False}
+
+    def flaky_start(self):
+        if not failed['once']:
+            failed['once'] = True
+            raise RuntimeError('cannot start thread')
+        return real_start(self)
+
+    async def run():
+        monkeypatch.setattr(threading.Thread, 'start', flaky_start)
+        approval = TerminalApproval(io.StringIO('Y\n'), io.StringIO())
+        with pytest.raises(RuntimeError, match='cannot start thread'):
+            await approval.ask('Jetson', '/test', timeout=.5)
+        assert await approval.ask('Jetson', '/test', timeout=.5) is True
+
+    asyncio.run(run())

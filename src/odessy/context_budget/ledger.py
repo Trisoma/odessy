@@ -62,7 +62,7 @@ class ContextBudgetLedger:
         reported from a producer and from its consumer without double counting.
         """
 
-        if not self.enabled or not isinstance(source, str) or not source:
+        if not self.enabled or not isinstance(source, str) or not source or isinstance(tokens, bool):
             return
         try:
             amount = max(0, int(tokens))
@@ -80,7 +80,7 @@ class ContextBudgetLedger:
         estimate for CJK content matters.
         """
 
-        if not self.enabled:
+        if not self.enabled or isinstance(chars, bool):
             return
         try:
             count = max(0, int(chars))

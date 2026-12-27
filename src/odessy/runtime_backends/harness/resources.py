@@ -291,8 +291,10 @@ def _file_problem(path: Path, declared: Mapping[str, Any]) -> str | None:
     if not path.is_file():
         return f"{path} is missing"
     expected_size = declared.get("bytes")
-    if isinstance(expected_size, int) and path.stat().st_size != expected_size:
-        return (f"{path} is {path.stat().st_size} bytes, declared {expected_size}")
+    if isinstance(expected_size, int) and not isinstance(expected_size, bool):
+        actual_size = path.stat().st_size
+        if actual_size != expected_size:
+            return f"{path} is {actual_size} bytes, declared {expected_size}"
     actual = _sha256(path)
     expected = str(declared.get("sha256") or "")
     if actual != expected:

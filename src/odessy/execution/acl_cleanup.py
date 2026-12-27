@@ -23,8 +23,11 @@ __all__ = ["list_workspace_aces", "remove_workspace_aces", "main"]
 _WORKSPACE_SID = re.compile(r"\*?(S-1-4-\d+-\d+)(?![-\d])")
 
 
+_ICACLS_TIMEOUT_SECONDS = 60
+
+
 def _icacls(*arguments: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["icacls", *arguments], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    return subprocess.run(["icacls", *arguments], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=_ICACLS_TIMEOUT_SECONDS, check=False)
 
 
 def list_workspace_aces(workspace: Path) -> list[str]:

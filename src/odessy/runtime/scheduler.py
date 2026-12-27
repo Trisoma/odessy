@@ -78,10 +78,11 @@ async def schedule_calls(
                     reason = str(exc)
                 except Exception as exc:
                     results[index] = {'status': 'error', 'error': str(exc)}
-            if one or (stop is not None and stop.is_set()):
+            if one or reason is not None or (stop is not None and stop.is_set()):
                 return
 
     async def drain() -> None:
+        nonlocal reason
         if not running:
             return
         done, pending = await asyncio.wait(set(running), timeout=drain_seconds)
@@ -89,6 +90,10 @@ async def schedule_calls(
             index = running.pop(task)
             try:
                 results[index] = task.result()
+            except PermissionError as exc:
+                results[index] = {'status': 'denied', 'reason': str(exc)}
+                if reason is None:
+                    reason = str(exc)
             except Exception as exc:
                 results[index] = {'status': 'error', 'error': str(exc)}
         for task in pending:

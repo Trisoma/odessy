@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 NUMERIC = {'request_duration_ms', 'ttft_ms', 'generation_tokens_per_second', 'estimated_cost'}
 COUNTERS = {'prompt_tokens', 'completion_tokens', 'errors', 'timeouts', 'tool_failures', 'active_jobs'}
 LABELS = {'model', 'provider', 'participant', 'selected_model', 'used_model', 'currency', 'price_status'}
+_LABEL_VALUE = re.compile(r'[A-Za-z0-9_.:/@+-]{1,128}')
 
 
 def sanitize(values):
@@ -18,11 +19,13 @@ def sanitize(values):
             if key in COUNTERS and type(value) is not int:
                 continue
             result[key] = value
+    redact_text = None
     for key in LABELS:
         value = values.get(key)
         # No arbitrary free text, paths, endpoint URLs or credentials in labels.
-        if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.:/@+-]{1,128}', value) and '://' not in value:
-            from odessy.authority.redaction import redact_text
+        if isinstance(value, str) and _LABEL_VALUE.fullmatch(value) and '://' not in value:
+            if redact_text is None:
+                from odessy.authority.redaction import redact_text
             result[key] = redact_text(value)
     return result
 
