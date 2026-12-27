@@ -389,3 +389,11 @@ def test_malformed_engine_is_a_400():
             assert not app.state.sessions
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("bad_id", [True, False])
+def test_runtime_event_from_public_rejects_bool_id(bad_id: bool) -> None:
+    from odessy.runtime_backends.contracts import RuntimeEvent
+
+    with pytest.raises(ValueError, match="integer id"):
+        RuntimeEvent.from_public({"id": bad_id, "type": "delta", "time": 0.0, "data": {}})

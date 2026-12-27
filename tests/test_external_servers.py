@@ -455,3 +455,13 @@ def test_the_confirmation_prompt_names_the_server(monkeypatch: pytest.MonkeyPatc
             ToolRequest(name="notes.search", arguments={"q": "x"}),
         )
     assert "Server: notes (untrusted), its tool 'search'" in capsys.readouterr().out
+
+
+def test_external_tools_contextvar_default_is_immutable() -> None:
+    from odessy.tools import external_tools as ext
+
+    default_map = ext._external_tools.get()
+    assert dict(default_map) == {}
+    with pytest.raises(TypeError):
+        default_map["leak"] = _external()  # type: ignore[index]
+    assert ext.external_tools() == []

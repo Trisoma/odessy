@@ -77,7 +77,11 @@ class TerminalApproval:
             except RuntimeError:
                 pass
 
-        threading.Thread(target=read, name='odessy-executor-keyboard', daemon=True).start()
+        try:
+            threading.Thread(target=read, name='odessy-executor-keyboard', daemon=True).start()
+        except BaseException:
+            self._busy.release()
+            raise
         try:
             return await asyncio.wait_for(future, timeout)
         except asyncio.TimeoutError:

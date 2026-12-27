@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 import subprocess
 from collections.abc import Callable
@@ -69,15 +70,20 @@ class WhisperCppSTT:
             except ValueError:
                 confidence = None
             else:
-                language = detection[1]
+                if math.isfinite(confidence):
+                    language = detection[1]
+                else:
+                    confidence = None
         return STTResult(text=text, status="ok", language=language, language_confidence=confidence)
+
+
+_TRANSCRIPT_LINE = re.compile(r"^\s*\[[^\]]+-->\s*[^\]]+\]\s*(?P<text>.+?)\s*$")
 
 
 def parse_whisper_transcript(output: str) -> str:
     lines: list[str] = []
-    pattern = re.compile(r"^\s*\[[^\]]+-->\s*[^\]]+\]\s*(?P<text>.+?)\s*$")
     for line in output.splitlines():
-        match = pattern.match(line)
+        match = _TRANSCRIPT_LINE.match(line)
         if match:
             text = match.group("text").strip()
             if text:

@@ -168,7 +168,7 @@ def _entry(info, name: str) -> dict | None:
     if info is None:
         return None
     port = getattr(info, 'port', None)
-    if not isinstance(port, int) or not 1 <= port <= 65535:
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         return None
     try:
         addresses = list(info.parsed_addresses())

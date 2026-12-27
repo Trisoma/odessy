@@ -15,6 +15,10 @@ from odessy.authority.workspace_authority import WorkspaceAuthorityError
 from odessy.tools.catalog import PATH_ARGUMENTS, PROCESS_TOOLS
 from odessy.tools.external_tools import external_tool
 
+_API_KEY_NAME_RE = re.compile(r'api[_-]?key', re.I)
+_TOOL_NAME_RE = re.compile(r'[A-Za-z0-9_.-]{1,128}')
+_HOST_RE = re.compile(r'[A-Za-z0-9_.:/@ -]{1,160}')
+
 
 def _plain(value: Any) -> Any:
     if is_dataclass(value) and not isinstance(value, type):
@@ -55,7 +59,7 @@ def _hash(value: str) -> str:
 def _display(value: Any) -> Any:
     if isinstance(value, dict):
         # The shared vocabulary (redaction.py) decides which field names hold secrets.
-        return {key: ('[REDACTED]' if looks_like_secret_name(key) or re.search(r'api[_-]?key', key, re.I) else _display(item)) for key, item in value.items()}
+        return {key: ('[REDACTED]' if looks_like_secret_name(key) or _API_KEY_NAME_RE.search(key) else _display(item)) for key, item in value.items()}
     if isinstance(value, list):
         return [_display(item) for item in value]
     if isinstance(value, str):
@@ -110,7 +114,7 @@ def _describe_execution(execution: Mapping[str, Any]) -> str:
 
 
 def build_action_approval(request, decision, policy, *, call_id: str, execution_target) -> ActionApprovalPlan:
-    if not isinstance(request.name, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', request.name):
+    if not isinstance(request.name, str) or not _TOOL_NAME_RE.fullmatch(request.name):
         raise ValueError('Invalid approval tool name')
     if not isinstance(call_id, str) or not call_id:
         raise ValueError('Approval requires a call ID')
@@ -118,7 +122,7 @@ def build_action_approval(request, decision, policy, *, call_id: str, execution_
     if not isinstance(target, (str, dict)) or not target:
         raise ValueError('Approval requires a stable execution target')
     host = target if isinstance(target, str) else target.get('host', target.get('name', 'configured target'))
-    if not isinstance(host, str) or not re.fullmatch(r'[A-Za-z0-9_.:/@ -]{1,160}', host):
+    if not isinstance(host, str) or not _HOST_RE.fullmatch(host):
         raise ValueError('Invalid approval host')
     args = _plain(request.arguments)
     if not isinstance(args, dict):

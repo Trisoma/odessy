@@ -846,7 +846,7 @@ def _add_duration_ms(
     field_name: str,
     value: Any,
 ) -> None:
-    if not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return
     _add_diagnostic_ms(diagnostics, field_name, float(value) / 1_000_000.0)
 

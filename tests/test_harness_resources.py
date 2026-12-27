@@ -231,3 +231,24 @@ def test_the_wheel_ships_the_inventory_and_the_bundle(tmp_path):
     assert Path(reported["inventory"]).is_relative_to(payload)
     assert reported["problems"] == []
     assert reported["version"] == "0.0.3"
+
+
+def test_harness_config_type_hints_resolve():
+    import typing
+    from odessy.runtime_backends.harness.config import HarnessConfig
+
+    hints = typing.get_type_hints(HarnessConfig)
+    assert "profile_record" in hints
+
+
+def test_file_problem_ignores_bool_declared_bytes(tmp_path) -> None:
+    import hashlib
+    from odessy.runtime_backends.harness.resources import _file_problem
+
+    sample = tmp_path / "bin"
+    sample.write_bytes(b"hello")
+    digest = hashlib.sha256(b"hello").hexdigest()
+    assert _file_problem(sample, {"bytes": True, "sha256": digest}) is None
+    assert _file_problem(sample, {"bytes": False, "sha256": digest}) is None
+    mismatch = _file_problem(sample, {"bytes": 4, "sha256": digest})
+    assert mismatch is not None and "5 bytes, declared 4" in mismatch

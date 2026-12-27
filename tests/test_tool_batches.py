@@ -237,3 +237,41 @@ async def test_task_cancellation_returns_terminal_observations():
     obs, reason = await task
     assert reason == 'turn cancelled'
     assert obs[0].result['status'] == 'ok'
+
+@pytest.mark.anyio
+async def test_parallel_permission_error_drains_immediately():
+    slow_started = asyncio.Event()
+    async def prepare(call):
+        return {}
+    async def dispatch(call, args):
+        if call.call_id == 'deny':
+            await slow_started.wait()
+            raise PermissionError('revoked')
+        slow_started.set()
+        await asyncio.Event().wait()
+    batch = ToolBatch((
+        ToolCall('slow', ToolRequest('time.now')),
+        ToolCall('deny', ToolRequest('time.now')),
+    ))
+    obs, reason = await asyncio.wait_for(
+        schedule_calls(batch, limit=2, safe=lambda c: True, prepare=prepare, dispatch=dispatch, drain_seconds=0),
+        timeout=2,
+    )
+    assert reason == 'revoked'
+    assert obs[0].result['status'] == 'unknown'
+    assert obs[1].result == {'status': 'denied', 'reason': 'revoked'}
+
+@pytest.mark.anyio
+async def test_drain_classifies_permission_error_as_denied():
+    stop = asyncio.Event()
+    async def prepare(call):
+        return {}
+    async def dispatch(call, args):
+        stop.set()
+        raise PermissionError('policy denied')
+    batch = ToolBatch((ToolCall('a', ToolRequest('time.now')),))
+    obs, reason = await schedule_calls(
+        batch, limit=1, safe=lambda c: True, prepare=prepare, dispatch=dispatch, stop=stop, drain_seconds=1,
+    )
+    assert reason == 'stopped by user'
+    assert obs[0].result == {'status': 'denied', 'reason': 'policy denied'}

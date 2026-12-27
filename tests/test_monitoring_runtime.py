@@ -59,3 +59,14 @@ def test_session_emits_usage_to_sink_without_transcripts_or_actions():
     assert seen[0]['prompt_tokens'] == 4
     assert seen[0]['generation_tokens_per_second'] == 10
     assert 'private' not in json.dumps(seen)
+
+
+def test_sanitize_accepts_valid_labels_and_rejects_urls_and_whitespace():
+    from odessy.monitoring.runtime import sanitize
+    cleaned = sanitize({
+        'model': 'qwen3:8b',
+        'provider': 'https://example.com',
+        'participant': 'bad value',
+        'currency': 'USD',
+    })
+    assert cleaned == {'model': 'qwen3:8b', 'currency': 'USD'}

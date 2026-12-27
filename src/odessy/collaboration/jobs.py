@@ -58,7 +58,7 @@ def _cli_usage(output='', reported=None):
     if isinstance(reported, dict):
         reports.append(reported)
     for report in reports:
-        token = lambda key: number(report.get(key), 2**53 - 1, integer=True)
+        token = lambda key, report=report: number(report.get(key), 2**53 - 1, integer=True)
         incoming = token('input_tokens')
         cached = token('cached_input_tokens')
         if 'cache_read_input_tokens' in report or 'cache_creation_input_tokens' in report:
