@@ -19,6 +19,9 @@ from . import DEFAULT_CHAT_MODEL as DEFAULT_CAPABLE_MODEL
 
 POLICY_VERSION = "conservative-v1"
 
+_SIMPLE_GREETING_RE = re.compile(r"(?:hello|hi|hey|thanks|thank you)[.!?,\s]*", re.IGNORECASE)
+_SIMPLE_TRANSFORM_RE = re.compile(r"(?:rewrite|rephrase|summarize|translate to [\w -]+):\s*\S[\s\S]*", re.IGNORECASE)
+
 
 @dataclass(frozen=True)
 class RouteDecision:
@@ -29,9 +32,9 @@ class RouteDecision:
 def select_route(text: str, conversation_context=()) -> RouteDecision:
     if conversation_context:
         return RouteDecision("capable", "conversation_context")
-    if re.fullmatch(r"(?:hello|hi|hey|thanks|thank you)[.!?,\s]*", text.strip(), re.IGNORECASE):
+    if _SIMPLE_GREETING_RE.fullmatch(text.strip()):
         return RouteDecision("fast", "greeting")
-    if re.fullmatch(r"(?:rewrite|rephrase|summarize|translate to [\w -]+):\s*\S[\s\S]*", text.strip(), re.IGNORECASE):
+    if _SIMPLE_TRANSFORM_RE.fullmatch(text.strip()):
         return RouteDecision("fast", "explicit_text_transform")
     return RouteDecision("capable", "uncertain_or_tool_request")
 
