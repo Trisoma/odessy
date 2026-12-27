@@ -15,6 +15,8 @@ import threading
 from urllib.parse import urlsplit
 
 SERVICE = 'Odessy/model-credentials/v1'
+_CREDENTIAL_ENV_RE = re.compile(r'[A-Z][A-Z0-9_]{0,127}')
+_SECRET_ENV_NAME_RE = re.compile(r'KEY|PASSWORD|SECRET|TOKEN', re.I)
 _lock = threading.RLock()
 _sessions: dict[str, str] = {}
 _references: dict[tuple[str, str], str] = {}
@@ -36,7 +38,7 @@ class Scope:
         from odessy.model_providers import CLOUD_PROVIDERS
         if self.provider not in CLOUD_PROVIDERS:
             raise CredentialError('Choose a supported cloud provider.')
-        if not isinstance(self.credential_env, str) or (self.credential_env and not re.fullmatch(r'[A-Z][A-Z0-9_]{0,127}', self.credential_env)):
+        if not isinstance(self.credential_env, str) or (self.credential_env and not _CREDENTIAL_ENV_RE.fullmatch(self.credential_env)):
             raise CredentialError('Invalid credential reference.')
         try:
             endpoint = self.endpoint or CLOUD_PROVIDERS[self.provider].base_url
@@ -269,4 +271,4 @@ def tool_environment(source):
     names = {p.api_key_env.upper() for p in CLOUD_PROVIDERS.values()} | {'ODESSY_CLOUD_API_KEY', 'ODESSY_API_TOKEN'}
     names.update(ref.upper() for ref in _references.values() if ref)
     return {key: value for key, value in source.items()
-            if key.upper() not in names and not re.search(r'KEY|PASSWORD|SECRET|TOKEN', key, re.I)}
+            if key.upper() not in names and not _SECRET_ENV_NAME_RE.search(key)}
