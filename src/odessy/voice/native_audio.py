@@ -149,6 +149,7 @@ def command_devices():
             continue
         try:
             completed=subprocess.run([tool,'-L'],capture_output=True,text=True,
+                                     encoding='utf-8',errors='replace',
                                      timeout=ALSA_PROBE_TIMEOUT,check=False)
         except (OSError,subprocess.SubprocessError):
             problems.append(f'{tool} -L did not complete')
