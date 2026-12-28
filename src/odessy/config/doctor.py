@@ -80,7 +80,7 @@ def _tcp_reachable(host: str, port: int, timeout: float) -> bool:
 
 def _command_output(argv: list[str], timeout: float) -> str | None:
     try:
-        result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+        result = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return result.stdout.strip() if result.returncode == 0 else None
