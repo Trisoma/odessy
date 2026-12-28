@@ -37,6 +37,8 @@ COMMANDS_FILE_ENV = "ODESSY_COMMANDS_FILE"
 #: Characters that chain, redirect or substitute. An entry with one would approve more
 #: than the command it names; a command with one never matches an entry.
 SHELL_SYNTAX = re.compile(r"[;&|`\n(){}<>$%]")
+_PATH_SEP_RE = re.compile(r"[\\/]")
+_PYTHON_EXE_RE = re.compile(r"python(?:\d+(?:\.\d+)*)?")
 
 #: Programs that run whatever they are given. Listed alone they would approve every
 #: script, so an entry must say what they run ("python -m pytest", "npx vitest").
@@ -111,8 +113,8 @@ def _parse_command(where: str, command: str) -> tuple[str, ...]:
         raise CommandsConfigError(f"{where}: an empty command")
     if SHELL_SYNTAX.search(command):
         raise CommandsConfigError(f"{where}: {command!r} contains shell syntax (chaining, redirection or variables)")
-    executable = re.split(r"[\\/]", words[0].strip('"\''))[-1].removesuffix(".exe")
-    if re.fullmatch(r"python(?:\d+(?:\.\d+)*)?", executable):
+    executable = _PATH_SEP_RE.split(words[0].strip('"\''))[-1].removesuffix(".exe")
+    if _PYTHON_EXE_RE.fullmatch(executable):
         executable = "python"
     arguments = words[1:]
     shells = {"bash", "sh", "zsh"}
