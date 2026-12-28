@@ -38,9 +38,12 @@ def main():
         identity = state / 'link' / 'identity'
         initialized = (identity / 'identity.dpapi').is_file() or (identity / 'identity.json').is_file()
         if not initialized:
-            result = subprocess.run([str(link), 'init'], stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, timeout=15, creationflags=flags)
-            initialized = result.returncode == 0
+            try:
+                result = subprocess.run([str(link), 'init'], check=False, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, timeout=15, creationflags=flags)
+                initialized = result.returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                initialized = False
         if initialized:
             os.environ.update(ODESSY_MONITORING='on', ODESSY_MONITOR_LOCAL='on')
     from odessy.application.serve import run_server
