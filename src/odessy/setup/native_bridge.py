@@ -327,4 +327,3 @@ def pair(parameters,*,runner=None):
     return {'operation':action,'link':str(link),'peers':json.loads(text) if action=='list' else None,'message':text if action!='list' else '', 'grants_changed':changed,'node_local_only':True}
 
 
-
