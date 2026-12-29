@@ -80,7 +80,7 @@ def _tcp_reachable(host: str, port: int, timeout: float) -> bool:
 
 def _command_output(argv: list[str], timeout: float) -> str | None:
     try:
-        result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+        result = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return result.stdout.strip() if result.returncode == 0 else None
@@ -157,6 +157,7 @@ def _commands_checks(env: Mapping[str, str]) -> list[Check]:
     """Commands approved in advance (commands.toml). Silent when there is no file."""
 
     from odessy.config.commands import CommandsConfigError, commands_file, load_preapproved_commands
+    from odessy.config.commands import CommandsConfigError  # noqa: F811
 
     path = commands_file(env)
     if not path.is_file():

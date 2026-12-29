@@ -144,7 +144,10 @@ def run(argv,*,cancelled=lambda:False,output=None):
     finally:
         if process.poll() is None:
             if os.name=='nt':
-                subprocess.run(['taskkill.exe','/PID',str(process.pid),'/T','/F'],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5,creationflags=subprocess.CREATE_NO_WINDOW)
+                try:
+                    subprocess.run(['taskkill.exe','/PID',str(process.pid),'/T','/F'],check=False,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5,creationflags=subprocess.CREATE_NO_WINDOW)
+                except (OSError,subprocess.TimeoutExpired):
+                    pass
             else:
                 try: os.killpg(process.pid,signal.SIGTERM)
                 except ProcessLookupError: pass

@@ -352,6 +352,8 @@ def _run_probe(argv: list[str]) -> tuple[int | None, str, str]:
             argv,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=PROBE_TIMEOUT_SECONDS,
             check=False,
         )
