@@ -157,7 +157,6 @@ def _commands_checks(env: Mapping[str, str]) -> list[Check]:
     """Commands approved in advance (commands.toml). Silent when there is no file."""
 
     from odessy.config.commands import CommandsConfigError, commands_file, load_preapproved_commands
-    from odessy.config.commands import CommandsConfigError  # noqa: F811
 
     path = commands_file(env)
     if not path.is_file():
