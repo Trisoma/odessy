@@ -14,6 +14,9 @@ import xml.etree.ElementTree as ET
 from .configuration import write_new
 from .maintenance import atomic, guard, read_json
 
+_INSTALL_ID_RE = re.compile('[a-z0-9-]{1,64}')
+_WINDOWS_ABS_PATH_RE = re.compile(r'^[A-Za-z]:[/\\]')
+
 @dataclass(frozen=True)
 class ServiceSpec:
     installation_id: str
@@ -21,9 +24,9 @@ class ServiceSpec:
     working_directory: str
 
     def __post_init__(self):
-        if not re.fullmatch('[a-z0-9-]{1,64}',self.installation_id): raise ValueError('invalid installation identity')
+        if not _INSTALL_ID_RE.fullmatch(self.installation_id): raise ValueError('invalid installation identity')
         if not self.argv or len(self.argv)>64 or any(not isinstance(a,str) or not a or any(c in a for c in '\r\n\0') for a in self.argv): raise ValueError('invalid service arguments')
-        if not (Path(self.argv[0]).is_absolute() or PurePosixPath(self.argv[0]).is_absolute() or re.match(r'^[A-Za-z]:[/\\]',self.argv[0])): raise ValueError('service executable must be absolute')
+        if not (Path(self.argv[0]).is_absolute() or PurePosixPath(self.argv[0]).is_absolute() or _WINDOWS_ABS_PATH_RE.match(self.argv[0])): raise ValueError('service executable must be absolute')
         if not Path(self.working_directory).is_absolute() or any(c in self.working_directory for c in '\r\n\0'): raise ValueError('service working directory must be absolute')
 
     @property

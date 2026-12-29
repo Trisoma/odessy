@@ -6,6 +6,9 @@ import os
 import re
 import shutil
 
+_HOST_NAME_RE = re.compile(r'host_[a-zA-Z0-9_]{1,128}')
+_HOST_HASH_RE = re.compile(r'host_[0-9a-f]{64}')
+
 
 def _first_file(candidates):
     for candidate in candidates:
@@ -139,7 +142,7 @@ class MonitoringSettings:
                 raise ValueError(f'{key} must be on or off')
             return value in ('on', 'true', '1')
         hosts = tuple(v.strip() for v in env.get('ODESSY_MONITOR_HOSTS', '').split(',') if v.strip())
-        if len(hosts) > 32 or len(set(hosts)) != len(hosts) or any(not re.fullmatch(r'host_[a-zA-Z0-9_]{1,128}', h) for h in hosts):
+        if len(hosts) > 32 or len(set(hosts)) != len(hosts) or any(not _HOST_NAME_RE.fullmatch(h) for h in hosts):
             raise ValueError('Invalid monitoring host IDs')
         preset = env.get('ODESSY_MONITOR_PRESET', 'default')
         if preset not in ('default', 'low-power'):
@@ -153,7 +156,7 @@ class MonitoringSettings:
                 raise ValueError('ODESSY_SSH_ALIAS is required when the SSH computer is on')
             if not host_id:
                 host_id = 'host_' + hashlib.sha256(alias.encode('utf-8')).hexdigest()
-            if not re.fullmatch(r'host_[0-9a-f]{64}', host_id):
+            if not _HOST_HASH_RE.fullmatch(host_id):
                 raise ValueError('ODESSY_SSH_HOST_ID must be host_ followed by 64 lowercase hex characters')
             if ssh_monitoring:
                 if host_id not in hosts:

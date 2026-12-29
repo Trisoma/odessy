@@ -16,6 +16,10 @@ from .jobs import DeviceJob, DeviceJobService
 
 OPERATIONS = ('device.status', 'device.image')
 
+_SERVO_ACTION_RE = re.compile(r'\b(left|right|up|down|nod|shake|tease)\b')
+_DEVICE_INTENT_RE = re.compile(r'\b(status|check|image|photo|png|device|pi|atlas|nova|laptop|computer)\b')
+_IMAGE_OP_RE = re.compile(r'\b(?:image|photo|png)\b')
+
 
 class SimulatedFleet:
     def __init__(self, database=':memory:', *, latency=0.25, timeout=30, clock=None, include_laptop=False):
@@ -138,12 +142,12 @@ class DeviceFixtureModel:
 
     def propose(self, user_text, **kwargs):
         text = user_text.lower()
-        if re.search(r'\b(left|right|up|down|nod|shake|tease)\b', text) and hasattr(self.fleet, 'servo_request'):
+        if _SERVO_ACTION_RE.search(text) and hasattr(self.fleet, 'servo_request'):
             return self.fleet.servo_request(user_text)
         named_device = any(re.search(r'\b' + re.escape(name.lower()) + r'\b', text)
                            for device in self.fleet.devices.values()
                            for name in (device.alias, device.id, *device.names))
-        if not named_device and not re.search(r'\b(status|check|image|photo|png|device|pi|atlas|nova|laptop|computer)\b', text):
+        if not named_device and not _DEVICE_INTENT_RE.search(text):
             return FinalResponse('Your saved device results are still here. What would you like to check next?')
         matches = []
         for device in self.fleet.devices.values():
@@ -158,7 +162,7 @@ class DeviceFixtureModel:
         device = matches[0]
         if not device.connected:
             return FinalResponse(f'{device.alias} is disconnected. Nothing ran.')
-        operation = 'device.image' if re.search(r'\b(?:image|photo|png)\b', text) else 'device.status'
+        operation = 'device.image' if _IMAGE_OP_RE.search(text) else 'device.status'
         return ToolRequest(operation, {'device_id': device.id})
 
     def respond_to_observation(self, user_text, observation):
@@ -166,9 +170,9 @@ class DeviceFixtureModel:
         if observation.request.name == 'user.ask':
             if result.get('status') != 'ok':
                 return FinalResponse('No device selected. Nothing ran.')
-            if re.search(r'\b(left|right|up|down|nod|shake|tease)\b', user_text.lower()) and hasattr(self.fleet, 'servo_request'):
+            if _SERVO_ACTION_RE.search(user_text.lower()) and hasattr(self.fleet, 'servo_request'):
                 return self.fleet.servo_request(user_text, selected=result.get('answer'))
-            operation = 'image' if re.search(r'\b(?:image|photo|png)\b', user_text.lower()) else 'status'
+            operation = 'image' if _IMAGE_OP_RE.search(user_text.lower()) else 'status'
             return self.propose(f"{result.get('answer', '')} {operation}")
         if not result.get('id'):
             return FinalResponse('The request did not run: ' + str(result.get('reason') or result.get('error') or 'approval was declined.'))

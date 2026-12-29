@@ -15,6 +15,12 @@ from .raspfan_controller import SERVO_OPERATIONS
 from .servo_controller import ServoController
 from .servo_plan import validate_moves
 
+_GESTURE_RE = re.compile(r'\b(nod|shake|tease)\b')
+_NEGATION_RE = re.compile(r"\b(?:not|never|don't|cancel|stop)\b")
+_COURTESY_SUFFIX_RE = re.compile(r'(?:^|\s)(?:for me(?: please)?|please)$')
+_NON_GESTURE_RE = re.compile(r'\b(?:photo|image|left|right|up|down)\b')
+_SMALL_MOVE_RE = re.compile(r'\b(?:a little|a bit|slightly)\s+(left|right|up|down)\b')
+
 EXAMPLE_CONFIG = {'revision': 'simulation-only', 'step_seconds': .1, 'max_duration': 5,
     'axes': {'pan': {'pin': 17, 'minimum': 1450, 'maximum': 1550, 'step_us': 10, 'positive_direction': 'left'},
              'tilt': {'pin': 22, 'minimum': 1450, 'maximum': 1550, 'step_us': 10, 'positive_direction': 'up'}}}
@@ -23,16 +29,16 @@ EXAMPLE_CONFIG = {'revision': 'simulation-only', 'step_seconds': .1, 'max_durati
 def servo_request(fleet, text, selected=None):
     words = {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10}
     text_lower = text.lower()
-    gesture = re.search(r'\b(nod|shake|tease)\b', text_lower)
-    if re.search(r"\b(?:not|never|don't|cancel|stop)\b", text_lower):
+    gesture = _GESTURE_RE.search(text_lower)
+    if _NEGATION_RE.search(text_lower):
         return FinalResponse('No motion requested. Nothing ran.')
     if gesture:
         suffix = text_lower[gesture.end():].strip(' .,!?:')
-        suffix = re.sub(r'(?:^|\s)(?:for me(?: please)?|please)$', '', suffix).strip(' ,')
+        suffix = _COURTESY_SUFFIX_RE.sub('', suffix).strip(' ,')
         repeats = {'': 1, 'once': 1, 'one time': 1, '1 time': 1, '1': 1,
                    'twice': 2, 'two times': 2, '2 times': 2, '2': 2}.get(suffix)
         if (repeats is None or gesture[1] == 'tease'
-                or re.search(r'\b(?:photo|image|left|right|up|down)\b', text_lower)):
+                or _NON_GESTURE_RE.search(text_lower)):
             return FinalResponse('Request one nod or shake, once or twice. Nothing ran.')
         operation, payload = 'servo.gesture', {'gesture': gesture[1], 'repeats': repeats}
     else:
@@ -41,7 +47,7 @@ def servo_request(fleet, text, selected=None):
             value = match[2]
             moves.append({'direction': match[1], 'steps': int(value) if value.isdigit() else words[value]})
         if not moves:
-            small_move = re.search(r'\b(?:a little|a bit|slightly)\s+(left|right|up|down)\b', text_lower)
+            small_move = _SMALL_MOVE_RE.search(text_lower)
             if small_move and len(re.findall(r'\b(left|right|up|down)\b', text_lower)) == 1:
                 moves = [{'direction': small_move[1], 'steps': 1}]
             else:

@@ -14,6 +14,8 @@ _HAN = re.compile(r'[\u3400-\u9fff\uf900-\ufaff]')
 _KANA = re.compile(r'[\u3041-\u3096\u30a1-\u30fa\uff66-\uff9d]')
 _HANGUL = re.compile(r'[\u1100-\u11ff\u3131-\u318e\uac00-\ud7a3]')
 _WORD = re.compile(r"[^\W\d_]+(?:[’'][^\W\d_]+)?")
+_PROSE_STRIP_RE = re.compile(r'```[\s\S]*?```|`[^`]*`|https?://\S+')
+_SPANISH_MARK_RE = re.compile('[¿¡ñ]')
 _ES = frozenset('hola gracias buenos buenas días tardes noches por favor dónde cómo cuál '
                 'cuál es son qué quien quién cuando cuándo para con las los una unos unas del '
                 'quiero puedes podría necesito tengo aquí esto esta este entre sobre revisa '
@@ -33,7 +35,7 @@ _AMBIGUOUS = frozenset({'ok', 'okay', 'yes', 'no', 'sí', 'si', 'vale', '好', '
 
 def _prose(text: str) -> str:
     # Code, commands and URLs can contain a different language from the prose.
-    prose = re.sub(r'```[\s\S]*?```|`[^`]*`|https?://\S+', ' ', text)
+    prose = _PROSE_STRIP_RE.sub(' ', text)
     return prose.strip().casefold()
 
 
@@ -58,7 +60,7 @@ def detect_text(text: str) -> str | None:
         if words & _SHORT_EN:
             return 'en'
     en, es = len(words & _EN), len(words & _ES)
-    if es and re.search('[¿¡ñ]', prose):
+    if es and _SPANISH_MARK_RE.search(prose):
         es += 2
     # Shared words such as German "es" are not enough to force a reply language.
     if es >= 2 and es > en:
