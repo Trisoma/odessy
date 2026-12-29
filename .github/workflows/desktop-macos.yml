@@ -1,0 +1,61 @@
+name: Desktop macOS
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'apps/desktop/**'
+      - 'packages/odessy_client/**'
+      - 'installer/**'
+      - 'native/**'
+      - 'scripts/**'
+      - 'docs/ui/**'
+      - 'contracts/**'
+      - 'src/odessy/application/**'
+      - 'src/odessy/config/schema.py'
+      - 'tests/test_desktop_settings_inventory.py'
+      - '.github/workflows/desktop-macos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop-macos:
+    name: Desktop (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+      - name: Check desktop contracts
+        run: python scripts/check_desktop_contracts.py
+      - name: Check settings inventory
+        run: python -m unittest discover -s tests -p test_desktop_settings_inventory.py -v
+      - name: Analyze and test the client package
+        working-directory: packages/odessy_client
+        shell: bash
+        run: |
+          dart pub get
+          dart format --output=none --set-exit-if-changed lib test
+          dart analyze
+          dart test
+      - name: Analyze and test the desktop app
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          flutter pub get
+          dart format --output=none --set-exit-if-changed lib test
+          flutter analyze
+          flutter test

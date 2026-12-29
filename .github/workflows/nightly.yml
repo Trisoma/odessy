@@ -55,14 +55,10 @@ jobs:
           path: coverage.xml
           if-no-files-found: error
 
-  desktop-cross-platform:
-    name: Desktop (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+  desktop-windows:
+    name: Desktop (windows-latest)
+    runs-on: windows-latest
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
