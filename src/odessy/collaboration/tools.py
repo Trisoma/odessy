@@ -2,6 +2,8 @@
 import asyncio
 from mcp.server import MCPServer
 
+from odessy.collaboration.context import current_delegation_turn
+
 
 def build_collaboration_server(service, jobs=None, *, grants=None, brief_provider=None,
                                patch_applier=None):
@@ -43,20 +45,32 @@ def build_collaboration_server(service, jobs=None, *, grants=None, brief_provide
     if jobs is not None:
         @server.tool(name="agent.delegate")
         async def delegate(participant: str, task: str, mode: str = "advice", workspace: str = "",
-                           approval: str = "") -> dict[str, object]:
-            # OdessyAgent asked its confirmation channel and issued `approval`. The
-            # model cannot supply it: the tool contracts do not list the argument.
+                           approval: str = "", background: bool = False) -> dict[str, object]:
+            # The model cannot supply approval: the tool contracts omit the argument.
             authorized = approved("agent.delegate", approval)
+            if background:
+                turn = current_delegation_turn()
+                if grants is None or turn is None:
+                    raise PermissionError('Background delegation requires an active Custom conversation turn')
+                origin, snapshot = turn
+                job = await jobs.submit(participant, task, mode=mode, workspace=workspace or None,
+                                        approved=authorized, background=True, origin=origin,
+                                        reference=snapshot())
+                return {field: job[field] for field in ('job_id', 'state', 'background', 'origin', 'revision')}
             effective_task = brief_provider(task) if callable(brief_provider) else task
             return await jobs.submit(participant, effective_task, mode=mode, workspace=workspace or None,
                                      approved=authorized)
 
         @server.tool(name="agent.job_status")
         async def status(job_id: str) -> dict[str, object]:
+            turn = current_delegation_turn()
+            jobs.assert_tool_scope(job_id, turn[0] if turn else None)
             return await jobs.refresh(job_id)
 
         @server.tool(name="agent.cancel")
         async def cancel(job_id: str) -> dict[str, object]:
+            turn = current_delegation_turn()
+            jobs.assert_tool_scope(job_id, turn[0] if turn else None)
             return await jobs.cancel(job_id)
 
         if callable(patch_applier):

@@ -51,7 +51,9 @@ class DelegationAuditBridge:
         self._finished: set[str] = set()
 
     def handle(self, event: Mapping[str, Any]) -> None:
-        if not isinstance(event, Mapping):
+        # A detached job may finish during a different turn. Its origin is carried
+        # by the job event, not by the controller's current recorder or hook.
+        if not isinstance(event, Mapping) or event.get('background'):
             return
         job_id = str(event.get('job_id') or event.get('id') or '').strip()
         status = str(event.get('status') or '').strip()

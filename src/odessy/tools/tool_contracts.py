@@ -37,6 +37,8 @@ COLLABORATION_SCHEMAS: dict[str, dict[str, Any]] = {
             "participant": {"type": "string"}, "task": {"type": "string"},
             "mode": {"type": "string", "optional": True},
             "workspace": {"type": "string", "optional": True},
+            "background": {"type": "boolean", "optional": True,
+                           "description": "Only for explicitly requested background work in advice mode."},
         },
         "required": ["participant", "task"],
     },
