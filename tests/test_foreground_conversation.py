@@ -139,4 +139,3 @@ async def test_typed_and_wake_turns_finish_while_an_approved_job_is_held(tmp_pat
         assert jobs.get(second)['state'] == 'completed'
         assert jobs.get(first)['state'] == 'cancelled'
         assert all(turn.user not in ('interrupted', 'foreground stop') for turn in controller.memory.turns)
-
