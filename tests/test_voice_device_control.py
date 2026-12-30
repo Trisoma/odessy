@@ -278,8 +278,9 @@ def test_voice_devices(tmp_path, monkeypatch, case):
                     await typed(text)
                     turn = app.state.turn_tasks[sid]
                     try:
-                        # A typed turn prepares context before it can propose the device action.
-                        await until(lambda: c.interactions.pending or turn.done(), timeout=30)
+                        # Context preparation and device lookup can take over 30 s on Windows CI.
+                        # Use the same bounded wait as the wake approval below.
+                        await until(lambda: c.interactions.pending or turn.done(), timeout=90)
                     except TimeoutError:
                         pytest.fail(f'Typed turn stalled before approval: {c.public_snapshot()["events"][-15:]}')
                     assert c.interactions.pending, c.public_snapshot()['events'][-15:]

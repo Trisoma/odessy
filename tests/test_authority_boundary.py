@@ -318,7 +318,36 @@ def test_policy_allows_laptop_terminal_run_for_safe_command(tmp_path: Path) -> N
     assert decision.action == "allow"
 
 
-def test_terminate_process_tree_bounds_windows_taskkill(monkeypatch) -> None:
+def test_command_bridge_bounds_pipe_drain_after_timeout(tmp_path, monkeypatch) -> None:
+    import subprocess
+    from types import SimpleNamespace
+    from odessy.authority import command_bridge
+
+    timeouts = []
+    terminated = []
+
+    def communicate(timeout):
+        timeouts.append(timeout)
+        if len(timeouts) == 1:
+            raise subprocess.TimeoutExpired("command", timeout, stderr=b"partial stderr")
+        raise subprocess.TimeoutExpired("command", timeout, output=b"partial stdout")
+
+    process = SimpleNamespace(communicate=communicate)
+    monkeypatch.setattr(command_bridge.subprocess, "Popen", lambda *args, **kwargs: process)
+    monkeypatch.setattr(command_bridge, "terminate_process_tree", terminated.append)
+
+    result = CommandBridge(tmp_path).run(command="echo test", timeout=10)
+
+    assert terminated == [process]
+    assert timeouts == [10, 2]
+    assert result["timed_out"] and result["status"] == "timeout"
+    assert result["exit_code"] is None
+    assert result["stdout"] == "partial stdout"
+    assert result["stderr"] == "partial stderr"
+
+
+@pytest.mark.parametrize("kill_fails", [False, True])
+def test_terminate_process_tree_bounds_windows_taskkill(monkeypatch, kill_fails) -> None:
     import subprocess
     from types import SimpleNamespace
     from odessy.authority import command_bridge
@@ -330,8 +359,13 @@ def test_terminate_process_tree_bounds_windows_taskkill(monkeypatch) -> None:
         calls.append((args, kwargs))
         raise subprocess.TimeoutExpired(args, kwargs.get("timeout", 0))
 
-    process = SimpleNamespace(pid=4242, poll=lambda: None, kill=lambda: killed.append(True))
-    monkeypatch.setattr(command_bridge.os, "name", "nt")
+    def kill():
+        killed.append(True)
+        if kill_fails:
+            raise OSError("process already gone")
+
+    process = SimpleNamespace(pid=4242, poll=lambda: None, kill=kill)
+    monkeypatch.setattr(command_bridge, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(command_bridge.subprocess, "run", fake_run)
 
     command_bridge.terminate_process_tree(process)
