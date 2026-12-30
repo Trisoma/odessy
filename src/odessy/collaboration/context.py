@@ -51,20 +51,20 @@ class ApprovalGrants:
 
 
 _delegation_turn = ContextVar('odessy_delegation_turn', default=None)
+BACKGROUND_REFERENCE_CHARS = 4096
 
 
 @contextmanager
-def delegation_turn_scope(origin, user_text, history, sanitize):
-    # Give the worker bounded speech history, not tool observations or prior grants.
+def delegation_turn_scope(origin, history, sanitize):
     def snapshot():
         def clean(text, limit):
             return redact_text(sanitize(str(text or '')))[:limit]
 
-        exchanges = getattr(history, 'turns', ())[-4:]
-        lines = [f'{role}: {clean(getattr(turn, role), 350)}'
-                 for turn in exchanges for role in ('user', 'assistant')]
-        lines.append(f'Current user request: {clean(user_text, 768)}')
-        return '\n'.join(lines)
+        # The foreground also receives synthetic entries for retrieval and memory.
+        # Do not forward those sources across the worker boundary.
+        exchanges = [turn for turn in getattr(history, 'turns', ()) if turn.user and turn.assistant][-4:]
+        return '\n'.join(f'{role}: {clean(getattr(turn, role), 350)}'
+                         for turn in exchanges for role in ('user', 'assistant'))
 
     token = _delegation_turn.set((origin, snapshot) if origin else None)
     try:

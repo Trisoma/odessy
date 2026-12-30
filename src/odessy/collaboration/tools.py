@@ -42,6 +42,13 @@ def build_collaboration_server(service, jobs=None, *, grants=None, brief_provide
                 worker.exception()
             raise
 
+    def tool_job(job):
+        if not job.get('background'):
+            return job
+        fields = ('job_id', 'state', 'background', 'origin', 'revision', 'participant',
+                  'progress', 'result', 'error', 'remote_state_unknown')
+        return {field: job[field] for field in fields}
+
     if jobs is not None:
         @server.tool(name="agent.delegate")
         async def delegate(participant: str, task: str, mode: str = "advice", workspace: str = "",
@@ -65,13 +72,13 @@ def build_collaboration_server(service, jobs=None, *, grants=None, brief_provide
         async def status(job_id: str) -> dict[str, object]:
             turn = current_delegation_turn()
             jobs.assert_tool_scope(job_id, turn[0] if turn else None)
-            return await jobs.refresh(job_id)
+            return tool_job(await jobs.refresh(job_id))
 
         @server.tool(name="agent.cancel")
         async def cancel(job_id: str) -> dict[str, object]:
             turn = current_delegation_turn()
             jobs.assert_tool_scope(job_id, turn[0] if turn else None)
-            return await jobs.cancel(job_id)
+            return tool_job(await jobs.cancel(job_id))
 
         if callable(patch_applier):
             @server.tool(name="agent.apply_patch")

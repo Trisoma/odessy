@@ -308,8 +308,9 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
 
         def delegation_origin():
             conversation_id = getattr(controller, '_conversation_id', None)
-            turn_id = controller.interactions.turn_id
-            if is_custom and conversation_id and turn_id:
+            recorder = getattr(controller, '_conversation_recorder', None)
+            if is_custom and conversation_id and controller.interactions.turn_id:
+                turn_id = getattr(recorder, 'turn_id', None) or controller.interactions.turn_id
                 return {'session_id': controller.id, 'conversation_id': conversation_id, 'turn_id': turn_id}
             return None
 
@@ -395,8 +396,7 @@ class ScopedAgent:
         from odessy.devices.photos import device_photo_scope
         with (collaboration_scope(self.service), model_tool_scope(self.names),
               external_tool_scope(self.externals), audit_scope(self.audit), device_photo_scope(),
-              delegation_turn_scope(self._delegation_origin(), args[0] if args else kwargs.get('user_text', ''),
-                                    history, self._sanitize)):
+              delegation_turn_scope(self._delegation_origin(), history, self._sanitize)):
             return await self.agent.run_turn(*args, **kwargs)
 
 
