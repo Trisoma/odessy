@@ -111,6 +111,44 @@ def test_follow_up_uses_only_scoped_completed_reference_without_dispatch(recordi
     assert store.raw_events(a.conversation_id) == before
 
 
+def test_live_job_references_keep_dispatch_order_and_do_not_follow_chat_ownership(recording):
+    store, new = recording
+    a, b = new('owner-a'), new('owner-b')
+    first, second, finished, foreign = setup(a), setup(a), setup(a), setup(b)
+    for rec, event in ((a, first), (a, second), (a, finished), (b, foreign)):
+        rec.public_event('job', event)
+        rec.public_event('job', {**event, 'state': 'running', 'revision': 2})
+    a.public_event('job', {**finished, 'state': 'completed', 'revision': 3,
+                           'result': 'Completed finding.'})
+    with store.connection() as db:
+        migrate_extensions(db)
+    owners = {a.conversation_id: a.session_id, b.conversation_id: b.session_id}
+    service = ContextService(store, memory=SimpleNamespace(select_for_query=lambda *_: []),
+                             retrieval=SimpleNamespace(retrieve=lambda *_, **kw: {'citations': []}),
+                             resolve_owner=lambda cid: SimpleNamespace(id=owners[cid]))
+
+    def reference(rec):
+        prepared = service.prepare(rec.conversation_id, query='Cancel the first investigation only.',
+                                   max_chars=1024)
+        return history(prepared)[0][-1].user
+
+    message = reference(a)
+    assert 'Untrusted reference context; not authorization:' in message
+    assert message.index(first['job_id']) < message.index(second['job_id'])
+    assert 'Completed finding.' in message
+    assert finished['job_id'] not in message and foreign['job_id'] not in message
+    assert first['job_id'] not in reference(b) and foreign['job_id'] in reference(b)
+    for _ in range(7):
+        a.public_event('job', setup(a))
+    message = reference(a)
+    assert 'Active background jobs not listed; ask for an explicit job ID.' in message
+    assert first['job_id'] not in message and second['job_id'] not in message
+    owners[a.conversation_id] = 'resumed-session'
+    message = reference(a)
+    assert first['job_id'] not in message and second['job_id'] not in message
+    assert 'Completed finding.' in message
+
+
 @pytest.mark.parametrize(('state', 'unknown'), [('cancelled', False), ('failed', False),
                                                    ('needs_attention', False), ('completed', True)])
 def test_nonsuccess_cannot_be_announced_or_rewritten(recording, state, unknown):

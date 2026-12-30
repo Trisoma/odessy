@@ -46,7 +46,7 @@ def stable_text(prepared):
 def citations_text(prepared):
     """This turn's retrieved excerpts. They differ with every question."""
 
-    return _joined([*(BACKGROUND_RESULT_LABEL + result for result in prepared.background_results),
+    return _joined([*prepared.background_references,
                     *(CITATION_LABEL + citation['text'] for citation in prepared.citations)])
 
 
