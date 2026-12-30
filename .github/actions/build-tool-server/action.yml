@@ -1,0 +1,19 @@
+name: Build Node tool server
+description: Install the locked tool server dependencies and compile the server for tests
+inputs:
+  node-version:
+    description: Node.js version to test
+    default: '22'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v5
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: npm
+        cache-dependency-path: services/tool-server/package-lock.json
+    - shell: bash
+      working-directory: services/tool-server
+      run: |
+        npm ci --no-audit --no-fund
+        npm run build

@@ -66,31 +66,17 @@ def _isolate_config_environment(
                  'ODESSY_CONTEXT_CHARS_PER_TOKEN'):
         monkeypatch.delenv(name, raising=False)
     reset_process_ledger()
-    monkeypatch.setenv(
-        "ODESSY_CONFIG_FILE",
-        str(tmp_path_factory.mktemp("config") / "missing.env"),
-    )
-    # Likewise the developer's third-party servers: a test configures its own.
-    monkeypatch.setenv(
-        "ODESSY_SERVERS_FILE",
-        str(tmp_path_factory.mktemp("servers") / "missing.toml"),
-    )
-    # And the audit log of third-party calls, which defaults to the home directory.
-    monkeypatch.setenv(
-        "ODESSY_AUDIT_FILE",
-        str(tmp_path_factory.mktemp("audit") / "external-audit.jsonl"),
-    )
-    # And the egress log of cloud requests, likewise in the home directory.
-    monkeypatch.setenv(
-        "ODESSY_EGRESS_FILE",
-        str(tmp_path_factory.mktemp("egress") / "egress.jsonl"),
-    )
-    # And the commands the developer approved in advance for their workspaces.
-    monkeypatch.setenv(
-        "ODESSY_COMMANDS_FILE",
-        str(tmp_path_factory.mktemp("commands") / "missing.toml"),
-    )
-    monkeypatch.setenv("ODESSY_COLLABORATION_FILE", str(tmp_path_factory.mktemp("collaboration") / "missing.toml"))
+    # Keep developer config, grants and logs out of each test and its subprocesses.
+    directory = tmp_path_factory.mktemp("odessy-config")
+    for name, filename in {
+        "CONFIG_FILE": "odessy.env",
+        "SERVERS_FILE": "servers.toml",
+        "AUDIT_FILE": "external-audit.jsonl",
+        "EGRESS_FILE": "egress.jsonl",
+        "COMMANDS_FILE": "commands.toml",
+        "COLLABORATION_FILE": "collaboration.toml",
+    }.items():
+        monkeypatch.setenv(f"ODESSY_{name}", str(directory / filename))
     # Most of the suite describes the two-machine deployment (laptop routing, the full
     # tool list). Pin it, so a test never depends on whether the developer's shell has
     # a tool server URL set; single-machine tests set "single" themselves.
