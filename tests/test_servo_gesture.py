@@ -4,6 +4,7 @@ import asyncio
 import copy
 import json
 import sqlite3
+import threading
 import time
 import uuid
 
@@ -267,6 +268,7 @@ def test_gesture_adapter_reuses_cancel_and_unconfirmed_transport(tmp_path, event
         fleet = ServoSimulationFleet(tmp_path / "jobs.sqlite", tmp_path / "mount")
         loop = asyncio.get_running_loop()
         first_pulse = asyncio.Event()
+        release_first_step = threading.Event()
         original_set = fleet.driver.set
 
         def set_pulse(pin, width):
@@ -275,14 +277,27 @@ def test_gesture_adapter_reuses_cancel_and_unconfirmed_transport(tmp_path, event
 
         fleet.driver.set = set_pulse
 
+        def hold_first_step(_seconds):
+            # Keep the first repeat in flight until the real cancel reaches the client.
+            assert release_first_step.wait(5), "servo cancellation was not delivered"
+
+        class HoldUntilCancelled(SimulatedServoClient):
+            def cancel(self, operation_id):
+                super().cancel(operation_id)
+                release_first_step.set()
+
         class DropAfterPulse(SimulatedServoClient):
             async def receive(self, timeout):
                 await asyncio.wait_for(first_pulse.wait(), 5)
                 raise ConnectionError("SSH dropped after sending")
 
+        task = None
         try:
             if event == "disconnect":
                 fleet.client_factory = DropAfterPulse
+            else:
+                fleet.client_factory = HoldUntilCancelled
+                fleet.connection.controller.sleep = hold_first_step
             server = RaspFanServer(fleet, lambda: "session")
             task = asyncio.create_task(server.call_tool("servo.gesture", {"device_id": "raspfan", **NOD_TWICE},
                                                         before_dispatch=lambda: None))
@@ -308,6 +323,10 @@ def test_gesture_adapter_reuses_cancel_and_unconfirmed_transport(tmp_path, event
                 assert job.result["requested_gesture"] == NOD_TWICE
                 assert job.result["completed_repeats"] == 0 and job.result["pwm_off_confirmed"]
         finally:
+            release_first_step.set()
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
             fleet.close()
 
     asyncio.run(scenario())
