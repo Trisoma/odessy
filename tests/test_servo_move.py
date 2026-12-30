@@ -160,21 +160,33 @@ def test_approval_mismatch_and_changed_sequence_send_nothing(tmp_path):
 
 
 def test_job_cancel_confirms_partial_progress(tmp_path):
+    first_step = threading.Event()
+    resume = threading.Event()
+
+    def hold_step(_seconds):
+        first_step.set()
+        assert resume.wait(10), 'test did not release the simulated servo'
+
     async def scenario():
         fleet=ServoSimulationFleet(tmp_path/'jobs.sqlite',tmp_path/'mount')
+        fleet.connection.controller.sleep = hold_step
+        server=RaspFanServer(fleet,lambda:'session')
+        task=asyncio.create_task(server.call_tool('servo.move',{'device_id':'raspfan','moves':MOVES},before_dispatch=lambda:None))
         try:
-            server=RaspFanServer(fleet,lambda:'session')
-            task=asyncio.create_task(server.call_tool('servo.move',{'device_id':'raspfan','moves':MOVES},before_dispatch=lambda:None))
-            while len(fleet.driver.pulses)<1:
-                await asyncio.sleep(.005)
+            # Hold the first commanded step until the real service has sent the cancel.
+            assert await asyncio.to_thread(first_step.wait, 5), 'servo did not start'
             fleet.service.cancel('session',fleet.jobs[-1].id)
+            resume.set()
             await task
             job=fleet.jobs[-1]
-            assert job.state=='cancelled' and job.result['completed_steps']<5
+            assert job.state=='cancelled' and job.result['completed_steps']==1
             assert job.result['pwm_off_confirmed'] and fleet.driver.off_count==1
         finally:
+            resume.set()
+            await asyncio.gather(task, return_exceptions=True)
             fleet.close()
     asyncio.run(scenario())
+
 
 @pytest.mark.parametrize('mutation', ['deny','sequence','identity'])
 def test_http_approval_binds_order_and_identity(tmp_path,monkeypatch,mutation):

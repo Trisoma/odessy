@@ -200,11 +200,35 @@ class SessionProcessTests(unittest.TestCase):
 
     def test_timeout_kills_owned_parent_and_descendant(self):
         pid_file = self.root / 'child-pid'
-        code = ('import subprocess,sys,time; from pathlib import Path; '
-                'child=subprocess.Popen([sys.executable,"-I","-c","import time; time.sleep(30)"]); '
-                f'Path({str(pid_file)!r}).write_text(str(child.pid)); time.sleep(30)')
-        with self.assertRaisesRegex(ValueError, 'exceeded'):
-            self.execute(code, timeout=1)
+        start_file = self.root / 'parent-attached'
+        code = ('import subprocess,sys,time; from pathlib import Path\n'
+                f'start = Path({str(start_file)!r})\n'
+                'deadline = time.monotonic() + 30\n'
+                'while not start.exists():\n'
+                '    if time.monotonic() >= deadline: raise RuntimeError("parent not attached")\n'
+                '    time.sleep(.01)\n'
+                'child = subprocess.Popen([sys.executable,"-I","-c","import time; time.sleep(120)"])\n'
+                f'pid_file = Path({str(pid_file)!r})\n'
+                'pending = pid_file.with_suffix(".tmp")\n'
+                'pending.write_text(str(child.pid))\n'
+                'pending.replace(pid_file)\n'
+                'time.sleep(120)')
+        communicate = subprocess.Popen.communicate
+
+        def communicate_after_spawn(process, *args, **kwargs):
+            if not start_file.exists():
+                # run_application has attached the parent before its first communicate.
+                # Start the real timeout only once the owned child has been launched.
+                start_file.touch()
+                deadline = time.monotonic() + 10
+                while not pid_file.is_file() and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertTrue(pid_file.is_file(), 'parent did not launch its child')
+            return communicate(process, *args, **kwargs)
+
+        with patch.object(subprocess.Popen, 'communicate', communicate_after_spawn):
+            with self.assertRaisesRegex(ValueError, 'exceeded'):
+                self.execute(code, timeout=1)
         self.assertTrue(pid_file.is_file())
         pid = int(pid_file.read_text())
         if os.name == 'nt':

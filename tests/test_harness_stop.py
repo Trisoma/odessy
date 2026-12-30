@@ -405,11 +405,12 @@ def test_a_cancel_is_not_sent_before_the_prompt_has_been_written(tmp_path, fake,
     runtime = configured(tmp_path, fake, monkeypatch, mode="hold", hold=10.0,
                          stop_bound=5.0, prompt_file=marker, cancel_file=cancel_file)
     gate = threading.Event()
-    process = None
 
     async def flow():
-        """Exercise the a cancel is not sent before the prompt has been written scenario through the async application boundary."""
-        nonlocal process
+        loop = asyncio.get_running_loop()
+        prompt_blocked = asyncio.Event()
+        stop_waiting = asyncio.Event()
+        tasks = []
         try:
             await runtime.start()
             process = runtime._process
@@ -417,28 +418,36 @@ def test_a_cancel_is_not_sent_before_the_prompt_has_been_written(tmp_path, fake,
 
             def gated(method, params=None, *, timeout, on_sent=None):
                 if method == "session/prompt":
-                    gate.wait(5.0)          # the prompt is not written yet
+                    loop.call_soon_threadsafe(prompt_blocked.set)
+                    assert gate.wait(15), "test did not release the prompt write"
                 return original(method, params, timeout=timeout, on_sent=on_sent)
 
             monkeypatch.setattr(process, "call", gated)
-            turn = asyncio.ensure_future(runtime.run_turn("hello"))
-            # The completion handle is published before the prompt is written ...
-            deadline = time.monotonic() + 5
-            while runtime._turn_done is None and time.monotonic() < deadline:
-                await asyncio.sleep(0.01)
-            assert runtime._turn_done is not None
-            assert not runtime._turn_prompt_sent.is_set()
-            stopping = asyncio.ensure_future(runtime.stop(timeout=5.0))
-            await asyncio.sleep(0.3)
-            assert not stopping.done()                       # it waits for the write
-            assert not cancel_file.exists()                  # nothing was cancelled yet
-            gate.set()                                        # now the prompt goes out
+            turn = asyncio.create_task(runtime.run_turn("hello"))
+            tasks.append(turn)
+            await asyncio.wait_for(prompt_blocked.wait(), 5)
+            sent = runtime._turn_prompt_sent
+            assert runtime._turn_done is not None and sent is not None and not sent.is_set()
+            original_wait = sent.wait
+
+            def observe_wait(timeout=None):
+                loop.call_soon_threadsafe(stop_waiting.set)
+                return original_wait(timeout)
+
+            monkeypatch.setattr(sent, "wait", observe_wait)
+            stopping = asyncio.create_task(runtime.stop(timeout=5.0))
+            tasks.append(stopping)
+            await asyncio.wait_for(stop_waiting.wait(), 5)
+            assert not stopping.done() and not cancel_file.exists()
+            gate.set()
             outcome = await stopping
             with pytest.raises(TurnCancelled):
                 await turn
             return outcome
         finally:
+            gate.set()
             await runtime.close()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     outcome = run(flow())
     assert outcome.execution == "stopped"

@@ -13,6 +13,107 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  python-compatibility:
+    name: Python compatibility ${{ matrix.python }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: "3.13"
+          # The laptop side runs on Windows.
+          # The installer pins its private application environment to CPython 3.12.
+          - os: windows-latest
+            python: "3.12"
+          - os: windows-latest
+            python: "3.13"
+    env:
+      # Never read the committed developer config (laptop MCP URL, model paths).
+      ODESSY_CONFIG_FILE: ${{ github.workspace }}/.ci-no-config.env
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+
+      # The runner context is unavailable in job-level env. Export the cache from
+      # a step. Put built-in modules first so cmdlet discovery avoids runner extras.
+      - name: Prepare Windows PowerShell
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 1
+        run: |
+          $env:PSModulePath = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules') + ';' + (Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules')
+          "PSModulePath=$env:PSModulePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $env:PSModuleAnalysisCachePath = Join-Path $env:RUNNER_TEMP 'ps-module-analysis-cache'
+          "PSModuleAnalysisCachePath=$env:PSModuleAnalysisCachePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          # Exercise the module loading used by pwd, ls, and echo.
+          powershell.exe -NoProfile -NonInteractive -Command '$ErrorActionPreference = "Stop"; Get-Location; Get-ChildItem; Write-Output ready; exit 0'
+          if ($LASTEXITCODE -ne 0) { throw "PowerShell preparation failed: $LASTEXITCODE" }
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      # Node is needed so the Python <-> Node MCP integration test runs instead of skipping.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: services/tool-server/package-lock.json
+
+      - name: Build Node tool server
+        working-directory: services/tool-server
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Install Odessy
+        run: python -m pip install -e ".[test,ui]" "pytest-xdist>=3.6,<4"
+
+      - name: Install coverage support
+        if: matrix.python == '3.13' && runner.os == 'Linux'
+        run: python -m pip install "pytest-cov>=6,<7"
+
+      - name: Import Python entry points
+        run: python -c "from odessy.entrypoint import main; from odessy.application.executor import main"
+
+      - name: CLI smoke test
+        shell: bash
+        run: |
+          python -m odessy --help
+          output="$(python -m odessy --fake-model "what time is it?")"
+          echo "$output"
+          [[ "$output" == "The current time is "* ]]
+          # Single-machine mode: filesystem.list exists only on the Node tool server,
+          # so this passes only if the CLI started it on loopback by itself.
+          output="$(python -m odessy --fake-model "list .")"
+          echo "$output"
+          [[ "$output" == "Directory entries: "*"pyproject.toml"* ]]
+
+      - name: Run tests
+        if: matrix.python != '3.13' || runner.os != 'Linux'
+        # Two workers overlap subprocess/network waits without multiplying jobs.
+        # Keep each file together for module-scoped fixtures and ordered tests.
+        run: python -m pytest -q -n 2 --dist loadfile --tb=short --durations=10
+
+      # One matrix leg writes coverage; the others keep their current wall clock.
+      - name: Run tests with coverage
+        if: matrix.python == '3.13' && runner.os == 'Linux'
+        run: >-
+          python -m pytest -q -n 2 --dist loadfile --tb=short --durations=10
+          --cov=odessy --cov-report=xml
+
+      - name: Upload Python coverage
+        if: matrix.python == '3.13' && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-compatibility-coverage
+          path: coverage.xml
+          if-no-files-found: error
+
   python-full-extras:
     name: Python, all extras + coverage
     runs-on: ubuntu-latest
@@ -39,7 +140,7 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
       # Nightly is where the optional imports meet real wheels: voice, wake, cloud
-      # and pairing are not installed by the per-PR matrix.
+      # and pairing are not installed by the compatibility matrix.
       - name: Install Odessy with every extra
         run: >-
           python -m pip install -e ".[test,ui,voice,wake,cloud,pairing]"

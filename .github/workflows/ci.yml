@@ -28,14 +28,9 @@ jobs:
           # 3.10 is the declared minimum and the Jetson runtime.
           - os: ubuntu-latest
             python: "3.10"
-          - os: ubuntu-latest
-            python: "3.13"
-          # The laptop side runs on Windows.
-          # The installer pins its private application environment to CPython 3.12.
+          # The installer pins its runtime to CPython 3.12.
           - os: windows-latest
             python: "3.12"
-          - os: windows-latest
-            python: "3.13"
     env:
       # Never read the committed developer config (laptop MCP URL, model paths).
       ODESSY_CONFIG_FILE: ${{ github.workspace }}/.ci-no-config.env
@@ -64,7 +59,7 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
-      # Node is needed so the Python <-> Node MCP integration test runs instead of skipping.
+      # Build Node for real loopback MCP and the Windows confinement probe.
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -80,15 +75,8 @@ jobs:
       - name: Install Odessy
         run: python -m pip install -e ".[test,ui]" "pytest-xdist>=3.6,<4"
 
-      - name: Install coverage support
-        if: matrix.python == '3.13' && runner.os == 'Linux'
-        run: python -m pip install "pytest-cov>=6,<7"
-
       - name: Import Python entry points
         run: python -c "from odessy.entrypoint import main; from odessy.application.executor import main"
-
-      - name: Executor packaging regression tests
-        run: python -m pytest -q tests/test_executor_package.py
 
       - name: CLI smoke test
         shell: bash
@@ -103,26 +91,18 @@ jobs:
           echo "$output"
           [[ "$output" == "Directory entries: "*"pyproject.toml"* ]]
 
-      - name: Run tests
-        if: matrix.python != '3.13' || runner.os != 'Linux'
-        # Two workers overlap subprocess/network waits without multiplying jobs.
-        # Keep each file together for module-scoped fixtures and ordered tests.
-        run: python -m pytest -q -n 2 --dist loadfile --tb=short --durations=10
+      - name: Full regression suite (minimum supported Python)
+        if: runner.os == 'Linux'
+        # Keep each file together for module fixtures. Use the hosted runner's four cores.
+        run: python -m pytest -q -n 4 --dist loadfile --tb=short --durations=10
 
-      # One matrix leg writes coverage; the others keep their current wall clock.
-      - name: Run tests with coverage
-        if: matrix.python == '3.13' && runner.os == 'Linux'
-        run: >-
-          python -m pytest -q -n 2 --dist loadfile --tb=short --durations=10
-          --cov=odessy --cov-report=xml
-
-      - name: Upload Python coverage
-        if: matrix.python == '3.13' && runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
-        with:
-          name: python-coverage
-          path: coverage.xml
-          if-no-files-found: error
+      - name: Windows regression suite
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -c "from odessy.tools.node_mcp import node_tool_server_dependencies_installed; from odessy.execution.providers.windows_acl import windows_acl_runner; assert node_tool_server_dependencies_installed() and windows_acl_runner(), 'Windows MCP/ACL test prerequisites missing'"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest "@.github/test-suites/fast-pr-windows.txt" -q --tb=short -rs --durations=10
 
   python-lint:
     name: Python lint gate
@@ -215,9 +195,16 @@ jobs:
       - name: Measured enforcement boundary
         run: python -m odessy doctor | grep -E "read-only:|workspace-write:|sandbox"
 
-      - name: Live sandbox (Node executor)
+      - name: Report host confinement facts (Node executor)
         working-directory: services/tool-server
-        run: node --test dist/tests/sandbox-live.test.js
+        run: >-
+          node --input-type=module -e "import { discoverHostFacts, renderHostFacts } from './dist/src/execution/probe.js';
+          console.log(renderHostFacts(discoverHostFacts()));"
+
+      # Reuse the Node 22 build and bwrap setup for the full Linux Node suite.
+      - name: Node 22 tests including live sandbox
+        working-directory: services/tool-server
+        run: node --test "dist/tests/*.test.js"
 
       - name: Doctor reports the sandbox
         run: |
@@ -347,6 +334,9 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-latest]
         node: [22, 24]
+        exclude:
+          - os: ubuntu-24.04
+            node: 22  # Runs in sandbox-live with the same platform and Node version.
     defaults:
       run:
         working-directory: services/tool-server
@@ -385,25 +375,25 @@ jobs:
 
       - run: npm ci --no-audit --no-fund
 
-      - name: Typecheck
-        run: npm run typecheck
+      - name: Typecheck and build
+        run: npm run build --silent
 
       # Records which confinement backends this runner offers and why, so a host
       # test failure can be read without rerunning anything.
       - name: Report host confinement facts
-        run: |
-          npm run build --silent
-          node --input-type=module -e "import { discoverHostFacts, renderHostFacts } from './dist/src/execution/probe.js'; console.log(renderHostFacts(discoverHostFacts()));"
+        run: >-
+          node --input-type=module -e "import { discoverHostFacts, renderHostFacts } from './dist/src/execution/probe.js';
+          console.log(renderHostFacts(discoverHostFacts()));"
 
       - name: Run tests
-        if: matrix.os != 'ubuntu-24.04' || matrix.node != 24
-        run: npm test
+        if: runner.os == 'Windows'
+        run: node --test "dist/tests/*.test.js"
 
       # Node's coverage flag needs an explicit `node --test`, so only the newest
       # LTS on Linux takes that path; the rest of the matrix is unchanged.
       - name: Run tests with coverage
-        if: matrix.os == 'ubuntu-24.04' && matrix.node == 24
-        run: npm run build --silent && node --test --experimental-test-coverage "dist/tests/*.test.js"
+        if: runner.os == 'Linux'
+        run: node --test --experimental-test-coverage "dist/tests/*.test.js"
 
   # Branch protection can require one check per PR, not a matrix. This job waits
   # for every mandatory job above and reports that single, stable name: "CI gate".
