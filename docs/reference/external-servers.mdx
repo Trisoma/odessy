@@ -183,3 +183,52 @@ timeout. Running diagnostics is not a passive configuration inspection.
 
 - Confirmation is a terminal prompt in voice mode too.
 - A call's `decision` and `call` records are linked by order only.
+
+## Windows computer-use BETA
+
+Use the native Odessy runtime on the Windows desktop you want to control. Start
+Odessy as the signed-in user, not as Administrator. This BETA does not change
+Odessy’s Python version or existing installer.
+
+In PowerShell, using a separate CPython 3.14 environment:
+
+```powershell
+py -3.14 -m venv "$HOME\.odessy-windows-mcp"
+& "$HOME\.odessy-windows-mcp\Scripts\python.exe" -m pip install "windows-mcp==0.9.1"
+```
+
+Add this to the `servers.toml` described above. Replace the example path with the
+absolute path to that environment’s `python.exe`:
+
+```toml
+[servers.desktop]
+provider = "windows-mcp"
+python = 'C:\Users\you\.odessy-windows-mcp\Scripts\python.exe'
+# Optional: consent to send desktop data to OpenAI's built-in endpoint.
+# cloud_provider = "openai"
+```
+
+Restart Odessy. Use a vision-capable model that also supports tool calls. For
+local Ollama, use a literal loopback address such as `http://127.0.0.1:11434`.
+Remote Ollama and custom cloud URLs do not receive desktop results. Cloud
+consent applies only to the named provider’s built-in endpoint, not to another
+provider selected on failover. Remove `cloud_provider` and restart to revoke it.
+
+Ask Odessy to read a test line in Notepad using `desktop.Snapshot` with vision,
+then switch to Calculator and enter a calculation. Confirm the tool calls as
+Odessy asks. The default policy confirms each call. Odessy passes Windows-MCP's
+native tool schemas through; PowerShell, Registry, Process, FileSystem and Scrape
+are not offered through this desktop provider. Strict isolation and Harness
+sessions cannot use this BETA provider.
+
+Press Stop or take over with mouse or keyboard to stop further desktop actions
+in that turn. An action already dispatched may have run; check the desktop before
+starting a new turn. Raw tool results are not put in Odessy’s event logs or
+conversation history. The live reply is visible to the user. Use a test desktop
+without private material for acceptance checks.
+
+Contributors: target desktop BETA changes and reviewed `develop` syncs at
+`release/computer-use-BETA`. Run `python -m pytest -q tests/test_windows_mcp_beta.py`
+from the Odessy repository. These fixture tests do not replace a real Notepad →
+Calculator run and a mid-turn takeover test. Record the commit, Windows-MCP
+version, model and destination before proposing promotion back to `develop`.

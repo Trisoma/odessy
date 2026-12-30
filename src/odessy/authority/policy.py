@@ -649,6 +649,9 @@ class OdessyPolicy:
 
         name = request.name
         server = tool.server
+        if server.windows_desktop and self.isolation_for(name) == "required":
+            return PolicyDecision("deny", "Windows-MCP cannot provide required isolation", "high",
+                                  rule="desktop_isolation_required")
         stray = _ESCALATION_ARGUMENT_NAMES & set(request.arguments)
         if stray and not ({"properties"} <= set(tool.input_schema) and stray <= set(tool.input_schema["properties"])):
             return PolicyDecision(

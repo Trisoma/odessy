@@ -645,4 +645,6 @@ def _external_tools(
             ENGINE, "a requested external tool server is not configured",
             detail=f"{', '.join(missing)} (in {path})",
         )
+    if any(configured[name].windows_desktop for name in names):
+        raise RuntimeUnavailable(ENGINE, "Windows desktop BETA requires the native Odessy runtime")
     return tuple(configured[name] for name in names), path

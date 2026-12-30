@@ -16,9 +16,9 @@ name: CodeQL
 
 on:
   push:
-    branches: [develop]
+    branches: [develop, 'release/computer-use-BETA']
   pull_request:
-    branches: [develop]
+    branches: [develop, 'release/computer-use-BETA']
   schedule:
     # Weekly, so advisories published later still get picked up.
     - cron: "27 3 * * 1"

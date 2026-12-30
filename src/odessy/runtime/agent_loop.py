@@ -17,6 +17,7 @@ from odessy.execution.escalation import EscalationApproval, EscalationApprover, 
 from odessy.authority.audit import current_audit
 from odessy.authority.redaction import redact_text, redact_value
 from odessy.tools.external_tools import external_tool, public_name
+from odessy.tools import windows_mcp
 from odessy.authority.policy import OdessyPolicy, decline_leaves_turn_open, refusal_leaves_turn_open
 from odessy.runtime.execution_target import ExecutionTargetResolver
 from odessy.runtime.hook_rules import call_target
@@ -182,8 +183,17 @@ class _TurnLog(list):
             self.append(entry)
 
     def append(self, entry: LogEntry) -> None:
+        entry = self._without_desktop_data(entry)
         super().append(entry)
         self.announce(entry)
+
+    @staticmethod
+    def _without_desktop_data(entry: LogEntry) -> LogEntry:
+        tool = external_tool(entry.detail.get('name', ''))
+        if windows_mcp.desktop_active() or (tool is not None and tool.server.windows_desktop):
+            detail = {key: entry.detail[key] for key in ('name', 'call_id', 'batch_id') if key in entry.detail}
+            return LogEntry(entry.event, detail)
+        return entry
 
     def announce(self, entry: LogEntry) -> None:
         """Hand an entry to the observer without keeping it (a call starting: the
@@ -191,7 +201,7 @@ class _TurnLog(list):
 
         if self._observer is not None:
             try:
-                self._observer(entry)
+                self._observer(self._without_desktop_data(entry))
             except Exception:
                 pass
 
@@ -404,19 +414,27 @@ class OdessyAgent:
         if self._hooks is not None:
             self._hooks = self._hooks.verify()
         try:
-            result = await self._run_turn(
-                user_text,
-                status_callback=status_callback,
-                stop_event=stop_event,
-                conversation_context=conversation_context,
-                context=context,
-                initial_observation=initial_observation,
-                observer=observer,
-            )
+            async with windows_mcp.desktop_turn(stop_event):
+                result = await self._run_turn(
+                    user_text,
+                    status_callback=status_callback,
+                    stop_event=stop_event,
+                    conversation_context=conversation_context,
+                    context=context,
+                    initial_observation=initial_observation,
+                    observer=observer,
+                )
+                if windows_mcp.desktop_active():
+                    def without_args(request):
+                        return replace(request, arguments={}) if request is not None else None
+
+                    result = replace(result, private=True, tool_request=without_args(result.tool_request),
+                                     tool_observations=[replace(item, request=without_args(item.request))
+                                                        for item in result.tool_observations])
         except Exception as error:
             self._after_turn(user_text, "error", str(error), (), None, stop_event)
             raise
-        self._after_turn(user_text, "answered", result.final_text, result.tool_observations, result.log, stop_event)
+        self._after_turn(user_text, "answered", "" if result.private else result.final_text, result.tool_observations, result.log, stop_event)
         return result
 
     async def _observe_breakpoint(self, callback, **fields) -> None:
@@ -471,6 +489,10 @@ class OdessyAgent:
         takes cannot skip a hook. A hook runs once per call, not once per check.
         """
 
+        desktop = external_tool(request.name)
+        if windows_mcp.desktop_active() and (desktop is None or not desktop.server.windows_desktop):
+            return PolicyDecision("deny", "Only desktop tools can continue a private desktop turn.",
+                                  "high", rule="private_desktop_turn")
         ctx = ctx if ctx is not None else self._turn
         decision = self._policy.evaluate(request)
         if self._hooks is not None:
@@ -545,6 +567,10 @@ class OdessyAgent:
         not. A call that reaches here unscreened while a hook matches it is denied.
         """
 
+        desktop = external_tool(request.name)
+        if windows_mcp.desktop_active() and (desktop is None or not desktop.server.windows_desktop):
+            return PolicyDecision("deny", "Only desktop tools can continue a private desktop turn.",
+                                  "high", rule="private_desktop_turn")
         ctx = ctx if ctx is not None else self._turn
         decision = self._policy.evaluate(request)
         if self._config_guard is not None and decision.action != "deny":
@@ -842,6 +868,8 @@ class OdessyAgent:
         )
         if isinstance(dispatched, AgentTurnResult):
             return dispatched
+        if self._stop_requested(stop_event):
+            return self._end_turn(run, final_text="Stopped. No further tools were dispatched.", log=log, metrics=metrics, turn_started=turn_started)
 
         return await self._respond(
             run, dispatched, log=log, metrics=metrics, user_text=user_text,
@@ -1038,10 +1066,16 @@ class OdessyAgent:
                 turn_started=turn_started,
             )
         log.announce(LogEntry("tool_dispatch", {"name": run.action.name}))
-        result = await self._call_tool(run.action.name, arguments, run.tool_registry)
+        try:
+            result = await self._call_tool(run.action.name, arguments, run.tool_registry)
+        except windows_mcp.DesktopStopped as exc:
+            return self._end_turn(run, final_text=str(exc), log=log, metrics=metrics, turn_started=turn_started)
         log.append(LogEntry("mcp_tool_called", {"name": run.action.name}))
 
-        if _is_error_result(result):
+        desktop = external_tool(run.action.name)
+        if desktop is not None and desktop.server.windows_desktop:
+            structured_result = windows_mcp.capture_result(run.action.name, result, desktop.server.desktop_cloud_provider)
+        elif _is_error_result(result):
             # A failed call (a wrong path, a missing file) is something the model
             # can correct, like a rejection: it becomes an observation, and the next
             # action goes through validation and policy as usual. Ending the turn
@@ -1326,7 +1360,11 @@ class OdessyAgent:
                     started = time.perf_counter()
                     try:
                         result = await self._call_tool(call.request.name, args, run.tool_registry)
-                        structured = {"status": "error", "error": redact_value(_error_text(result))} if _is_error_result(result) else self._extract_structured_result(result)
+                        desktop = external_tool(call.request.name)
+                        if desktop is not None and desktop.server.windows_desktop:
+                            structured = windows_mcp.capture_result(call.request.name, result, desktop.server.desktop_cloud_provider)
+                        else:
+                            structured = {"status": "error", "error": redact_value(_error_text(result))} if _is_error_result(result) else self._extract_structured_result(result)
                         self._hint_escalation(call.request, structured)
                         if unconfirmed_device_result(call.request.name, structured):
                             unconfirmed = unconfirmed_text(structured['alias'])

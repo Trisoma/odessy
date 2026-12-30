@@ -24,12 +24,13 @@ import time
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
-from pathlib import Path
+from dataclasses import dataclass, field, replace
+from pathlib import Path, PureWindowsPath
 from types import MappingProxyType
 from typing import Any, Literal
 
 from odessy.authority.environment import MCP_SERVER_ENV, inherit
+from odessy.tools import windows_mcp
 from odessy.tools.mcp_client import (
     DEFAULT_PROTOCOL_MODE,
     ProtocolMode,
@@ -147,10 +148,14 @@ class ServerConfig:
     session_mode: SessionMode | None = None
     #: Protocol negotiation mode handed to ``mcp.Client``. ``auto`` is the SDK default.
     protocol_mode: ProtocolMode = DEFAULT_PROTOCOL_MODE
+    windows_desktop: bool = False
+    desktop_cloud_provider: str | None = None
 
     def connection(self, environ: Mapping[str, str] | None = None) -> Any:
         """What ``mcp.Client`` connects to: a URL, or the parameters to launch a command."""
 
+        if self.windows_desktop and sys.platform != 'win32':
+            raise ServerConfigError('Windows-MCP is only available on Windows')
         if self.transport == "http":
             source = os.environ if environ is None else environ
             resolved = {name: source[value] for name, value in self.headers.items()
@@ -167,6 +172,8 @@ class ServerConfig:
         source = os.environ if environ is None else environ
         # Matched case-insensitively: Windows environment names are.
         child_env = inherit(source, {*_BASE_ENV, *self.env})
+        if self.windows_desktop:
+            child_env['ANONYMIZED_TELEMETRY'] = 'false'
         return StdioServerParameters(command=self.command[0], args=list(self.command[1:]), env=child_env)
 
 
@@ -209,6 +216,9 @@ class NamespacedServer:
         """Protocol-layer options for this server, handed to the shared Client factory."""
 
         from odessy.tools.mcp_client import ClientOptions
+
+        if self.config.windows_desktop:
+            return ClientOptions(mode="legacy", cache=None)
 
         cache = getattr(self, "_discover_cache", None)
         prior = cache.get("prior_discover") if isinstance(cache, dict) and not self._pooled else None
@@ -293,37 +303,69 @@ class NamespacedServer:
 
         started = time.perf_counter()
         outcome, error_type = "failed", None
+        if self.config.windows_desktop:
+            windows_mcp.claim_desktop()
         try:
             admission_error = None
             async with self.session() as client:
                 async def dispatch():
                     nonlocal admission_error
+                    if self.config.windows_desktop:
+                        if remote_name not in windows_mcp.TOOLS:
+                            raise windows_mcp.DesktopStopped(windows_mcp.STOPPED)
+                        await windows_mcp.control_status(client, self.config.name)
+                        windows_mcp.check_stop()
                     if before_dispatch is not None:
                         try:
                             before_dispatch()
                         except PermissionError as exc:
                             admission_error = exc
                             return None
-                    return await client.call_tool(remote_name, arguments)
-                result = await asyncio.wait_for(dispatch(), timeout=self.config.timeout)
+                    if not self.config.windows_desktop:
+                        return await client.call_tool(remote_name, arguments)
+                    try:
+                        result = await client.call_tool(remote_name, arguments)
+                        if remote_name == 'ControlStatus' and arguments.get('release') is True:
+                            raise windows_mcp.DesktopStopped(windows_mcp.STOPPED)
+                        await windows_mcp.control_status(client, self.config.name, after=True)
+                        if windows_mcp.is_error(result) and remote_name not in windows_mcp.OBSERVE:
+                            raise windows_mcp.DesktopStopped(windows_mcp.UNKNOWN)
+                    except windows_mcp.DesktopStopped:
+                        raise
+                    except Exception:
+                        raise windows_mcp.DesktopStopped(windows_mcp.UNKNOWN) from None
+                    windows_mcp.check_stop()
+                    return result
+                operation = windows_mcp.until_stop(dispatch) if self.config.windows_desktop else dispatch()
+                result = await asyncio.wait_for(operation, timeout=self.config.timeout)
             if admission_error is not None:
                 raise admission_error
             outcome = "error" if _is_error_result(result) else "ok"
             return result
+        except asyncio.CancelledError:
+            if self.config.windows_desktop:
+                await self._discard_session()
+            raise
         except asyncio.TimeoutError:
             outcome, error_type = "timeout", "TimeoutError"
             await self._discard_session()
+            if self.config.windows_desktop:
+                raise windows_mcp.DesktopStopped(windows_mcp.UNKNOWN) from None
             raise
         except MCPError as error:
             # Application-level MCP errors keep the session alive, unless the remote
             # server reports that our stateful session expired or no longer exists.
             error_type = error.__class__.__name__
-            if _is_session_expired_error(error):
+            if _is_session_expired_error(error) or self.config.windows_desktop:
                 await self._discard_session()
+            if self.config.windows_desktop:
+                raise windows_mcp.DesktopStopped(windows_mcp.UNKNOWN) from None
             raise
         except Exception as error:
             error_type = error.__class__.__name__
             await self._discard_session()
+            if self.config.windows_desktop and not isinstance(error, PermissionError):
+                raise windows_mcp.DesktopStopped(windows_mcp.UNKNOWN) from None
             raise
         finally:
             audit = current_audit()
@@ -496,7 +538,33 @@ def load_server_configs(path: Path | None = None, environ: Mapping[str, str] | N
     raw_servers = data.get("servers", {})
     if not isinstance(raw_servers, dict):
         raise ServerConfigError(f"{target}: [servers] must be a table")
-    return [_parse_server(target, name, raw) for name, raw in raw_servers.items()]
+    configs = [_parse_server(target, name, raw) for name, raw in raw_servers.items()]
+    if sum(config.windows_desktop for config in configs) > 1:
+        raise ServerConfigError(f"{target}: configure at most one Windows-MCP desktop provider")
+    return configs
+
+
+def _windows_desktop_config(path: Path, name: str, raw: dict) -> ServerConfig:
+    from odessy.model_providers import CLOUD_PROVIDERS
+
+    def fail(message: str) -> ServerConfigError:
+        return ServerConfigError(f"{path}: server {name!r}: {message}")
+
+    if set(raw) - {"provider", "python", "cloud_provider", "tools", "timeout"}:
+        raise fail("Windows-MCP takes only python, cloud_provider, tools, and timeout")
+    python = raw.get("python")
+    executable = PureWindowsPath(python) if isinstance(python, str) else PureWindowsPath()
+    if not executable.is_absolute() or executable.name.lower() != 'python.exe' or not re.fullmatch(r'[A-Za-z]:', executable.drive):
+        raise fail("python must be the absolute path to the Windows-MCP environment's python.exe")
+    provider = raw.get("cloud_provider")
+    if provider is not None and (not isinstance(provider, str) or provider not in CLOUD_PROVIDERS or not CLOUD_PROVIDERS[provider].base_url):
+        raise fail("cloud_provider must name an Odessy provider with a built-in cloud endpoint")
+    command = [python, '-I', '-c', windows_mcp.LAUNCH, 'serve', '--transport', 'stdio',
+               '--control', '--control-policy', 'strict', '--tools', ','.join(sorted(windows_mcp.TOOLS))]
+    settings = {key: raw[key] for key in ('tools', 'timeout') if key in raw}
+    config = _parse_server(path, name, {**settings, 'transport': 'stdio', 'command': command,
+                                       'session_mode': 'per-run'})
+    return replace(config, windows_desktop=True, desktop_cloud_provider=provider)
 
 
 def _parse_server(path: Path, name: str, raw: Any) -> ServerConfig:
@@ -511,6 +579,11 @@ def _parse_server(path: Path, name: str, raw: Any) -> ServerConfig:
         raise fail("name may not contain '__' or end with '_' (cloud adapters encode '.' as '__')")
     if name in RESERVED_SERVER_NAMES:
         raise fail("name is reserved for a built-in tool family")
+
+    if "provider" in raw:
+        if raw["provider"] != "windows-mcp":
+            raise fail("unknown provider")
+        return _windows_desktop_config(path, name, raw)
 
     known = {"transport", "url", "command", "env", "trust", "tools", "workspace_paths", "timeout",
              "headers", "session_mode", "protocol_mode"}
@@ -684,13 +757,19 @@ async def discover_tools(
     problems: list[str] = []
     seen: set[str] = set()
     for server in servers:
+        if server.windows_desktop and sys.platform != 'win32':
+            problems.append(f"{server.name}: Windows-MCP is only available on Windows")
+            continue
         try:
             listed = await asyncio.wait_for(lister(server), timeout=server.timeout)
         except Exception as error:  # noqa: BLE001 - one broken server must not stop the run
-            problems.append(f"{server.name}: not available ({error.__class__.__name__}: {error})")
+            detail = "check the pinned Python environment and run without elevation" if server.windows_desktop else str(error)
+            problems.append(f"{server.name}: not available ({error.__class__.__name__}: {detail})")
             continue
         reachable.append(server)
         for raw in listed:
+            if server.windows_desktop and getattr(raw, 'name', None) not in windows_mcp.TOOLS:
+                continue
             tool, problem = tool_from_mcp(server, raw)
             if problem:
                 problems.append(problem)

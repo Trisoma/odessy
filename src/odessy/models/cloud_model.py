@@ -429,7 +429,8 @@ class CloudModel:
         if ids != self._pending_batch:
             raise ValueError("Batch observations do not match pending call IDs")
         for observation in observations:
-            content = _cap_result(redact_text(json.dumps(observation.result, ensure_ascii=False, default=str)), self.max_result_chars)
+            result, _ = self._model_observation(observation)
+            content = _cap_result(redact_text(json.dumps(result, ensure_ascii=False, default=str)), self.max_result_chars)
             self._append_result(observation.call_id, content, is_error=observation.result.get("status") in {"rejected", "error", "denied", "skipped", "unknown"})
         self._append_observation_photo(observations)
         self._pending_batch = ()
@@ -448,8 +449,9 @@ class CloudModel:
         user_text: str,
         observation: ToolObservation,
     ) -> ModelAction:
+        result, _ = self._model_observation(observation)
         content = _cap_result(
-            redact_text(json.dumps(observation.result, ensure_ascii=False, default=str)),
+            redact_text(json.dumps(result, ensure_ascii=False, default=str)),
             self.max_result_chars,
         )
         # A rejected call or one that failed in the tool did not do its job; say so in
@@ -526,14 +528,37 @@ class CloudModel:
         self._pending_call_id = call.call_id
         return action
 
+    def _model_observation(self, observation):
+        from odessy.tools.windows_mcp import cleanup_model_at_turn_end, desktop_active, model_observation
+
+        expected = CLOUD_PROVIDERS[self.provider].base_url
+        destination = self.provider if expected and self.base_url.rstrip('/') == expected.rstrip('/') else None
+        if desktop_active():
+            cleanup_model_at_turn_end(self, self._clear_desktop_messages)
+        return model_observation(observation, provider=destination)
+
+    def _clear_desktop_messages(self) -> None:
+        self._messages.clear()
+        self._pending_call_id = None
+        self._pending_batch = ()
+
     def _append_observation_photo(self, observations) -> None:
-        from base64 import b64encode
         from odessy.devices.photos import observation_photo
 
+        for observation in observations:
+            _, photos = self._model_observation(observation)
+            if photos:
+                for photo in photos:
+                    self._append_photo(photo)
+                return
         photo = next((image for observation in observations
                       if (image := observation_photo(observation)) is not None), None)
-        if photo is None:
-            return
+        if photo is not None:
+            self._append_photo(photo)
+
+    def _append_photo(self, photo) -> None:
+        from base64 import b64encode
+
         data = b64encode(photo.image).decode('ascii')
         if self.protocol == 'anthropic':
             block = {'type': 'image', 'source': {'type': 'base64',
@@ -557,6 +582,8 @@ class CloudModel:
 
     def _exchange(self, timing_field: str) -> _ParsedReply:
         from odessy.models.generation_control import before_generation
+        from odessy.tools.windows_mcp import desktop_active
+
         before_generation()
         # Before the request, so a spent budget sends nothing more.
         self.ledger.check()
@@ -564,7 +591,9 @@ class CloudModel:
         final_call, self._final_call = self._final_call, False
         if final_call:
             self._append_final_note()
-        speech = current_speech()
+        private = desktop_active()
+        # The session persists streaming deltas before the turn result can mark them private.
+        speech = None if private else current_speech()
         sent = self._sent_summary()
         self._last_usage = {}
         started = time.perf_counter()
@@ -581,6 +610,9 @@ class CloudModel:
                 speech.end()
         except BaseException as error:
             error_type = type(error).__name__
+            if isinstance(error, Exception) and private:
+                error_type_safe = CloudUnavailableError if isinstance(error, CloudUnavailableError) else RuntimeError
+                raise error_type_safe("The selected cloud model could not process the desktop turn.") from None
             raise
         finally:
             self._log_egress(sent, started, speech is not None, error_type)

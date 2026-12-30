@@ -193,3 +193,4 @@ class AgentTurnResult:
     tool_result: dict[str, Any] | None = None
     metrics: AgentTurnMetrics = field(default_factory=AgentTurnMetrics)
     tool_observations: list[ToolObservation] = field(default_factory=list)
+    private: bool = False

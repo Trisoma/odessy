@@ -605,7 +605,7 @@ class SessionController:
                     value = value.replace(key, '<redacted>')
         return value
 
-    def emit(self, event_type, data=None):
+    def emit(self, event_type, data=None, *, private=False):
         if event_type == 'delta':
             self._observe_engine_text(data if isinstance(data, dict) else {})
         elif event_type == 'tool_progress' and self._speech_stream is not None:
@@ -635,14 +635,14 @@ class SessionController:
                 data = {**data, 'turn_id': recorder.turn_id}
         self._sequence += 1
         event = {'id': self._sequence, 'type': event_type, 'time': time.time(), 'data': self._public(data or {})}
-        if recorder is not None and isinstance(event['data'], dict):
+        if not private and recorder is not None and isinstance(event['data'], dict):
             from .conversations.store import StorageError
             try:
                 recorder.public_event(event_type, event['data'])
             except StorageError:
                 pass  # Public progress is best effort; admission/dispatch/settlement are strict.
         self._events.append(event)
-        if event_type in DURABLE_EVENTS and self.record is not None:
+        if not private and event_type in DURABLE_EVENTS and self.record is not None:
             # Settlement only: a delta is not a fact about the turn, and persisting one would
             # make an interrupted turn look more complete than it is.
             self.durable.append_event(self.record, event)
@@ -1182,17 +1182,22 @@ class SessionController:
     def _complete_turn(self, turn, result, ledger, *, user_text, remember, settle):
         """Publish one completed turn's durable and client-visible outcomes once."""
         self._flush_thread_events()
+        private = getattr(result, "private", False)
         if settle:
             recorder = getattr(self, '_conversation_recorder', None)
             if recorder is not None:
                 self._record_command_outputs(result, recorder)
-                recorder.settle(self._public(result.final_text))
+                settled_text = "Desktop BETA reply omitted from history." if private else self._public(result.final_text)
+                recorder.settle(settled_text)
             # The reply is complete: its last sentence is spoken before the answer is
             # compared with what was already heard.
             self._end_engine_speech()
-            if remember:
+            if remember and not private:
                 self.memory.add(self._public(user_text), self._public(result.final_text))
-            self.emit('transcript', {'role': 'assistant', 'text': result.final_text})
+            if private:
+                self.emit('transcript', {'role': 'assistant', 'text': result.final_text}, private=True)
+            else:
+                self.emit('transcript', {'role': 'assistant', 'text': result.final_text})
         self.emit('usage', getattr(result, 'metrics', {}))
         self.emit('cost', ledger.report())
         self.emit('result', result)

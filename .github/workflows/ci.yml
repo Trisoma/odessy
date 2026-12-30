@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [develop]
+    branches: [develop, 'release/computer-use-BETA']
   pull_request:
-    branches: [develop]
+    branches: [develop, 'release/computer-use-BETA']
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
