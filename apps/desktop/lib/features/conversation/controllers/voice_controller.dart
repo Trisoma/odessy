@@ -81,11 +81,11 @@ class VoiceController extends ChangeNotifier {
         origin['conversation_id'] == current.conversationId &&
         job is String &&
         RegExp(r'^[0-9a-f]{32}$').hasMatch(job) &&
-        snapshot?.outputActive != false &&
         _seenBackgroundJobs.add(job)) {
       if (_seenBackgroundJobs.length > 256) {
         _seenBackgroundJobs.remove(_seenBackgroundJobs.first);
       }
+      if (snapshot?.outputActive == false) return;
       if (_pendingBackgroundSpeech.length >= 64) {
         _pendingBackgroundSpeech.remove(_pendingBackgroundSpeech.first);
       }

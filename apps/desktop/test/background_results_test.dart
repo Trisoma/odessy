@@ -168,6 +168,8 @@ void main() {
     api.idle('alpha', enabled: true);
     await session.refresh();
     await tester.pump();
+    api.update('alpha', mutedJob, 'completed');
+    await tester.pump();
     expect(api.requests, isEmpty);
     api.audio = 'speaking';
     api.emit('alpha', 'voice_state', api.voiceData);
