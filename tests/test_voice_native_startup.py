@@ -40,14 +40,15 @@ def test_non_windows_keeps_existing_lazy_audio_imports(monkeypatch):
 
 def test_voice_dependencies_are_prepared_before_serving_requests(monkeypatch, tmp_path):
     import uvicorn
+    from fastapi import FastAPI
     from odessy.application import api, serve
-    from odessy.collaboration import config
 
     order = []
     monkeypatch.setattr(native_audio, 'prepare_native_dependencies',
                         lambda: order.append('native imports') or ())
     monkeypatch.setenv('ODESSY_COLLABORATION_FILE', str(tmp_path / 'peers.toml'))
-    monkeypatch.setattr(api, 'create_app', lambda *args, **kwargs: object())
+    app = FastAPI()
+    monkeypatch.setattr(api, 'create_app', lambda *args, **kwargs: app)
     monkeypatch.setattr(uvicorn, 'Config', lambda *args, **kwargs: object())
 
     class Server:
@@ -61,6 +62,7 @@ def test_voice_dependencies_are_prepared_before_serving_requests(monkeypatch, tm
     asyncio.run(serve.run_server(token='fixture', workspace=tmp_path,
                                  desktop_voice=object()))
     assert order == ['native imports', 'server', 'requests']
+    assert '/v1/sessions/{sid}/voice/background-result' in app.openapi()['paths']
 
 
 def test_wake_model_and_vad_construction_do_not_block_the_loop(monkeypatch, tmp_path):
