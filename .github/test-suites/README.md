@@ -1,39 +1,34 @@
-# Fast PR regression trial
+# PR regression tests
 
-From the repository root, install the test dependencies and run the selected
-suite. Neither suite needs Node, a model key, or connected devices.
+From the repository root, install the Python test dependencies. Run the Linux
+selection for a quick contract and orchestration check, or use the Windows
+selection on Windows to reproduce its required Python job.
 
 ```text
-python -m pip install -e ".[test,ui]" "pytest>=8.2"
+python -m pip install -e ".[test,ui]"
 python -m pytest "@.github/test-suites/fast-pr-linux.txt" -q --tb=short --durations=10
 ```
 
-On Windows, use `fast-pr-windows.txt` in place of `fast-pr-linux.txt`. The
-[trial workflow](../workflows/fast-pr-regression.yml) also imports the CLI and
-executor entry points and runs `python -m odessy --help` on both platforms.
+Before running the Windows selection, use Node 22 and run `npm ci --no-audit
+--no-fund` and `npm run build` from `services/tool-server`. Return to the root
+and use `fast-pr-windows.txt` in the pytest command. The loopback MCP and
+Windows confinement tests need the built server; a skip does not verify them.
+Neither selection needs a provider key or a connected device.
 
-| Suite | What it checks |
+| Where | What runs |
 | --- | --- |
-| Linux, Python 3.10 | CLI/API input and configuration handling; authorization and approval boundaries; agent and device routing, session lifecycle, and speech cancellation with scripted models and stubbed adapters. |
-| Windows, Python 3.12 | CLI and API smoke, timing configuration bounds, executor packaging fixtures, and regressions for Windows command cleanup and audio device identifiers. |
+| [Required CI](../workflows/ci.yml), Linux / Python 3.10 | Full Python suite on the minimum supported version. The Linux selection above is for local feedback; CI does not run it a second time. |
+| Required CI, Windows / Python 3.12 | CLI/API and config boundaries; authorization, routing, and cancellation; loopback MCP, Windows ACL/Job Object and handle-anchored restore regressions. |
+| Required CI, native checks | Real Linux bwrap and Intel macOS Seatbelt; Rust tests and Clippy; paired loopback on Linux and Windows; full Node tests on Node 22 and 24 on Linux and Windows. |
+| [Nightly](../workflows/nightly.yml) | Full Python suites on Linux 3.13 and Windows 3.12/3.13, plus the existing Linux all-extras and Windows Flutter jobs. Run Nightly from Actions to check a branch before release. |
 
-Add a case when it represents a different outcome or crosses a boundary. For
-a new orchestration path, run the real controller or agent against fake model
-and device adapters; check both the result and whether a call reached its
-target. Include a whole test file only if it is consistently fast and isolated.
+Add a case when it represents a different outcome or crosses a boundary. For a
+new orchestration path, drive the real controller or agent with fake model and
+device adapters. Check both the result and whether a call reached its target.
+Use a readiness event or the real completion signal instead of sleeping for the
+work to finish. Select individual tests from slow or platform-specific files.
 
-## Decide whether to promote the trial
-
-The trial does not replace `CI gate`. Compare both results on the same PR
-revision or merge group. Record the time each check finishes relative to the
-workflow start, separate runner queue time from execution, and investigate any
-failure the trial missed. Use the slowest-test report to find tests whose cost
-or flakiness makes them poor candidates for the fast suite. Aim for both trial
-jobs to finish in under five minutes of execution without dropping important
-regressions.
-
-Do not use a green trial as release evidence. It does not establish native
-sandbox enforcement, real paired transport, provider or audio quality,
-physical device behavior, or fresh installation and upgrade behavior. Existing
-CI, Nightly, and [release verification](../../docs/release-verification.md)
-remain unchanged during the trial.
+The required `CI gate` fails if any mandatory job fails, is cancelled, or is
+skipped. Windows regressions outside the selection and Python 3.13-only issues
+may first surface in Nightly. Neither workflow replaces [release verification](../../docs/release-verification.md),
+including model and speech quality, physical devices, and fresh install/upgrade.

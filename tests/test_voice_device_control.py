@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+from contextlib import aclosing
 from dataclasses import replace
 
 import httpx
@@ -163,15 +164,6 @@ class RecordedWake:
         self.session.set_utterance_admission(not active)
 
 
-async def until(predicate, timeout=12):
-    async def poll():
-        while not (value := predicate()):
-            await asyncio.sleep(.01)
-        return value
-
-    return await asyncio.wait_for(poll(), timeout)
-
-
 def isolate(monkeypatch, tmp_path):
     for key, value in {'ODESSY_CONFIG_FILE': str(tmp_path / 'odessy.env'),
                        'ODESSY_COLLABORATION_FILE': str(tmp_path / 'peers.toml'),
@@ -224,11 +216,13 @@ def test_voice_devices(tmp_path, monkeypatch, case):
         model = DeviceModel()
         model.attempt_retry = case == 'drop'
         spoken = []
+        spoke = asyncio.Event()
         wake_adapters = []
         queued_text = PHOTO
 
         async def speak(text):
             spoken.append((text, list(fixture.settled), len(fixture.sent)))
+            spoke.set()
 
         def audio():
             adapter = RecordedWake(queued_text, speak)
@@ -274,17 +268,29 @@ def test_voice_devices(tmp_path, monkeypatch, case):
                 async def approve(approval, yes=True):
                     await request(client, 'POST', route + '/approvals/' + approval['id'], json={'approved': yes})
 
-                async def typed_approval(text):
-                    await typed(text)
-                    turn = app.state.turn_tasks[sid]
+                def cursor():
+                    return c.events[-1]['id'] if c.events else 0
+
+                async def event_after(after, *types):
+                    async def next_event():
+                        async with aclosing(c.subscribe(after_id=after)) as events:
+                            async for event in events:
+                                if event['type'] in types or event['type'] in {'result', 'error', 'stopped'}:
+                                    return event
+                        raise AssertionError('session closed before emitting ' + str(types))
+
                     try:
-                        # Context preparation and device lookup can take over 30 s on Windows CI.
-                        # Use the same bounded wait as the wake approval below.
-                        await until(lambda: c.interactions.pending or turn.done(), timeout=90)
-                    except TimeoutError:
-                        pytest.fail(f'Typed turn stalled before approval: {c.public_snapshot()["events"][-15:]}')
-                    assert c.interactions.pending, c.public_snapshot()['events'][-15:]
+                        return await asyncio.wait_for(next_event(), timeout=90)
+                    except asyncio.TimeoutError:
+                        pytest.fail(f'No {types} event after {after}: {c.public_snapshot()["events"][-15:]}')
+
+                async def typed_approval(text):
+                    after = cursor()
+                    await typed(text)
+                    event = await event_after(after, 'approval_required')
+                    assert event['type'] == 'approval_required', event
                     approval, = c.interactions.pending
+                    assert approval['id'] == event['data']['id']
                     return approval
 
                 if case == 'names':
@@ -331,18 +337,24 @@ def test_voice_devices(tmp_path, monkeypatch, case):
                 voice_inputs = (PHOTO, LEFT_ZH, NOD_ES) if case == 'happy' else (PHOTO,)
                 for text in voice_inputs:
                     before = len(fixture.sent)
+                    after = cursor()
+                    spoke.clear()
                     await wake(text)
+                    event = await event_after(after, 'approval_required')
                     if case == 'unsupported':
-                        await until(lambda: not app.state.turn_tasks and wake_adapters[-1].harness.transcribed)
+                        assert event['type'] == 'error', event
+                        assert event['data']['error_type'] == 'PermissionError', event
+                        assert 'does not have that capability enabled' in event['data']['message']
+                        await finish_turn()
+                        assert wake_adapters[-1].harness.transcribed
                         assert not c.interactions.pending and not fixture.sent
                         await stop_wake()
                         return
-                    try:
-                        approval, = await until(lambda: c.interactions.pending, timeout=90)
-                    except TimeoutError:
-                        snapshot = await request(client, 'GET', route)
-                        pytest.fail(str((snapshot['events'], wake_adapters[-1].harness.statuses, spoken)))
-                    await until(lambda: c.interactions.pending[0]['ready'])
+                    assert event['type'] == 'approval_required', event
+                    ready = await event_after(event['id'], 'interaction_ready')
+                    assert ready['type'] == 'interaction_ready' and ready['data']['id'] == event['data']['id'], ready
+                    approval, = c.interactions.pending
+                    assert approval['id'] == event['data']['id'] and approval['ready']
                     operation, args = APPROVALS[{LEFT_ZH: LEFT, NOD_ES: NOD}.get(text, text)]
                     assert approval['operation'] == operation
                     assert approval['arguments'] == {'device_id': desk['id'], **args}
@@ -371,11 +383,12 @@ def test_voice_devices(tmp_path, monkeypatch, case):
                             assert restored['id'] == desk['id']
                         return
                     try:
-                        await until(lambda: len(spoken) > before)
-                    except TimeoutError:
+                        await asyncio.wait_for(spoke.wait(), timeout=12)
+                    except asyncio.TimeoutError:
                         snapshot = await request(client, 'GET', route)
                         pytest.fail(str((snapshot['events'][-15:], wake_adapters[-1].harness.statuses, fixture.sent)))
                     await stop_wake()
+                    assert len(spoken) > before
                     assert len(fixture.sent) == before + 1
                     assert fixture.sent[-1][1]['arguments'] == args
                     assert wake_adapters[-1].harness.transcribed
