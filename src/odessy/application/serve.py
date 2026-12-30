@@ -44,10 +44,14 @@ def create_desktop_app(*, workspace, backend=None, token=None, use_fake_model=Fa
                 'local': {'name': 'local', 'adapter': 'lfm'},
                 **{name: profile.public_dict() for name, profile in config.participants.items()}}
 
-    return create_app(factory, config=load_config(), profiles=profiles, runtime_configuration=runtime_configuration,
+    app = create_app(factory, config=load_config(), profiles=profiles, runtime_configuration=runtime_configuration,
                       desktop_voice=desktop_voice, token=token, usage_history=usage_history, conversations_enabled=True,
                       voice_configuration=voice_configuration, monitoring=monitoring, hardware=hardware,
                       device_jobs=hardware.service if hardware is not None else None)
+    if desktop_voice is not None:
+        from .desktop_voice import register_background_result_speech
+        register_background_result_speech(app, desktop_voice)
+    return app
 
 
 async def run_server(*, host='127.0.0.1', port=8765, use_fake_model=False,

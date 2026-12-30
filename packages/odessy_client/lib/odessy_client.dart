@@ -387,6 +387,7 @@ class LocalApi
         ModelProfileLimitsApi,
         RuntimeConfigurationApi,
         DesktopVoiceApi,
+        BackgroundResultVoiceApi,
         LiveVoiceConfigurationApi,
         ExecutionHostsApi,
         SshConnectionApi,
@@ -995,6 +996,23 @@ class LocalApi
   @override
   Future<VoiceSnapshot> voiceState(String sid) async =>
       VoiceSnapshot.fromJson(await _json('${_session(sid)}/voice'));
+  @override
+  Future<BackgroundSpeechDisposition> announceBackgroundResult(
+    String sid,
+    String job,
+  ) async {
+    final result =
+        await _json('${_session(sid)}/voice/background-result', 'POST', {
+      'job_id': job,
+    });
+    return switch (result['status']) {
+      'busy' => BackgroundSpeechDisposition.busy,
+      'skipped' => BackgroundSpeechDisposition.skipped,
+      'attempted' => BackgroundSpeechDisposition.attempted,
+      _ => throw const FormatException('Invalid background speech status'),
+    };
+  }
+
   @override
   Future<Json> applyVoiceConfiguration(String fingerprint) =>
       _json('/v1/voice/configuration', 'POST', {'fingerprint': fingerprint});

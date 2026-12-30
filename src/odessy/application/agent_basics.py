@@ -111,6 +111,7 @@ class PreparedContext:
     memory_ids: tuple[str, ...] = ()
     facts: tuple[Mapping[str, Any], ...] = ()
     citations: tuple[Mapping[str, Any], ...] = ()
+    background_results: tuple[str, ...] = ()
 
 
 class ContextProvider(Protocol):

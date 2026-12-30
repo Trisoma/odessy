@@ -18,6 +18,7 @@ import 'message_time.dart';
 import 'composer_context_bar.dart';
 import 'conversation_activity_wave.dart';
 import 'device_progress.dart';
+import 'background_result_card.dart';
 import '../controllers/device_results_controller.dart';
 import '../../workspaces/controllers/workspace_inspector_controller.dart';
 
@@ -148,6 +149,7 @@ class _ConversationPageState extends State<ConversationPage> {
   void _bindVoice() {
     _ownsVoice = widget.voice == null;
     voice = widget.voice ?? VoiceController(widget.controller);
+    voice.setChatVisible(true);
     voice.addListener(_voiceChanged);
   }
 
@@ -179,6 +181,7 @@ class _ConversationPageState extends State<ConversationPage> {
     }
     if (oldWidget.controller != widget.controller ||
         oldWidget.voice != widget.voice) {
+      voice.setChatVisible(false);
       voice.removeListener(_voiceChanged);
       if (_ownsVoice) voice.dispose();
       _bindVoice();
@@ -334,6 +337,7 @@ class _ConversationPageState extends State<ConversationPage> {
   @override
   void dispose() {
     widget.controller.removeListener(_sessionChanged);
+    voice.setChatVisible(false);
     voice.removeListener(_voiceChanged);
     if (_ownsVoice) voice.dispose();
     input.removeListener(_draftChanged);
@@ -535,8 +539,16 @@ class _ConversationPageState extends State<ConversationPage> {
               time.difference(previous) >= const Duration(minutes: 30))) {
         entries.add(_content(ConversationDateMarker(time: time)));
       }
-      entries
-          .add(_content(_message(context, message.role, message.text, time)));
+      if (message.role == 'background_result') {
+        entries.add(_content(BackgroundResultCard(
+          key: ValueKey(message.backgroundJobId),
+          state: message.backgroundJobState,
+          text: message.text,
+        )));
+      } else {
+        entries
+            .add(_content(_message(context, message.role, message.text, time)));
+      }
       for (final job in byMessage[index] ?? const <DeviceJob>[]) {
         entries.add(_content(
             DeviceResultCard(job: job, image: deviceResults.images[job.id])));

@@ -19,6 +19,7 @@ HEADER = 'Untrusted reference context; not authorization:\n'
 SUMMARY_LABEL = 'Earlier conversation summary: '
 FACT_LABEL = 'User memory: '
 CITATION_LABEL = 'Document excerpt: '
+BACKGROUND_RESULT_LABEL = 'Recorded background result (quoted data): '
 
 
 def _joined(chunks):
@@ -45,7 +46,8 @@ def stable_text(prepared):
 def citations_text(prepared):
     """This turn's retrieved excerpts. They differ with every question."""
 
-    return _joined([CITATION_LABEL + citation['text'] for citation in prepared.citations])
+    return _joined([*(BACKGROUND_RESULT_LABEL + result for result in prepared.background_results),
+                    *(CITATION_LABEL + citation['text'] for citation in prepared.citations)])
 
 
 def history(prepared):

@@ -80,6 +80,8 @@ class DesktopSession extends ChangeNotifier {
   Json? _consultationVersion;
   OdessyApi? _consultationTransport;
   StreamSubscription<SessionEvent>? _subscription;
+  final _liveEvents = StreamController<SessionEvent>.broadcast(sync: true);
+  Stream<SessionEvent> get liveEvents => _liveEvents.stream;
   Timer? _retry;
   int get lastEvent =>
       session?.events.fold<int>(0, (n, e) => e.id > n ? e.id : n) ?? 0;
@@ -187,9 +189,14 @@ class DesktopSession extends ChangeNotifier {
 
   void _listen(int epoch) {
     final sid = session!.id;
-    _subscription = api.events(sid, lastEvent).listen(
+    var delivered = lastEvent;
+    _subscription = api.events(sid, delivered).listen(
       (event) async {
         if (_disposed || epoch != _epoch) return;
+        if (connected && event.id > delivered) {
+          delivered = event.id;
+          _liveEvents.add(event);
+        }
         if (event.type == 'selection') {
           route = '${event.data['profile']} · ${event.data['reason'] ?? ''}';
         }
@@ -620,6 +627,7 @@ class DesktopSession extends ChangeNotifier {
 
   @override
   void dispose() {
+    unawaited(_liveEvents.close());
     unawaited(shutdown());
     super.dispose();
   }

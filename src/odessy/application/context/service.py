@@ -29,7 +29,7 @@ from ..agent_basics import PreparedContext
 from ..conversations.store import (Conflict, ConversationStore, Invalid, NotFound,
                                    _check_id, _check_int, utc_now)
 from ..conversations.undo_filter import filter_undone_events
-from .render import CITATION_LABEL, FACT_LABEL, HEADER, SUMMARY_LABEL
+from .render import BACKGROUND_RESULT_LABEL, CITATION_LABEL, FACT_LABEL, HEADER, SUMMARY_LABEL
 from ...runtime.types import ConversationTurn
 
 SUMMARY_CHARS = 2000
@@ -428,6 +428,30 @@ class ContextService:
                 summary_row = None
         else:
             summary_row = None
+        # Keep these scoped to this transcript, out of summaries and user memory.
+        filtered = filter_undone_events(events)
+        origins = {event['event_id'] for event in filtered if event['kind'] == 'user'}
+        background_results = []
+        if optional_limit - used[0] > len(BACKGROUND_RESULT_LABEL) + 64:
+            for event in reversed(filtered):
+                if event['kind'] != 'background_result':
+                    continue
+                result = event['payload']
+                if (result['state'] != 'completed' or not result['text']
+                        or f"{result['turn_id']}:user" not in origins):
+                    continue
+                extra = len(HEADER) if not background_results else 0
+                available = min(2600, optional_limit - used[0] - extra - len(BACKGROUND_RESULT_LABEL) - 17)
+                if available < 48 or len(background_results) >= 4:
+                    break
+                text = result['text'][:available - 2]
+                quoted = json.dumps(text, ensure_ascii=False)
+                while len(quoted) > available:
+                    text = text[:len(text) - (len(quoted) - available)]
+                    quoted = json.dumps(text, ensure_ascii=False)
+                background_results.append(quoted)
+                used[0] += extra + len(BACKGROUND_RESULT_LABEL) + len(quoted) + 1
+        background_results.reverse()
         facts = []
         for fact in self.memory.select_for_query(row['project_id'], query):
             piece = FACT_LABEL + fact['text']
@@ -450,7 +474,7 @@ class ContextService:
             piece = CITATION_LABEL + citation['text']
             # The excerpts block carries its own untrusted header, charged to the
             # first citation, so the whole block stays inside the same ceiling.
-            extra = block_header if not citations else 0
+            extra = block_header if not (citations or background_results) else 0
             if used[0] + len(piece) + 1 + extra > optional_limit - 512:
                 break
             citations.append(citation)
@@ -472,7 +496,8 @@ class ContextService:
             summary=summary_text,
             memory_ids=tuple(fact['id'] for fact in facts),
             facts=tuple(facts),
-            citations=tuple(citations))
+            citations=tuple(citations),
+            background_results=tuple(background_results))
         self._record_usage(conversation_id, prepared, summary_row, max_chars)
         from odessy.context_budget import current_context_budget
         budget = current_context_budget()
@@ -530,7 +555,8 @@ class ContextService:
         """
         stable = [SUMMARY_LABEL + prepared.summary] if prepared.summary else []
         stable.extend(FACT_LABEL + fact['text'] for fact in prepared.facts)
-        excerpts = [CITATION_LABEL + citation['text'] for citation in prepared.citations]
+        excerpts = [BACKGROUND_RESULT_LABEL + result for result in prepared.background_results]
+        excerpts.extend(CITATION_LABEL + citation['text'] for citation in prepared.citations)
         blocks = (len(HEADER) + len('\n'.join(stable)) if stable else 0)
         blocks += (len(HEADER) + len('\n'.join(excerpts)) if excerpts else 0)
         return blocks + sum(len(turn.user) + len(turn.assistant) for turn in prepared.turns)

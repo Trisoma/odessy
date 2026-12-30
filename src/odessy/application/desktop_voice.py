@@ -1,6 +1,7 @@
 """One explicit coordinator microphone lease; session/broker retain all authority."""
 import asyncio
 import contextlib
+import re
 import uuid
 from odessy.voice.interaction import resolve_spoken_answer, voice_allowed
 from odessy.interaction.phrases import is_cancel
@@ -451,6 +452,49 @@ class DesktopVoice:
                 if self._draining is None:self.owner=None;self.state='idle'
             self._emit(c)
 
+    async def announce_background_result(self, c, job_id, *, foreground_idle):
+        """Claim only after foreground and native audio agree the moment is idle."""
+        recorder = getattr(c, '_conversation_recorder', None)
+        if not isinstance(job_id, str) or re.fullmatch(r'[0-9a-f]{32}', job_id) is None:
+            raise VoiceError('Invalid background task ID.', 400)
+        if recorder is None or not self.enabled:
+            return {'status': 'skipped'}
+        wake = self.wake
+        if not foreground_idle():
+            return {'status': 'busy'}
+        if wake is None:
+            if self.busy:
+                return {'status': 'busy'}
+        else:
+            # In wake mode the adapter already owns the native player. Wait
+            # through its follow-up window and any capture/interaction instead
+            # of trying to claim that player a second time.
+            if self.owner != c.id or self.reconfiguring or self._speaking:
+                return {'status': 'busy'}
+            if not wake.output_available:
+                return {'status': 'skipped'}
+            if not wake.background_speech_idle:
+                return {'status': 'busy'}
+        text = recorder.claim_background_speech(job_id)
+        if text is None:
+            return {'status': 'skipped'}
+        from .conversations.background_results import spoken_result
+        text = spoken_result(text)
+        if wake is None:
+            await self.speak(c, text)
+        else:
+            self._speaking = True
+            self.state = 'speaking'
+            self._emit(c)
+            try:
+                await wake.speak_background_result(text)
+            finally:
+                self._speaking = False
+                if self.wake is wake and self.state == 'speaking':
+                    self.state = 'listening'
+                    self._emit(c)
+        return {'status': 'attempted'}
+
     async def speak(self,c,text):
         self._available()
         if self.busy:raise VoiceError('Finish capture before playback')
@@ -480,3 +524,30 @@ class DesktopVoice:
         if self._draining is not None:
             await asyncio.wait({self._draining},timeout=6)
         self.owner=None
+
+
+def register_background_result_speech(app, voice):
+    """Use the authenticated desktop voice surface; the client never sends text."""
+    from fastapi import HTTPException, Request
+    from .wire import json_body, only
+
+    @app.post('/v1/sessions/{sid}/voice/background-result')
+    async def announce_background_result(sid: str, request: Request):
+        body = await json_body(request)
+        only(body, {'job_id'})
+        sessions = app.state.sessions
+        controller = sessions.get(sid)
+        if controller is None:
+            raise HTTPException(404, 'Session not found')
+
+        def foreground_idle():
+            return (sessions.get(sid) is controller and not controller._closed
+                    and not app.state.turn_tasks
+                    and not any(session.running or session.interactions.pending
+                                for session in sessions.values()))
+
+        try:
+            return await voice.announce_background_result(controller, body.get('job_id'),
+                                                         foreground_idle=foreground_idle)
+        except VoiceError as exc:
+            raise HTTPException(exc.code, exc.public_message) from None

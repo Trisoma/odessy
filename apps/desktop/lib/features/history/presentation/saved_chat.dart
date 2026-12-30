@@ -5,6 +5,7 @@ import 'package:odessy_client/odessy_client.dart';
 import '../controllers/basics_controller.dart';
 import '../../conversation/controllers/device_results_controller.dart';
 import '../../conversation/presentation/device_progress.dart';
+import '../../conversation/presentation/background_result_card.dart';
 
 /// Right click and the keyboard-accessible overflow share the same real actions.
 class SavedChatMenu extends StatelessWidget {
@@ -202,7 +203,18 @@ class SavedChatView extends StatelessWidget {
                   EarlierDevicePhotos(jobs: unlinked, images: results.images),
                 if (c.events.isEmpty) const Text('No recorded messages.'),
                 for (final e in c.events)
-                  if (const ['user', 'assistant', 'interrupted']
+                  if (e.kind == 'background_result')
+                    BackgroundResultCard(
+                      key: ValueKey(e.payload['job_id']),
+                      state: e.payload['state'] is String
+                          ? e.payload['state'] as String
+                          : null,
+                      text: e.payload['text'] is String
+                          ? e.payload['text'] as String
+                          : '',
+                      historical: true,
+                    )
+                  else if (const ['user', 'assistant', 'interrupted']
                           .contains(e.kind) ||
                       e.kind == 'assistant_delta' &&
                           !settled.contains(turn(e))) ...[
