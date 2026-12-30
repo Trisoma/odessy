@@ -149,6 +149,7 @@ def command_devices():
             continue
         try:
             completed=subprocess.run([tool,'-L'],capture_output=True,text=True,
+                                     encoding='utf-8',errors='surrogateescape',
                                      timeout=ALSA_PROBE_TIMEOUT,check=False)
         except (OSError,subprocess.SubprocessError):
             problems.append(f'{tool} -L did not complete')
@@ -156,10 +157,17 @@ def command_devices():
         if completed.returncode!=0:
             problems.append(f'{tool} -L exited with {completed.returncode}')
             continue
+        invalid_name = False
         for name,description in alsa_listing(completed.stdout):
+            if any('\udc80' <= char <= '\udcff' for char in name):
+                invalid_name = True
+                continue
             row=rows.setdefault(name,{'id':name,'name':name,'input':False,'output':False})
             row[kind]=True
-            if description and row['name']==name:row['name']=description
+            if description and row['name']==name:
+                row['name'] = description.encode('utf-8', 'surrogateescape').decode('utf-8', 'replace')
+        if invalid_name:
+            problems.append(f'{tool} -L skipped device names that are not valid UTF-8')
     devices=list(rows.values())[:MAX_LISTED_DEVICES]
     for device in devices:
         if device['id']=='default':device['is_default']=True

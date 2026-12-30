@@ -213,12 +213,19 @@ class CommandBridge:
                 "sandbox": sandbox,
             }
         except subprocess.TimeoutExpired as exc:
+            stdout, stderr = exc.stdout or "", exc.stderr or ""
             if process is not None:
                 terminate_process_tree(process)
-                stdout, stderr = process.communicate()
-            else:
-                stdout = exc.stdout or ""
-                stderr = exc.stderr or ""
+                try:
+                    # A surviving descendant can hold either pipe open.
+                    stdout, stderr = process.communicate(timeout=2)
+                except subprocess.TimeoutExpired as drain_error:
+                    stdout = drain_error.stdout or stdout
+                    stderr = drain_error.stderr or stderr
+            if isinstance(stdout, bytes):
+                stdout = stdout.decode("utf-8", errors="replace")
+            if isinstance(stderr, bytes):
+                stderr = stderr.decode("utf-8", errors="replace")
             duration = time.monotonic() - start
             stdout, stdout_truncated, stdout_spill = self._prepare_output(
                 stdout or "", label="stdout", max_chars=self.max_stdout_chars
@@ -491,12 +498,19 @@ def terminate_process_tree(process: subprocess.Popen[str]) -> None:
     if process.poll() is not None:
         return
     if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                timeout=5,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                process.kill()
+            except OSError:
+                pass
         return
     try:
         os.killpg(process.pid, signal.SIGTERM)

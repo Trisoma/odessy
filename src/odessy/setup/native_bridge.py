@@ -12,6 +12,9 @@ import concurrent.futures
 from .contracts import fields
 from .maintenance import guard,digest
 
+_PEER_ALIAS_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
+_FINGERPRINT_RE = re.compile(r'[a-f0-9]{64}')
+
 MANAGE_ACTIONS={'plan','repair-plan','install','inspect','verify','repair','rollback','uninstall','service-plan','service-install','start','stop','status','service-remove'}
 PACKAGE_ACTIONS={'package-review','package-install','package-launch','package-status','package-verify',
     'package-repair-review','package-repair','package-rollback-review','package-rollback',
@@ -250,7 +253,7 @@ def pair(parameters,*,runner=None):
     if not link.is_file(): raise ValueError('select an existing odessy-link executable')
     argv=[str(link)]
     alias=data.get('alias','')
-    if action in ('enroll','grant','grant-telemetry','revoke','revoke-telemetry','revoke-execution') and not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_-]{0,63}',alias): raise ValueError('invalid peer alias')
+    if action in ('enroll','grant','grant-telemetry','revoke','revoke-telemetry','revoke-execution') and not _PEER_ALIAS_RE.fullmatch(alias): raise ValueError('invalid peer alias')
     certificate_hash=None
     if action=='list': argv+=['peers','list','--json']
     elif action=='discover': argv+=['discover','--seconds','2']
@@ -263,7 +266,7 @@ def pair(parameters,*,runner=None):
         certificate=guard(data.get('certificate',''))
         if not certificate.is_file() or certificate.stat().st_size>65536:raise ValueError('invalid certificate bundle')
         fingerprint=data.get('fingerprint','').replace(':','').lower()
-        if not re.fullmatch('[a-f0-9]{64}',fingerprint):raise ValueError('explicit out-of-band fingerprint required')
+        if not _FINGERPRINT_RE.fullmatch(fingerprint):raise ValueError('explicit out-of-band fingerprint required')
         certificate_hash=digest(certificate)
         argv+=['pair','add','--alias',alias,'--certificate',str(certificate),'--expect-sha256',fingerprint]
         address=data.get('address','')
@@ -294,7 +297,7 @@ def pair(parameters,*,runner=None):
         matches=[peer for peer in registry_snapshot['peers'] if isinstance(peer,dict) and peer.get('alias')==alias]
         if type(revision) is not int or revision<0 or len(matches)!=1:raise ValueError('peer identity is unavailable')
         fingerprint=matches[0].get('fingerprint_sha256')
-        if not isinstance(fingerprint,str) or not re.fullmatch('[a-f0-9]{64}',fingerprint):raise ValueError('invalid peer identity')
+        if not isinstance(fingerprint,str) or not _FINGERPRINT_RE.fullmatch(fingerprint):raise ValueError('invalid peer identity')
         argv+=['--expect-sha256',fingerprint,'--expect-revision',str(revision)]
     if action == 'enroll':
         if not isinstance(registry_snapshot,dict) or not isinstance(registry_snapshot.get('peers'),list):raise ValueError('invalid peer inventory')
@@ -302,12 +305,12 @@ def pair(parameters,*,runner=None):
         matches=[peer for peer in registry_snapshot['peers'] if isinstance(peer,dict) and peer.get('alias')==alias]
         if type(revision) is not int or revision<0 or len(matches)>1:raise ValueError('peer identity is unavailable')
         previous=matches[0].get('fingerprint_sha256') if matches else 'absent'
-        if matches and (not isinstance(previous,str) or not re.fullmatch('[a-f0-9]{64}',previous)):raise ValueError('invalid peer identity')
+        if matches and (not isinstance(previous,str) or not _FINGERPRINT_RE.fullmatch(previous)):raise ValueError('invalid peer identity')
         argv+=['--expect-bundle-sha256',certificate_hash,'--expect-existing',previous,'--expect-revision',str(revision)]
     if 'expected_peer_fingerprint' in data or 'expected_peer_revision' in data:
         expected=data.get('expected_peer_fingerprint'); expected_revision=data.get('expected_peer_revision')
         if (action not in ('enroll','grant','grant-telemetry','revoke','revoke-telemetry','revoke-execution')
-                or not isinstance(expected,str) or not re.fullmatch('[a-f0-9]{64}',expected)
+                or not isinstance(expected,str) or not _FINGERPRINT_RE.fullmatch(expected)
                 or type(expected_revision) is not int or expected_revision<0
                 or type(revision) is not int or revision!=expected_revision or len(matches)!=1
                 or matches[0].get('fingerprint_sha256')!=expected):

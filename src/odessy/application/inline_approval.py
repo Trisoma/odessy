@@ -2,6 +2,9 @@
 import json
 import re
 
+_TARGET_RE = re.compile(r'[\w .():=-]{1,120}')
+_DEVICE_ID_RE = re.compile(r'[\w.-]{1,80}')
+
 
 def binding(entry):
     return json.dumps(entry, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
@@ -23,9 +26,9 @@ def spoken_review(entry):
         return None
     if set(args) != {'device_id'} or not isinstance(args['device_id'], str):
         return None
-    if not isinstance(target, str) or not re.fullmatch(r'[\w .():=-]{1,120}', target):
+    if not isinstance(target, str) or not _TARGET_RE.fullmatch(target):
         return None
-    if not re.fullmatch(r'[\w.-]{1,80}', args['device_id']):
+    if not _DEVICE_ID_RE.fullmatch(args['device_id']):
         return None
     action = 'take one photo' if operation == 'device.image' else 'report its status'
     return f"Allow {target}, device {args['device_id']}, to {action}?"

@@ -5,14 +5,19 @@ import threading
 import time
 from datetime import datetime, timezone
 
+_AUTH_HEADER_RE = re.compile(r'(?i)(authorization\s*[:=]\s*|bearer\s+)[^\r\n]+')
+_SECRET_KV_RE = re.compile(r'(?i)((?:api[_-]?key|password|passwd|secret|token)\s*[=:]\s*)\S+')
+_URL_CREDS_RE = re.compile(r'(?i)(https?://)[^\s/@]+:[^\s/@]+@')
+_SK_KEY_RE = re.compile(r'\bsk-[A-Za-z0-9_-]+')
+
 
 def redact(line):
     from odessy.authority.redaction import redact_for_log
     line = redact_for_log(line)
-    line = re.sub(r'(?i)(authorization\s*[:=]\s*|bearer\s+)[^\r\n]+', r'\1[REDACTED]', line)
-    line = re.sub(r'(?i)((?:api[_-]?key|password|passwd|secret|token)\s*[=:]\s*)\S+', r'\1[REDACTED]', line)
-    line = re.sub(r'(?i)(https?://)[^\s/@]+:[^\s/@]+@', r'\1[REDACTED]@', line)
-    return re.sub(r'\bsk-[A-Za-z0-9_-]+', '[REDACTED]', line).rstrip('\r\n')[:4096]
+    line = _AUTH_HEADER_RE.sub(r'\1[REDACTED]', line)
+    line = _SECRET_KV_RE.sub(r'\1[REDACTED]', line)
+    line = _URL_CREDS_RE.sub(r'\1[REDACTED]@', line)
+    return _SK_KEY_RE.sub('[REDACTED]', line).rstrip('\r\n')[:4096]
 
 
 class Progress:

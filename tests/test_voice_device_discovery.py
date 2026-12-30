@@ -101,6 +101,22 @@ def test_enumeration_that_cannot_start_does_not_raise(monkeypatch):
     assert data['status'] == 'configured_unverified'
 
 
+def test_command_backend_skips_invalid_utf8_ids_but_keeps_valid_devices(monkeypatch):
+    from odessy.voice import native_audio
+
+    def run(argv, *, encoding, errors, **kwargs):
+        output = b'default\n    Description \xff\nhw:CARD=\xfe\n' if argv[0] == 'arecord' else b''
+        return subprocess.CompletedProcess(argv, 0, output.decode(encoding, errors), '')
+
+    monkeypatch.setattr(native_audio.shutil, 'which', lambda name: f'/usr/bin/{name}')
+    monkeypatch.setattr(native_audio.subprocess, 'run', run)
+    data = native_audio.inventory('command')
+
+    assert [device['id'] for device in data['devices']] == ['default']
+    assert data['devices'][0]['name'] == 'Description \ufffd'
+    assert 'skipped device names that are not valid UTF-8' in data['message']
+
+
 def test_alsa_listing_is_bounded_and_keeps_first_description():
     from odessy.voice.native_audio import alsa_listing
     entries = alsa_listing(AREcord)

@@ -282,6 +282,8 @@ def probe(host: PairedHost, *, timeout: float = PROBE_SECONDS) -> dict[str, obje
             [str(host.binary), "peers", "list", "--json"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             check=False,
         )
