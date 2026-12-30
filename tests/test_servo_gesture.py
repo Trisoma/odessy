@@ -301,17 +301,17 @@ def test_gesture_adapter_reuses_cancel_and_unconfirmed_transport(tmp_path, event
             server = RaspFanServer(fleet, lambda: "session")
             task = asyncio.create_task(server.call_tool("servo.gesture", {"device_id": "raspfan", **NOD_TWICE},
                                                         before_dispatch=lambda: None))
-            if event != "disconnect":
-                await asyncio.wait_for(first_pulse.wait(), 5)
-            if event == "job-cancel":
-                fleet.service.cancel("session", fleet.jobs[-1].id)
-            elif event == "chat-stop":
-                task.cancel()
-            if event == "chat-stop":
-                with pytest.raises(asyncio.CancelledError):
-                    await task
-            else:
+            if event == "disconnect":
                 await task
+            else:
+                await asyncio.wait_for(first_pulse.wait(), 5)
+                if event == "job-cancel":
+                    fleet.service.cancel("session", fleet.jobs[-1].id)
+                    await task
+                else:
+                    task.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await task
             job = fleet.jobs[-1]
             assert len(fleet.connection.sent) == 1 and 0 < len(fleet.driver.pulses) < 20
             if event == "disconnect":

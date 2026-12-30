@@ -38,20 +38,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # The runner context is unavailable in job-level env. Export the cache from
-      # a step. Put built-in modules first so cmdlet discovery avoids runner extras.
-      - name: Prepare Windows PowerShell
+      - uses: ./.github/actions/prepare-windows-powershell
         if: runner.os == 'Windows'
-        shell: pwsh
         timeout-minutes: 1
-        run: |
-          $env:PSModulePath = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules') + ';' + (Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules')
-          "PSModulePath=$env:PSModulePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          $env:PSModuleAnalysisCachePath = Join-Path $env:RUNNER_TEMP 'ps-module-analysis-cache'
-          "PSModuleAnalysisCachePath=$env:PSModuleAnalysisCachePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          # Exercise the module loading used by pwd, ls, and echo.
-          powershell.exe -NoProfile -NonInteractive -Command '$ErrorActionPreference = "Stop"; Get-Location; Get-ChildItem; Write-Output ready; exit 0'
-          if ($LASTEXITCODE -ne 0) { throw "PowerShell preparation failed: $LASTEXITCODE" }
 
       - uses: actions/setup-python@v6
         with:
@@ -60,17 +49,7 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       # Build Node for real loopback MCP and the Windows confinement probe.
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: services/tool-server/package-lock.json
-
-      - name: Build Node tool server
-        working-directory: services/tool-server
-        run: |
-          npm ci --no-audit --no-fund
-          npm run build
+      - uses: ./.github/actions/build-tool-server
 
       - name: Install Odessy
         run: python -m pip install -e ".[test,ui]" "pytest-xdist>=3.6,<4"
@@ -167,33 +146,13 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: services/tool-server/package-lock.json
-
-      - name: Build Node tool server
-        working-directory: services/tool-server
-        run: |
-          npm ci --no-audit --no-fund
-          npm run build
+      - uses: ./.github/actions/build-tool-server
 
       - name: Install Odessy
         run: python -m pip install -e ".[test]"
 
-      - name: Live sandbox (Python executor)
-        run: python -m pytest -q tests/test_sandbox_live.py
-
-      - name: Measured enforcement (backend-agnostic)
-        run: python -m pytest -q tests/test_enforcement_live.py
-
-      # The live suite cross-checks bwrap's declaration against a real-kernel probe
-      # (write outside, hidden read, network, symlink escape, PID namespace and
-      # die-with-parent). Print the measured boundary so a declared-but-open limit
-      # is visible in the job log, not just as a test verdict.
-      - name: Measured enforcement boundary
-        run: python -m odessy doctor | grep -E "read-only:|workspace-write:|sandbox"
+      - name: Live sandbox and measured enforcement (Python executor)
+        run: python -m pytest -q tests/test_sandbox_live.py tests/test_enforcement_live.py
 
       - name: Report host confinement facts (Node executor)
         working-directory: services/tool-server
@@ -207,9 +166,12 @@ jobs:
         run: node --test "dist/tests/*.test.js"
 
       - name: Doctor reports the sandbox
+        shell: bash
         run: |
-          python -m odessy doctor | tee doctor.txt
-          grep -q "read-only: bwrap (full; network cut, credentials hidden)" doctor.txt
+          # Model readiness is not required on this runner; the sandbox report is.
+          report="$(python -m odessy doctor)" || test "$?" -eq 1
+          printf '%s\n' "$report"
+          grep -F "read-only: bwrap (full; network cut, credentials hidden)" <<< "$report"
 
   sandbox-macos:
     # macOS ships sandbox-exec, so the seatbelt backend should be usable here.
@@ -300,17 +262,7 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: services/tool-server/package-lock.json
-
-      - name: Build Node tool server
-        working-directory: services/tool-server
-        run: |
-          npm ci --no-audit --no-fund
-          npm run build
+      - uses: ./.github/actions/build-tool-server
 
       - name: Install Odessy
         run: python -m pip install -e ".[test]"
@@ -343,24 +295,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Prepare Windows PowerShell
+      - uses: ./.github/actions/prepare-windows-powershell
         if: runner.os == 'Windows'
-        shell: pwsh
         timeout-minutes: 1
-        run: |
-          $env:PSModulePath = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules') + ';' + (Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules')
-          "PSModulePath=$env:PSModulePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          $env:PSModuleAnalysisCachePath = Join-Path $env:RUNNER_TEMP 'ps-module-analysis-cache'
-          "PSModuleAnalysisCachePath=$env:PSModuleAnalysisCachePath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          # Exercise the module loading used by pwd, ls, and echo.
-          powershell.exe -NoProfile -NonInteractive -Command '$ErrorActionPreference = "Stop"; Get-Location; Get-ChildItem; Write-Output ready; exit 0'
-          if ($LASTEXITCODE -ne 0) { throw "PowerShell preparation failed: $LASTEXITCODE" }
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-          cache-dependency-path: services/tool-server/package-lock.json
 
       # Give the Linux runner a real confinement backend, so the host test asserts
       # confinement instead of finding none. Ubuntu 24.04 blocks the unprivileged
@@ -373,10 +310,9 @@ jobs:
           sudo apt-get install -y -qq bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      - run: npm ci --no-audit --no-fund
-
-      - name: Typecheck and build
-        run: npm run build --silent
+      - uses: ./.github/actions/build-tool-server
+        with:
+          node-version: ${{ matrix.node }}
 
       # Records which confinement backends this runner offers and why, so a host
       # test failure can be read without rerunning anything.
