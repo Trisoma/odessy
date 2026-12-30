@@ -259,7 +259,7 @@ async def test_remote_progress_and_cancel_use_acknowledged_id(tmp_path):
         outcome = await bounded(requested)
         assert outcome['state'] == 'cancelled' and outcome['result'] is None
         assert not outcome['remote_state_unknown'] and not jobs.has_active_work
-        assert calls == [('start', job_id), ('status', 'remote-id'), ('cancel', 'remote-id')]
+        assert calls == [('start', None), ('status', 'remote-id'), ('cancel', 'remote-id')]
         assert [event['state'] for event in events] == ['queued', 'running', 'running', 'cancelling', 'cancelled']
     finally:
         release_status.set()
@@ -268,26 +268,29 @@ async def test_remote_progress_and_cancel_use_acknowledged_id(tmp_path):
 
 
 @pytest.mark.anyio
-async def test_remote_cancel_before_ack_never_guesses_remote_job_id(tmp_path):
+@pytest.mark.parametrize('background', [False, True])
+async def test_remote_cancel_before_ack_never_guesses_remote_job_id(tmp_path, background):
     start_entered = asyncio.Event()
     calls = []
 
     async def remote(action, args):
         calls.append(action)
+        if action != 'start':
+            return {'state': 'running'}
         start_entered.set()
         await asyncio.Event().wait()
 
-    reader = replace(participant('reader', tmp_path), host='remote', workspace='/project')
+    reader = replace(participant('reader', tmp_path), host='remote', workspace=f'/project-{background}')
     jobs = JobManager({'reader': reader}, remote_targets={'remote': remote})
     origin = dict(session_id='s', conversation_id='c', turn_id='t')
     try:
-        job = await jobs.submit('reader', 'check', approved=True, background=True, origin=origin)
+        job = await jobs.submit('reader', 'check', approved=True, background=background, origin=origin)
         await bounded(start_entered.wait())
         outcome = await bounded(jobs.cancel(job['job_id']))
         assert outcome['state'] == 'needs_attention' and outcome['remote_state_unknown']
         assert 'remote job ID was not acknowledged' in outcome['error']
         with pytest.raises(ValueError, match='active job'):
-            await jobs.submit('reader', 'different task', approved=True, background=True, origin=origin)
+            await jobs.submit('reader', 'different task', approved=True, background=background, origin=origin)
         assert calls == ['start']
     finally:
         await bounded(jobs.close())

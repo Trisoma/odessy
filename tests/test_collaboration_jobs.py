@@ -285,9 +285,14 @@ def test_unconfirmed_remote_cancel_keeps_lock_until_terminal_refresh(tmp_path):
 @pytest.mark.parametrize('remote', [False, True])
 def test_repository_reservations_span_job_managers(tmp_path, remote):
     async def run():
+        started = asyncio.Event()
+
         async def runner(*args, **kwargs):
-            await asyncio.sleep(60)
+            started.set()
+            await asyncio.Event().wait()
         async def target(action, payload):
+            if action == 'status':
+                started.set()
             return {'job_id': 'remote', 'state': 'cancelled' if action == 'cancel' else 'running'}
         p = profile(tmp_path)
         if remote:
@@ -296,7 +301,7 @@ def test_repository_reservations_span_job_managers(tmp_path, remote):
         first = JobManager({'coder': p}, runner=runner, remote_targets=targets)
         second = JobManager({'coder': p}, runner=runner, remote_targets=targets)
         job = await first.submit('coder', 'review')
-        await asyncio.sleep(.01)
+        await asyncio.wait_for(started.wait(), 5)
         with pytest.raises(ValueError, match='active'):
             await second.submit('coder', 'another review')
         await first.cancel(job['job_id'])

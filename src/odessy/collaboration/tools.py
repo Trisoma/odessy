@@ -119,8 +119,6 @@ def authorized_remote_targets(targets):
         async def dispatch(action, payload, server=server):
             name = {"start": "agent.delegate", "status": "agent.job_status", "cancel": "agent.cancel",
                     "consult": "model.consult"}[action]
-            if action == "start":
-                payload = {key: value for key, value in payload.items() if key in {"participant", "task", "mode", "workspace"}}
             if isinstance(server, (NamespacedServer, OptionalExecutionServer)):
                 response = await server.call_tool(name, payload)
             else:
