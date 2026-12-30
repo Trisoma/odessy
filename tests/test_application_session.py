@@ -278,3 +278,55 @@ def test_stop_drains_failed_consultation_without_leaking_worker_failure():
             await turn
         assert not session.running
     asyncio.run(run())
+
+
+def test_stop_during_conversation_preparation_blocks_generation(monkeypatch):
+    from types import SimpleNamespace
+
+    async def run():
+        entered, release = asyncio.Event(), asyncio.Event()
+        interrupted = []
+        c = controller()
+
+        class Recorder:
+            turn_id = None
+
+            def begin_turn(self, *args, **kwargs):
+                self.turn_id = 'recorded'
+                return self.turn_id
+
+            def activity(self, *args, **kwargs):
+                pass
+
+            def interrupted(self, reason):
+                interrupted.append(reason)
+
+            def public_event(self, *args):
+                pass
+
+        async def validate(_):
+            entered.set()
+            await release.wait()
+
+        async def generate(*args, **kwargs):
+            pytest.fail('generation must not start after Stop during preparation')
+
+        c._conversation_recorder = Recorder()
+        c._conversation_id = 'conversation'
+        c._basics_composition = SimpleNamespace(context_provider=SimpleNamespace(validate_sources=validate))
+        monkeypatch.setattr(c, '_run_turn_impl', generate)
+        turn = asyncio.create_task(c.run_turn('first request'))
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            assert not c.foreground_idle
+            assert (await asyncio.wait_for(c.stop(), 5))['execution'] == 'stopped'
+            with pytest.raises(asyncio.CancelledError):
+                await turn
+            assert c.foreground_idle
+            assert interrupted == ['turn interrupted']
+            assert [event['type'] for event in c.events] == ['stopped']
+        finally:
+            release.set()
+            await asyncio.wait_for(asyncio.gather(turn, return_exceptions=True), 5)
+
+    asyncio.run(run())

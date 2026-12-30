@@ -15,18 +15,6 @@ from dataclasses import asdict
 import time
 from contextlib import asynccontextmanager
 
-async def _stop_when_asked(controller, stop_event):
-    """Barge-in: the voice session asked for the running turn to end.
-
-    A fresh wake phrase (or a client Stop) sets that event; the turn is ended through
-    the same cancellation implementation every other Stop uses (prompt 06), so a
-    barge-in does not create a second path. The caller cancels this waiter when the
-    turn ends on its own.
-    """
-    await stop_event.wait()
-    await controller.stop()
-
-
 from .session import public
 from odessy.application.durable import RuntimeSessionUnavailable
 from odessy.interaction.broker import InteractionError
@@ -1145,12 +1133,9 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
             data['text'] += '\n\n' + '\n\n'.join(parts)
         data['_verified_attachments'] = verified
         data['_attachment_binding'] = attachment_binding
-        if desktop_voice is not None and desktop_voice.owner==sid:
-            if desktop_voice.wake is not None:await desktop_voice.typed(controller,True)
-            else:await desktop_voice.cancel(controller)
-        return admit_turn(controller,data)
+        return admit_turn(controller, data, typed=True)
 
-    def admit_turn(controller,data,spoken=False,timing=None,*,wake=False):
+    def admit_turn(controller, data, spoken=False, timing=None, *, typed=False, wake_stop=None):
         ssh_connection = getattr(controller, '_ssh_command_connection', None)
         if ssh_connection is not None and ssh_connection.revoked:
             raise HTTPException(409, 'SSH command access changed. Start a new chat on the intended target.')
@@ -1160,8 +1145,8 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
             raise HTTPException(400, 'Nonempty text is required')
         if data.get('participant') is not None and not isinstance(data['participant'], str):
             raise HTTPException(400, 'participant must be a string')
-        if controller.running or sid in tasks:
-            raise HTTPException(409, 'A turn is already running')
+        if not controller.foreground_idle or sid in tasks:
+            raise HTTPException(409, 'Finish the current turn or approval first')
         turn_id = secrets.token_hex(16)
         epoch = controller.stop_epoch
         # Written before the task starts: a crash between acceptance and execution then leaves a
@@ -1174,8 +1159,15 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
             # the session marks the first engine text on the same object (prompt 13).
             settled = False
             entered_controller = False
+            owns_typed_audio = False
             controller.bind_turn_timing(timing)
             try:
+                if typed and desktop_voice is not None and desktop_voice.owner == sid:
+                    if desktop_voice.wake is not None:
+                        owns_typed_audio = True
+                        await desktop_voice.typed(controller, True)
+                    else:
+                        await desktop_voice.cancel(controller)
                 if data.get('_verified_attachments'):
                     workspace_inspector.binding(sid, data['_attachment_binding'])
                 extra = {'attachments': data['_verified_attachments']} if data.get('_verified_attachments') else {}
@@ -1185,9 +1177,11 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                     from odessy.runtime.speech import current_speech, speech_scope
                     # A device-capable voice turn speaks from the settled job record.
                     # Preserve streaming for sessions with no enabled hardware.
-                    device_voice = ((spoken or wake) and getattr(controller, '_live_device_inventory', False)
+                    device_voice = ((spoken or wake_stop is not None) and getattr(controller, '_live_device_inventory', False)
                                     and bool(hardware.inventory()))
                     with speech_scope(None if device_voice else current_speech()):
+                        if wake_stop is not None:
+                            extra['stop_event'] = wake_stop
                         result = await controller.run_turn(data['text'], participant=data.get('participant'),
                                                            turn_id=turn_id, admitted_epoch=epoch, **extra)
                     if device_voice:
@@ -1209,19 +1203,32 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 else:
                     result=await run_turn()
                 return result.final_text
-            except (Exception, asyncio.CancelledError) as exc:
+            except asyncio.CancelledError:
+                if not entered_controller:
+                    controller._finish_turn(turn_id, 'stopped')
+            except Exception as exc:
                 if not entered_controller:
                     controller.emit('error', {'message': 'Turn admission authority changed', 'error_type': type(exc).__name__})
                     controller._finish_turn(turn_id, 'failed')
             finally:
-                tasks.pop(sid, None)
                 if timing is not None:
                     # A cancelled or failed turn has no committed answer, so it has no
                     # first text to claim; that phase stays unmeasured.
                     controller.emit('voice_timing', timing.settle(settled=settled))
                 controller.bind_turn_timing(None)
-                if desktop_voice is not None:await desktop_voice.typed(controller,False)
-        tasks[sid] = asyncio.create_task(run())
+                if owns_typed_audio:
+                    await desktop_voice.typed(controller, False)
+
+        def release(task):
+            # A turn cancelled before its coroutine ran has no finally block.
+            del tasks[sid]
+            if task.cancelled():
+                controller._finish_turn(turn_id, 'stopped')
+            else:
+                task.exception()
+
+        task = tasks[sid] = asyncio.create_task(run())
+        task.add_done_callback(release)
         return {'turn_id': turn_id, 'session_id': sid, 'status': 'accepted'}
 
     @app.get('/v1/sessions/{sid}/voice')
@@ -1256,23 +1263,24 @@ def create_app(controller_factory, *, config=None, settings=None, jobs=None, tok
                 admission_open()
                 async def submit_wake(text,stop_event,context):
                     c=controller
-                    c.emit('voice_transcript',{'text':c._public(text),'source':'wake'})
-                    admit_turn(c,{'text':text},timing=desktop_voice.timing,wake=True)
-                    task=tasks.get(c.id)
-                    # A fresh wake phrase during this turn sets ``stop_event``: the turn is
-                    # ended through the ordinary Stop path, not abandoned mid-request.
-                    watcher=asyncio.create_task(_stop_when_asked(c,stop_event)) if stop_event is not None else None
-                    try:
-                        return (await asyncio.shield(task)) or '' if task is not None else ''
-                    finally:
-                        if watcher is not None:
-                            watcher.cancel()
-                            with contextlib.suppress(asyncio.CancelledError, Exception):
-                                await watcher
-                async def stop_wake_turn():
-                    await controller.stop()
-                    task=tasks.get(sid)
-                    if task is not None:task.cancel()
+                    admit_turn(c, {'text': text}, timing=desktop_voice.timing, wake_stop=stop_event)
+                    c.emit('voice_transcript', {'text': c._public(text), 'source': 'wake'})
+                    task = tasks[c.id]
+                    # Cancelling the audio adapter must not cancel the API-owned turn.
+                    await asyncio.wait({task})
+                    return '' if task.cancelled() else (task.result() or '')
+
+                def stop_wake_turn():
+                    # The adapter schedules this callback. Capture the owner before the
+                    # asynchronous cancellation can run against a replacement turn.
+                    task, epoch = tasks.get(sid), controller.stop_epoch
+                    async def interrupt():
+                        if tasks.get(sid) is not task or controller.stop_epoch != epoch:
+                            return
+                        outcome = await controller.stop()
+                        if outcome.get('execution') != 'stopped':
+                            await cancel_task(task)
+                    return interrupt()
                 return await desktop_voice.start_wake(controller,submit_wake,stop_wake_turn)
             if action=='disable_wake':
                 if desktop_voice.wake is None:return desktop_voice.snapshot(controller)

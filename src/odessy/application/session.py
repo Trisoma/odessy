@@ -560,6 +560,11 @@ class SessionController:
         return bool(getattr(self.runtime, 'orphaned_turn', False))
 
     @property
+    def foreground_idle(self):
+        """The session can accept a new turn; audio ownership is checked separately."""
+        return not (self._closed or self.running or self.interactions.pending)
+
+    @property
     def stop_epoch(self):
         """Changes with every Stop; capture it at admission to detect a late arrival."""
         return self._stop_epoch
@@ -638,6 +643,7 @@ class SessionController:
         if recorder is not None and isinstance(event['data'], dict):
             from .conversations.store import StorageError
             try:
+                # Job events also reach this recorder after the foreground turn ends.
                 recorder.public_event(event_type, event['data'])
             except StorageError:
                 pass  # Public progress is best effort; admission/dispatch/settlement are strict.
@@ -1020,12 +1026,47 @@ class SessionController:
             return await self._run_turn_with_context(
                 str(text), participant, attachments, **kwargs)
 
-    async def _run_turn_with_context(self, text, participant, attachments, **kwargs):
+    async def _run_turn_with_context(self, text, participant, attachments, *,
+                                     stop_event=None, admitted_epoch=None, turn_id=None, **kwargs):
+        if self._closed or self.running:
+            raise RuntimeError('Session is closed or a turn is already running')
+        if ((admitted_epoch is not None and admitted_epoch != self._stop_epoch)
+                or (stop_event is not None and stop_event.is_set())):
+            outcome = StopOutcome(True, 'stopped', 'complete', None, 'stopped before generation')
+            self.emit('stopped', {'reason': 'cancelled', **outcome.public()})
+            self._finish_turn(turn_id, STOPPED)
+            raise TurnCancelled(outcome.public())
+
+        # Preparation, generation and settlement have one owner. Accepted jobs have
+        # their own manager and are never joined or stopped as part of a turn.
+        owner = self._task = asyncio.current_task()
+        epoch = self._stop_epoch
+        self._stop = stop_event if stop_event is not None and self.engine == 'legacy' else asyncio.Event()
+
+        async def watch_interrupt():
+            await stop_event.wait()
+            if self._task is owner and self._stop_epoch == epoch:
+                await self.stop()
+
+        watcher = asyncio.create_task(watch_interrupt()) if stop_event is not None else None
+        if watcher is not None:
+            # The watcher can itself be awaiting the owner in stop(); never join it here.
+            watcher.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
+        try:
+            return await self._run_recorded_turn(text, participant, attachments, turn_id=turn_id, **kwargs)
+        except asyncio.CancelledError:
+            self.emit('stopped', {'reason': 'local-cancel', **self._local_cancel_outcome()})
+            self._finish_turn(turn_id or self.interactions.turn_id, STOPPED)
+            raise
+        finally:
+            if watcher is not None and not stop_event.is_set():
+                watcher.cancel()
+            self._end_turn_state()
+
+    async def _run_recorded_turn(self, text, participant, attachments, **kwargs):
         recorder = getattr(self, '_conversation_recorder', None)
         if recorder is None:
             return await self._run_turn_impl(text, participant=participant, **kwargs)
-        if self._closed or self.running or recorder.turn_id is not None:
-            raise RuntimeError('Session is closed or a turn is already running')
         try:
             from odessy.voice.language import current_turn_language
             prompt = self._public(text)
@@ -1076,19 +1117,8 @@ class SessionController:
         finally:
             recorder.turn_id = None
 
-    async def _run_turn_impl(self, text, participant=None, *, context=None, stop_event=None,
-                       status_callback=None, remember=True, turn_id=None,
-                       admitted_epoch=None):
-        if self._closed or self.running:
-            raise RuntimeError('Session is closed or a turn is already running')
-        if admitted_epoch is not None and admitted_epoch != self._stop_epoch:
-            # A Stop arrived between admission and this call: nothing has reached the engine
-            # and nothing may. This is the only way a queued turn is refused without ever
-            # generating, so the cancellation cannot be overtaken by its own work.
-            outcome = StopOutcome(True, "stopped", "complete", None,
-                                  "stopped before generation")
-            self.emit('stopped', {'reason': 'cancelled', **outcome.public()})
-            raise TurnCancelled(outcome.public())
+    async def _run_turn_impl(self, text, participant=None, *, context=None,
+                             status_callback=None, remember=True, turn_id=None):
         from odessy.voice.language import current_turn_language
         language = current_turn_language()
         if language is not None and language.confident:
@@ -1097,12 +1127,9 @@ class SessionController:
             # Not a fallback: a harness session runs the harness, and refuses whatever
             # that engine has not implemented rather than running the legacy loop.
             return await self._run_engine_turn(text, participant=participant,
-                                               remember=remember, turn_id=turn_id,
-                                               stop_event=stop_event)
+                                               remember=remember, turn_id=turn_id)
         turn = self._begin_turn(turn_id)
         self.interactions.start_turn(turn)
-        self._task = asyncio.current_task()
-        self._stop = stop_event if stop_event is not None else asyncio.Event()
         self.active_profile = self.selected_profile
         model = self._model
         self._active_model = model
@@ -1160,13 +1187,16 @@ class SessionController:
             # are still queued. Deliver them before the turn's closing events: a
             # client must see them in the order they happened, and the turn must not
             # return with its own announcements missing from its events.
-            self._complete_turn(turn, result, ledger, user_text=text, remember=remember,
-                                settle=not self._stop.is_set())
+            if self._stop.is_set():
+                outcome = StopOutcome(True, 'stopped', 'complete', 'cancelled',
+                                      'the local turn stopped; provider-side work is not confirmed')
+                self.emit('usage', getattr(result, 'metrics', {}))
+                self.emit('cost', ledger.report())
+                self.emit('stopped', {'reason': 'cancelled', **outcome.public()})
+                self._finish_turn(turn, STOPPED)
+            else:
+                self._complete_turn(turn, result, ledger, user_text=text, remember=remember)
             return result
-        except asyncio.CancelledError:
-            self.emit('stopped')
-            self._finish_turn(turn, STOPPED)
-            raise
         except Exception as exc:
             self.emit('error', {'message': str(exc), 'error_type': type(exc).__name__})
             self._finish_turn(turn, FAILED)
@@ -1177,22 +1207,20 @@ class SessionController:
                 model._announce = announce
             if self.collaboration is not None:
                 self.collaboration.event_sink = sink
-            self._end_turn_state()
 
-    def _complete_turn(self, turn, result, ledger, *, user_text, remember, settle):
+    def _complete_turn(self, turn, result, ledger, *, user_text, remember):
         """Publish one completed turn's durable and client-visible outcomes once."""
         self._flush_thread_events()
-        if settle:
-            recorder = getattr(self, '_conversation_recorder', None)
-            if recorder is not None:
-                self._record_command_outputs(result, recorder)
-                recorder.settle(self._public(result.final_text))
-            # The reply is complete: its last sentence is spoken before the answer is
-            # compared with what was already heard.
-            self._end_engine_speech()
-            if remember:
-                self.memory.add(self._public(user_text), self._public(result.final_text))
-            self.emit('transcript', {'role': 'assistant', 'text': result.final_text})
+        recorder = getattr(self, '_conversation_recorder', None)
+        if recorder is not None:
+            self._record_command_outputs(result, recorder)
+            recorder.settle(self._public(result.final_text))
+        # The reply is complete: its last sentence is spoken before the answer is
+        # compared with what was already heard.
+        self._end_engine_speech()
+        if remember:
+            self.memory.add(self._public(user_text), self._public(result.final_text))
+        self.emit('transcript', {'role': 'assistant', 'text': result.final_text})
         self.emit('usage', getattr(result, 'metrics', {}))
         self.emit('cost', ledger.report())
         self.emit('result', result)
@@ -1204,6 +1232,8 @@ class SessionController:
         self.active_profile = None
         self._active_model = None
         self._task = None
+        self._last_stop = None
+        self._stop = asyncio.Event()
 
     def _record_command_outputs(self, result, recorder):
         from .workspace_inspector import recorded_outputs
@@ -1211,7 +1241,7 @@ class SessionController:
                                        sanitize=self._public):
             self.emit('command_output', recorder.command_output(self._public(output)))
 
-    async def _run_engine_turn(self, text, *, participant=None, remember=True, turn_id=None, stop_event=None):
+    async def _run_engine_turn(self, text, *, participant=None, remember=True, turn_id=None):
         """One turn on a non-legacy engine.
 
         The session keeps ownership of the turn's bookkeeping (pinning, history, usage,
@@ -1223,12 +1253,8 @@ class SessionController:
         credential and limits are the application's, and the pinned runtime's subagent
         facilities run inside the child, where a per-participant credential cannot go.
         """
-        if stop_event is not None and stop_event.is_set():
-            raise TurnCancelled(StopOutcome(False, 'stopped', 'complete', 'cancelled',
-                                            'input was cancelled before admission').public())
         turn = self._begin_turn(turn_id)
         self.interactions.start_turn(turn)
-        self._task = asyncio.current_task()
         # Deltas arrive from the engine's worker threads; the loop must be capturable so
         # they are delivered live rather than held until the turn ends.
         self._loop = asyncio.get_running_loop()
@@ -1246,10 +1272,6 @@ class SessionController:
         # The client and the durable record keep the user's own words; only the text the
         # engine receives carries the framed quotation.
         original, engine_text = text, text
-        async def watch_external_stop():
-            await stop_event.wait()
-            await self.stop()
-        watcher = asyncio.create_task(watch_external_stop()) if stop_event is not None else None
         try:
             if participant is not None:
                 if self.collaboration is None:
@@ -1275,21 +1297,13 @@ class SessionController:
             result = await self.runtime.run_turn(engine_text)
             # Transient deltas were queued while the turn ran. Deliver them before the
             # committed message so a consumer never sees text after the answer.
-            self._complete_turn(turn, result, ledger, user_text=original,
-                                remember=remember, settle=True)
+            self._complete_turn(turn, result, ledger, user_text=original, remember=remember)
             return result
         except TurnCancelled as exc:
             # The engine confirmed the cancellation: its partial text is not the answer, and
             # the event carries what was actually established (never a rollback claim).
             self._flush_thread_events()
             self.emit('stopped', {'reason': 'cancelled', **exc.public()})
-            self._finish_turn(turn, STOPPED)
-            raise
-        except asyncio.CancelledError:
-            self._flush_thread_events()
-            # The local await was abandoned. That is not an engine confirmation, so the event
-            # says what is actually known: the Stop that caused it, or `unconfirmed`.
-            self.emit('stopped', {'reason': 'local-cancel', **self._local_cancel_outcome()})
             self._finish_turn(turn, STOPPED)
             raise
         except Exception as exc:
@@ -1302,12 +1316,7 @@ class SessionController:
             # not spoken. A cancelled reply's unfinished buffer is dropped, never read.
             self._speech_stream = None
             self._speech_attempt = None
-            if watcher is not None:
-                watcher.cancel()
-                await asyncio.gather(watcher, return_exceptions=True)
             self._flush_thread_events()
-            self._end_turn_state()
-            self._last_stop = None
 
     def _local_cancel_outcome(self):
         """What a cancelled local await may claim: the Stop that caused it, or unknown."""
@@ -1333,12 +1342,13 @@ class SessionController:
                 self._last_stop = (target, {'requested': True, 'execution': 'stopped',
                                             'cleanup': 'complete', 'stop_reason': None,
                                             'confirmed': True, 'detail': ''})
-            if self._task is not None and self._task is not asyncio.current_task():
-                self._task.cancel()
+            if target is not None and target is not asyncio.current_task():
+                target.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
-                    await self._task
-            # Stop belongs to the cancelled turn, not to future standalone job approvals.
-            self._stop = asyncio.Event()
+                    await target
+            if target is None:
+                # An idle Stop releases this session’s pending approval, not a future one.
+                self._stop = asyncio.Event()
             return {'status': 'stopped' if running else 'idle', 'requested': running,
                     'execution': 'stopped' if running else 'idle', 'cleanup': 'complete',
                     'stop_reason': None, 'confirmed': running,
@@ -1349,15 +1359,15 @@ class SessionController:
         # nothing may keep waiting on a turn that is being stopped.
         self.interactions.cancel_pending('stopped')
         target = self._task
-        if self._consulting and target is not None and target is not asyncio.current_task():
-            # A Stop during a consultation stops generation that has not started: the
-            # advice is never folded into a prompt and the engine is never called. The
-            # join waits for the provider thread before reporting, as the legacy path does.
+        if (target is not None and target is not asyncio.current_task()
+                and (self._consulting or self.interactions.turn_id is None)):
+            # Preparation and consultation can be cancelled without sending the prompt.
             before_generation = {'requested': True, 'execution': 'stopped',
                                  'cleanup': 'complete', 'stop_reason': None,
                                  'confirmed': True,
-                                 'detail': 'stopped before generation: the consultation was '
-                                           'cancelled and its advice was not used'}
+                                 'detail': ('stopped before generation: the consultation was cancelled '
+                                            'and its advice was not used' if self._consulting else
+                                            'stopped while preparing the conversation')}
             self._last_stop = (target, before_generation)
             target.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -1366,7 +1376,7 @@ class SessionController:
         outcome = await self.runtime.stop()
         # Whichever local cancellation follows must report this outcome, not an empty
         # "stopped": an unconfirmed Stop leaves the child possibly still working.
-        if target is not None:
+        if target is not None and self._task is target:
             self._last_stop = (target, outcome.public())
         if not outcome.confirmed:
             # The engine did not confirm the end. Stop waiting for it locally, bounded, and

@@ -241,12 +241,14 @@ def test_parallel_session_turns_keep_their_own_counts(monkeypatch):
             second_recorded.set()
             return budget.snapshot()
 
-        one = SimpleNamespace(_run_turn_impl=first)
-        two = SimpleNamespace(_run_turn_impl=second)
-        one._run_turn_with_context = SessionController._run_turn_with_context.__get__(one)
-        two._run_turn_with_context = SessionController._run_turn_with_context.__get__(two)
-        results = await asyncio.gather(SessionController.run_turn(one, 'one'),
-                                       SessionController.run_turn(two, 'two'))
+        def controller(run):
+            instance = SessionController(model_factory=lambda _: object(), agent_factory=None,
+                                         profiles={'current': {}})
+            instance._run_turn_impl = run
+            return instance
+
+        results = await asyncio.gather(controller(first).run_turn('one'),
+                                       controller(second).run_turn('two'))
         assert results == [{'prepared_context': 20}, {'prepared_context': 30}]
         assert current_context_budget() is None
 
