@@ -1,7 +1,6 @@
 """Bound the job data allowed to enter a conversation result item."""
 from __future__ import annotations
 
-import json
 import re
 from typing import Any, Mapping
 
@@ -36,31 +35,19 @@ def project_job_event(data: Mapping[str, Any], *, conversation_id: str,
 
 
 def _public_result(value: Any) -> str:
+    """Bound the already-extracted worker answer before storing it.
+
+    JobManager owns worker-protocol extraction. Projection only applies the
+    conversation boundary: redaction, whitespace trimming and the storage cap.
+    """
     if not isinstance(value, str):
         return ''
-    # The worker sends an answer or CLI JSONL. Never persist structured command
-    # output, raw task or log fields; only final agent messages are result text.
-    lines = value.splitlines()
-    answer = []
-    structured = False
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(event, dict):
-            continue
-        structured = True
-        item = event.get('item')
-        if event.get('type') == 'result' and isinstance(event.get('result'), str):
-            answer.append(event['result'])
-        elif (event.get('type') == 'item.completed' and isinstance(item, dict)
-              and item.get('type') == 'agent_message' and isinstance(item.get('text'), str)):
-            answer.append(item['text'])
-    # Unstructured multi-line worker output can be a raw transcript.
-    selected = answer[-1] if answer else value.strip() if not structured and len(lines) == 1 else ''
-    safe = _SECRET.sub(r'\1[REDACTED]', redact_text(selected))
-    return ' '.join(safe.split())[:RESULT_CHARS]
+    # JobManager's unknown-output fallback can still carry raw CLI envelopes.
+    # Reject those, but do not extract or reinterpret their contents here.
+    if re.search(r'^\s*\{[^\n]*"(?:type|item)"\s*:', value, re.MULTILINE):
+        return ''
+    safe = _SECRET.sub(r'\1[REDACTED]', redact_text(value.strip()))
+    return safe[:RESULT_CHARS]
 
 
 def spoken_result(text: str) -> str:

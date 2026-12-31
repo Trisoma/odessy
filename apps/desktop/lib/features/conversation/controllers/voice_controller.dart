@@ -114,10 +114,6 @@ class VoiceController extends ChangeNotifier {
         sid == null ||
         api is! BackgroundResultVoiceApi ||
         _pendingBackgroundSpeech.isEmpty ||
-        session.busy ||
-        session.stopping ||
-        session.session?.running == true ||
-        session.session?.pending.isNotEmpty != false ||
         busy ||
         _releasing != null ||
         snapshot?.outputActive != true ||

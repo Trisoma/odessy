@@ -43,6 +43,14 @@ def setup(recorder):
             'revision': 1, 'state': 'queued'}
 
 
+
+def test_extracted_multiline_answer_preserves_text_and_rejects_raw_protocol():
+    from odessy.application.conversations.background_results import _public_result, RESULT_CHARS
+    answer = 'First line.\nSecond line. token=secret'
+    assert _public_result(answer) == 'First line.\nSecond line. token= [REDACTED]'
+    assert _public_result('x' * (RESULT_CHARS + 1)) == 'x' * RESULT_CHARS
+    assert _public_result('{"type":"item.completed","item":{"type":"command_execution","output":"RAW"}}') == ''
+
 def test_existing_job_channel_updates_one_origin_item_and_restores(recording):
     store, new = recording
     controller = SessionController(model_factory=lambda _: object(), agent_factory=lambda *_: object(),
@@ -58,11 +66,7 @@ def test_existing_job_channel_updates_one_origin_item_and_restores(recording):
     assert child['state'] == 'running' and child['job_id'] == event['job_id']
     initial = store.event_by_id(cid, f"background:{event['job_id']}")
 
-    result = '\n'.join(map(json.dumps, [
-        {'type': 'item.completed', 'item': {'type': 'command_execution', 'output': 'RAW TOOL LOG'}},
-        {'type': 'item.completed', 'item': {'type': 'agent_message',
-                                            'text': 'The parser test failed. token=abc'}},
-    ]))
+    result = 'The parser test failed.\nSecond line of the finding. token=abc'
     completion = {**event, 'state': 'completed', 'revision': 3,
                   'task': 'RAW WORKER PROMPT', 'result': result, 'progress': ['RAW PROGRESS']}
     assert other.public_event('job', completion) is None
@@ -78,7 +82,7 @@ def test_existing_job_channel_updates_one_origin_item_and_restores(recording):
     with ConversationStore(store.path) as reopened:
         (saved,) = [e for e in reopened.messages(cid)['messages'] if e['kind'] == 'background_result']
         assert initial['sequence'] == saved['sequence']
-        assert saved['payload']['text'].startswith('The parser test failed.')
+        assert saved['payload']['text'] == 'The parser test failed.\nSecond line of the finding. token=[REDACTED]'
         for absent in ('RAW TOOL LOG', 'RAW WORKER PROMPT', 'RAW PROGRESS', 'abc'):
             assert absent not in repr(saved)
         restored = ConversationRecorder(ConversationService(reopened), cid, session_id=controller.id)
