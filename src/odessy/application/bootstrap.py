@@ -11,7 +11,7 @@ from odessy.application.session import SessionController, parse_session_command
 from odessy.authority.audit import current_audit, audit_scope
 from odessy.collaboration.audit_bridge import attach_delegation_bridge
 from odessy.collaboration.config import load_config
-from odessy.collaboration.context import collaboration_scope
+from odessy.collaboration.context import collaboration_scope, delegation_turn_scope
 from odessy.collaboration.jobs import JobManager
 from odessy.collaboration.participants import CollaborationService
 from odessy.collaboration.tools import authorized_remote_targets, build_collaboration_server
@@ -306,6 +306,14 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
                     tools = await client.list_tools()
             names.extend(tool.name for tool in getattr(tools, "tools", tools))
 
+        def delegation_origin():
+            conversation_id = getattr(controller, '_conversation_id', None)
+            recorder = getattr(controller, '_conversation_recorder', None)
+            if is_custom and conversation_id and controller.interactions.turn_id:
+                turn_id = getattr(recorder, 'turn_id', None) or controller.interactions.turn_id
+                return {'session_id': controller.id, 'conversation_id': conversation_id, 'turn_id': turn_id}
+            return None
+
         def agent_factory(chosen, confirm=None):
             agent = cli._build_agent(workspace, chosen, servers, mode=mode)
             agent._confirm_action = controller.confirm_action
@@ -323,7 +331,8 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
             agent._confirm = False
             agent._confirm_batch = None
             agent._approver = None
-            return ScopedAgent(agent, service, names, externals, audit)
+            return ScopedAgent(agent, service, names, externals, audit,
+                               delegation_origin=delegation_origin, sanitize=controller._public)
 
         controller = ManagedController(resources=resources, turn_lock=turn_lock, model_factory=model_factory,
             agent_factory=agent_factory, profiles=profiles, selected_profile=selected_profile or "current",
@@ -370,9 +379,10 @@ async def create_controller(*, workspace=None, model=None, backend=None, use_fak
 
 
 class ScopedAgent:
-    def __init__(self, agent, service, names, externals, audit=None):
+    def __init__(self, agent, service, names, externals, audit=None, *, delegation_origin, sanitize):
         self.agent, self.service, self.names, self.externals = agent, service, names, externals
         self.audit = audit
+        self._delegation_origin, self._sanitize = delegation_origin, sanitize
         parameters = inspect.signature(agent.run_turn).parameters
         self._accepts_any = any(
             parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values())
@@ -380,11 +390,13 @@ class ScopedAgent:
 
     async def run_turn(self, *args, **kwargs):
         from odessy.tools.external_tools import external_tool_scope
+        history = kwargs.get('context')
         if not self._accepts_any:
             kwargs = {key: value for key, value in kwargs.items() if key in self._accepted}
         from odessy.devices.photos import device_photo_scope
         with (collaboration_scope(self.service), model_tool_scope(self.names),
-              external_tool_scope(self.externals), audit_scope(self.audit), device_photo_scope()):
+              external_tool_scope(self.externals), audit_scope(self.audit), device_photo_scope(),
+              delegation_turn_scope(self._delegation_origin(), history, self._sanitize)):
             return await self.agent.run_turn(*args, **kwargs)
 
 

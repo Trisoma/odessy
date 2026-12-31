@@ -5,6 +5,7 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+from odessy.authority.redaction import redact_text
 from odessy.tools.catalog import COLLABORATION_TOOLS, GRANTED_TOOLS  # noqa: F401  (re-exported)
 
 #: The argument a granted call carries to the tool server. Never offered to the model:
@@ -47,6 +48,33 @@ class ApprovalGrants:
             self._purge()
             entry = self._grants.pop(token, None)
         return entry is not None and entry[0] == tool
+
+
+_delegation_turn = ContextVar('odessy_delegation_turn', default=None)
+BACKGROUND_REFERENCE_CHARS = 4096
+
+
+@contextmanager
+def delegation_turn_scope(origin, history, sanitize):
+    def snapshot():
+        def clean(text, limit):
+            return redact_text(sanitize(str(text or '')))[:limit]
+
+        # The foreground also receives synthetic entries for retrieval and memory.
+        # Do not forward those sources across the worker boundary.
+        exchanges = [turn for turn in getattr(history, 'turns', ()) if turn.user and turn.assistant][-4:]
+        return '\n'.join(f'{role}: {clean(getattr(turn, role), 350)}'
+                         for turn in exchanges for role in ('user', 'assistant'))
+
+    token = _delegation_turn.set((origin, snapshot) if origin else None)
+    try:
+        yield
+    finally:
+        _delegation_turn.reset(token)
+
+
+def current_delegation_turn():
+    return _delegation_turn.get()
 
 
 _service = ContextVar("odessy_collaboration", default=None)

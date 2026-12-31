@@ -2,6 +2,8 @@
 import asyncio
 from mcp.server import MCPServer
 
+from odessy.collaboration.context import current_delegation_turn
+
 
 def build_collaboration_server(service, jobs=None, *, grants=None, brief_provider=None,
                                patch_applier=None):
@@ -40,24 +42,43 @@ def build_collaboration_server(service, jobs=None, *, grants=None, brief_provide
                 worker.exception()
             raise
 
+    def tool_job(job):
+        if not job.get('background'):
+            return job
+        fields = ('job_id', 'state', 'background', 'origin', 'revision', 'participant',
+                  'progress', 'result', 'error', 'remote_state_unknown')
+        return {field: job[field] for field in fields}
+
     if jobs is not None:
         @server.tool(name="agent.delegate")
         async def delegate(participant: str, task: str, mode: str = "advice", workspace: str = "",
-                           approval: str = "") -> dict[str, object]:
-            # OdessyAgent asked its confirmation channel and issued `approval`. The
-            # model cannot supply it: the tool contracts do not list the argument.
+                           approval: str = "", background: bool = False) -> dict[str, object]:
+            # The model cannot supply approval: the tool contracts omit the argument.
             authorized = approved("agent.delegate", approval)
+            if background:
+                turn = current_delegation_turn()
+                if grants is None or turn is None:
+                    raise PermissionError('Background delegation requires an active Custom conversation turn')
+                origin, snapshot = turn
+                job = await jobs.submit(participant, task, mode=mode, workspace=workspace or None,
+                                        approved=authorized, background=True, origin=origin,
+                                        reference=snapshot())
+                return {field: job[field] for field in ('job_id', 'state', 'background', 'origin', 'revision')}
             effective_task = brief_provider(task) if callable(brief_provider) else task
             return await jobs.submit(participant, effective_task, mode=mode, workspace=workspace or None,
                                      approved=authorized)
 
         @server.tool(name="agent.job_status")
         async def status(job_id: str) -> dict[str, object]:
-            return await jobs.refresh(job_id)
+            turn = current_delegation_turn()
+            jobs.assert_tool_scope(job_id, turn[0] if turn else None)
+            return tool_job(await jobs.refresh(job_id))
 
         @server.tool(name="agent.cancel")
         async def cancel(job_id: str) -> dict[str, object]:
-            return await jobs.cancel(job_id)
+            turn = current_delegation_turn()
+            jobs.assert_tool_scope(job_id, turn[0] if turn else None)
+            return tool_job(await jobs.cancel(job_id))
 
         if callable(patch_applier):
             @server.tool(name="agent.apply_patch")
@@ -98,8 +119,6 @@ def authorized_remote_targets(targets):
         async def dispatch(action, payload, server=server):
             name = {"start": "agent.delegate", "status": "agent.job_status", "cancel": "agent.cancel",
                     "consult": "model.consult"}[action]
-            if action == "start":
-                payload = {key: value for key, value in payload.items() if key in {"participant", "task", "mode", "workspace"}}
             if isinstance(server, (NamespacedServer, OptionalExecutionServer)):
                 response = await server.call_tool(name, payload)
             else:

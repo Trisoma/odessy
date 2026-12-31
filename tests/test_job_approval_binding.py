@@ -82,17 +82,10 @@ def test_queued_remote_job_refuses_a_target_swapped_after_approval(tmp_path):
             calls.append('approved')
 
         jobs = JobManager({'coder': profile}, remote_targets={'laptop': approved_target})
-        job = {
-            'job_id': 'j1', 'participant': 'coder', 'mode': 'advice', 'task': 'review',
-            'state': 'queued', 'workspace': 'C:/work', 'worktree': None, 'diff': '',
-            'changed_files': [], 'validation': {'status': 'unknown', 'report': None},
-            'result': None, 'error': None, 'progress': [], 'log': '', 'usage': {},
-            'remote_state_unknown': False, 'permissions': {},
-            'binding': {'remote_identity': str(id(approved_target)), 'adapter_identity': None},
-        }
-        jobs._jobs['j1'] = job
-        jobs.remote_targets['laptop'] = lambda *args: calls.append('swapped')  # another object
-        await jobs._execute(job, profile, 'C:/work', None, ('laptop', 'C:/work'), True)
+        queued = await jobs.submit('coder', 'review')
+        jobs.remote_targets['laptop'] = lambda *args: calls.append('swapped')
+        await jobs.wait(queued['job_id'])
+        job = jobs.get(queued['job_id'])
         assert job['state'] == 'failed'
         assert 'changed after approval' in str(job['error'])
         assert calls == [], 'neither target may be used once the grant no longer matches'
@@ -128,11 +121,11 @@ def test_queued_local_job_refuses_an_adapter_swapped_after_approval(tmp_path):
         jobs._jobs['j1'] = job
         jobs._reserve(('local', str(tmp_path)), 'j1')
         jobs.adapters['custom_agent'] = swapped_adapter
-        await jobs._execute(job, profile, tmp_path, None, ('local', str(tmp_path)), False)
+        await jobs._execute(job, profile, tmp_path, None, False, job['task'])
         assert job['state'] == 'failed'
         assert 'adapter changed after approval' in str(job['error'])
         assert started == [], 'neither adapter may be used once the grant no longer matches'
-        assert not jobs._reserved(('local', str(tmp_path))), 'the failed job releases its reservation'
+        assert not jobs._active, 'the failed job releases its reservation'
 
     asyncio.run(run())
 
@@ -187,12 +180,12 @@ def test_local_patch_job_refuses_adapter_swapped_during_worktree_setup(tmp_path)
 
         jobs._git = fake_git
         jobs.runner = fake_runner
-        await jobs._execute(job, profile, tmp_path, tmp_path, ('local', str(tmp_path)), False)
+        await jobs._execute(job, profile, tmp_path, tmp_path, False, job['task'])
         assert job['state'] == 'failed'
         assert 'adapter changed after approval' in str(job['error'])
         assert started == [], 'neither adapter may run once the grant no longer matches'
         assert runner_calls == [], 'no command may be dispatched under a stale grant'
-        assert not jobs._reserved(('local', str(tmp_path))), 'the failed job releases its reservation'
+        assert not jobs._active, 'the failed job releases its reservation'
 
     asyncio.run(run())
 
