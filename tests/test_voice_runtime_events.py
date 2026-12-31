@@ -404,47 +404,59 @@ async def test_a_failed_playback_reports_an_audio_error_not_a_spoken_answer():
     assert not voice.busy
 
 
+def _held_custom_turn():
+    from odessy.runtime.types import AgentTurnResult
+
+    started, release = asyncio.Event(), asyncio.Event()
+
+    class Agent:
+        async def run_turn(self, text, **kwargs):
+            if text == 'held':
+                started.set()
+                await release.wait()
+            return AgentTurnResult('answer: ' + text, [])
+
+    controller = SessionController(model_factory=lambda _: object(),
+        agent_factory=lambda *args, **kwargs: Agent(), profiles={'current': {}})
+    return controller, started, release
+
+
 @pytest.mark.anyio
 async def test_a_fresh_wake_phrase_stops_the_running_turn_through_the_normal_stop():
-    from odessy.application.api import _stop_when_asked
-
-    class _Controller:
-        def __init__(self) -> None:
-            self.stops = 0
-
-        async def stop(self):
-            self.stops += 1
-            return {"status": "stopped"}
-
-    controller = _Controller()
+    controller, started, release = _held_custom_turn()
     stop = asyncio.Event()
-    waiter = asyncio.create_task(_stop_when_asked(controller, stop))
-    await asyncio.sleep(0)
-    assert controller.stops == 0  # not stopped while the user is still speaking
-
-    stop.set()
-    await waiter
-    assert controller.stops == 1
+    turn = asyncio.create_task(controller.run_turn('held', stop_event=stop))
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        assert controller.stop_epoch == 0
+        stop.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(asyncio.shield(turn), 5)
+        assert controller.stop_epoch == 1
+        assert not controller.memory.turns
+        assert [item['type'] for item in controller.events].count('stopped') == 1
+    finally:
+        release.set()
+        await asyncio.wait_for(asyncio.gather(turn, return_exceptions=True), 5)
 
 
 @pytest.mark.anyio
-async def test_a_cancelled_barge_in_waiter_does_not_stop_the_turn():
-    from odessy.application.api import _stop_when_asked
-
-    class _Controller:
-        def __init__(self) -> None:
-            self.stops = 0
-
-        async def stop(self):
-            self.stops += 1
-
-    controller = _Controller()
-    waiter = asyncio.create_task(_stop_when_asked(controller, asyncio.Event()))
-    await asyncio.sleep(0)
-    waiter.cancel()  # the turn ended on its own first
-    with pytest.raises(asyncio.CancelledError):
-        await waiter
-    assert controller.stops == 0
+async def test_a_late_wake_event_does_not_stop_the_replacement_turn():
+    controller, started, release = _held_custom_turn()
+    old_stop = asyncio.Event()
+    await controller.run_turn('first', stop_event=old_stop)
+    replacement = asyncio.create_task(controller.run_turn('held'))
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        old_stop.set()
+        release.set()
+        result = await asyncio.wait_for(replacement, 5)
+        assert result.final_text == 'answer: held'
+        assert controller.stop_epoch == 0
+        assert [turn.user for turn in controller.memory.turns] == ['first', 'held']
+    finally:
+        release.set()
+        await asyncio.wait_for(asyncio.gather(replacement, return_exceptions=True), 5)
 
 
 class _BrokenPlayer(_Player):

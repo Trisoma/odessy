@@ -6,6 +6,7 @@ import httpx
 from odessy.application.api import create_app
 from odessy.application.desktop_voice import DesktopVoice
 from odessy.application.session import SessionController
+from odessy.runtime.types import AgentTurnResult
 
 
 class Audio:
@@ -80,4 +81,46 @@ def test_spoken_turn_reports_failure_before_controller_entry():
             assert not state['history']
             await client.delete(path)
         await voice.close()
+    asyncio.run(run())
+
+
+def test_rejected_typed_turn_does_not_interrupt_wake_reply():
+    class WakeVoice:
+        wake = object()
+        owner = None
+
+        def __init__(self):
+            self.typed_changes = []
+
+        async def typed(self, controller, active):
+            self.typed_changes.append(active)
+
+    async def run():
+        controller = session()
+        entered, release = asyncio.Event(), asyncio.Event()
+        voice = WakeVoice()
+        app = create_app(lambda: controller, token='fixture-token', desktop_voice=voice)
+
+        async def held_turn(*args, **kwargs):
+            entered.set()
+            await release.wait()
+            return AgentTurnResult('Reply from the accepted turn', [])
+
+        controller.run_turn = held_turn
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                headers={'Authorization': 'Bearer fixture-token'}) as client:
+            sid = (await client.post('/v1/sessions')).json()['id']
+            voice.owner = sid
+            path = f'/v1/sessions/{sid}'
+            assert (await client.post(path + '/turns', json={'text': 'First'})).status_code == 202
+            task = app.state.turn_tasks[sid]
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                prior = list(voice.typed_changes)
+                assert (await client.post(path + '/turns', json={'text': 'Do not interrupt'})).status_code == 409
+                assert voice.typed_changes == prior
+            finally:
+                release.set()
+                await asyncio.wait_for(task, 5)
+
     asyncio.run(run())

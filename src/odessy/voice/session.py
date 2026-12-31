@@ -675,33 +675,33 @@ class VoiceSession:
 
     async def _run_with_voice(self, text: str) -> None:
         turn_id = self._turn_id
-        self._stop = asyncio.Event()
+        stop = self._stop = asyncio.Event()
         self._turn_active = True
         self.state = "THINKING"
         self.status("Model is thinking")
         stream, speaker, finish = self._start_streaming(turn_id) if self.stream_speech else (None, None, None)
         try:
             with speech_scope(stream):
-                answer = await self.run_turn(text, self._stop, self.memory.context())
+                answer = await self.run_turn(text, stop, self.memory.context())
         except asyncio.CancelledError:
             if speaker is not None:
                 speaker.cancel()
             raise
         except Exception as error:  # noqa: BLE001 - reported; the session continues
-            self._turn_active = False
             if finish is not None:
                 await finish()
-            self.status(f"Turn failed: {error}")
             if turn_id == self._turn_id and not self._closing:
+                self.status(f"Turn failed: {error}")
                 self._enter_listening()
             return
-        self._turn_active = False
+        finally:
+            self._turn_active = False
         if finish is not None:
-            if stream is not None and stream.emitted:
+            if turn_id == self._turn_id and stream is not None and stream.emitted:
                 self.state = "SPEAKING"
             await finish()
 
-        stopped = self._stop.is_set()
+        stopped = stop.is_set()
         if stopped:
             answer = STOPPED_TEXT
         elif turn_id == self._turn_id and self.remember_turns:
@@ -832,12 +832,15 @@ class VoiceSession:
     # -- state helpers -----------------------------------------------------------
 
     def _enter_listening(self) -> None:
+        was_listening = self.state == "LISTENING"
         self.wake.reset()
         self.vad.reset()
         self._vad_frames.reset()
         self._followup_frames = 0
         self._blank_attempts = 0
         self.state = "LISTENING"
+        if not was_listening:
+            self.status("Listening")
 
     def _report_audio_error(self, stage: str, message: str) -> None:
         if self.on_audio_error is not None:
