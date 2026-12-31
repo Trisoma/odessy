@@ -53,6 +53,7 @@ from urllib.parse import urlparse
 from odessy.models.common import (
     add_diagnostic_ms as _add_diagnostic_ms,
     add_tokens as _add_tokens,
+    background_task_instructions,
     context_messages as _context_messages,
     elapsed_ms as _elapsed_ms,
     fallback_observation_response as _fallback_observation_response,
@@ -118,7 +119,8 @@ def system_prompt() -> str:
     return _SYSTEM_PROMPT_TEMPLATE.format(
         environment=environment,
         laptop_tool=encode_tool_name(command_tool_for_laptop()),
-    ) + coordinator_instructions() + interaction_instructions() + language_instruction()
+    ) + (coordinator_instructions() + background_task_instructions(encode_tool_name)
+         + interaction_instructions() + language_instruction())
 
 
 _REPAIR_MESSAGE = "That tool call was invalid: {error}. Propose a corrected tool call or answer directly."
