@@ -29,6 +29,7 @@ from typing import Any, Callable, Mapping
 
 from odessy.authority.redaction import redact_text
 
+from .background_results import project_job_event
 from .service import ConversationService
 from .store import ConversationStore, StorageError, utc_now
 
@@ -55,6 +56,7 @@ class ConversationRecorder:
         self.turn_id: str | None = None
         self._delta = 0
         self._turn_user_text = ''
+        self._unspoken_results: dict[str, str] = {}
 
     # -- turn boundary ---------------------------------------------------
 
@@ -86,9 +88,13 @@ class ConversationRecorder:
         except StorageError:
             return  # transient: the settled answer still carries the truth
 
-    def public_event(self, event_type: str, data: Mapping[str, Any]) -> None:
+    def public_event(self, event_type: str, data: Mapping[str, Any]) -> Mapping[str, Any] | None:
         """Retain only already-public bounded metadata, never tool arguments/results."""
-        if self.turn_id is None or not isinstance(data, Mapping):
+        if not isinstance(data, Mapping):
+            return
+        if event_type == 'job':
+            return self.record_background_result(data)
+        if self.turn_id is None:
             return
         if event_type == 'delta':
             self.delta(str(data.get('text') or '')[:16384])
@@ -107,6 +113,24 @@ class ConversationRecorder:
         self.store.append(self.conversation_id, event_id=f'public:{uuid.uuid4().hex}',
                           kind='activity', payload={'type': event_type, 'data': safe},
                           created_at=self.clock())
+
+    def record_background_result(self, data: Mapping[str, Any]) -> Mapping[str, Any] | None:
+        projected = project_job_event(data, conversation_id=self.conversation_id,
+                                      session_id=self.session_id)
+        if projected is None:
+            return None
+        saved = self.store.project_background_result(self.conversation_id, projected,
+                                                     created_at=self.clock())
+        if saved is not None and projected['state'] == 'completed' and projected['text']:
+            pending = self._unspoken_results
+            if len(pending) >= 64:
+                pending.pop(next(iter(pending)))
+            pending[projected['job_id']] = projected['text']
+        return saved
+
+    def claim_background_speech(self, job_id: str) -> str | None:
+        """Claim live, durable text once. A reconstructed recorder never speaks history."""
+        return self._unspoken_results.pop(job_id, None)
 
     def settle(self, text: str) -> None:
         if self.turn_id is None:

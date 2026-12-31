@@ -4,10 +4,15 @@ typedef Json = Map<String, dynamic>;
 
 class ChatMessage {
   const ChatMessage(this.role, this.text,
-      {this.sentAt, this.turnId, this.eventId});
+      {this.sentAt,
+      this.turnId,
+      this.eventId,
+      this.backgroundJobId,
+      this.backgroundJobState});
   final String role, text;
   final DateTime? sentAt;
   final String? turnId;
+  final String? backgroundJobId, backgroundJobState;
   final int? eventId;
 }
 
@@ -68,7 +73,10 @@ class Session {
             row['turn_id'] is String) {
           messages.add(ChatMessage(row['role'], row['text'],
               sentAt: DateTime.tryParse(row['created_at']),
-              turnId: row['turn_id']));
+              turnId: row['turn_id'],
+              backgroundJobId: row['job_id'] is String ? row['job_id'] : null,
+              backgroundJobState:
+                  row['state'] is String ? row['state'] : null));
         }
       }
     }

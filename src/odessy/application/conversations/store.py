@@ -30,6 +30,8 @@ from typing import Any, Callable, Mapping
 
 from odessy.runtime_backends.contracts import ENGINES
 
+from .background_results import TERMINAL_STATES
+
 SCHEMA_VERSION = 1
 MAX_TITLE = 120
 MAX_LABEL = 120
@@ -38,7 +40,7 @@ MAX_EXPORT = 2 * 1024 * 1024
 MAX_QUERY = 512
 MAX_SNIPPET = 400
 KINDS = ('user', 'assistant_delta', 'assistant', 'tool_call', 'tool_result',
-         'activity', 'attachment', 'interrupted', 'breakpoint', 'undo')
+         'activity', 'attachment', 'interrupted', 'breakpoint', 'undo', 'background_result')
 # SQL fragments for message-facing reads; kinds are fixed literals, never user input.
 _MESSAGE_ONLY = "kind NOT IN ('assistant_delta','breakpoint','undo')"
 _MESSAGE_ONLY_E = "e.kind NOT IN ('assistant_delta','breakpoint','undo')"
@@ -525,7 +527,7 @@ class ConversationStore:
         def work(db):
             return db.execute("""
                 SELECT e.* FROM conversation_events e
-                WHERE e.conversation_id = ? AND e.kind IN ('user', 'assistant', 'interrupted')
+                WHERE e.conversation_id = ? AND e.kind IN ('user', 'assistant', 'interrupted', 'background_result')
                   AND NOT EXISTS (
                     SELECT 1 FROM conversation_events u
                     WHERE u.conversation_id = e.conversation_id AND u.kind = 'undo'
@@ -549,6 +551,13 @@ class ConversationStore:
             budget -= len(text.encode('utf-8'))
             if budget < 0:
                 break
+            if event['kind'] == 'background_result':
+                payload = event['payload']
+                messages.append({'role': 'background_result', 'text': text,
+                                 'created_at': event['created_at'],
+                                 'turn_id': payload['turn_id'], 'job_id': payload['job_id'],
+                                 'state': payload['state']})
+                continue
             messages.append({'role': 'user' if event['kind'] == 'user' else 'assistant',
                              'text': text, 'created_at': event['created_at'],
                              'turn_id': event['event_id'].split(':', 1)[0]})
@@ -557,7 +566,8 @@ class ConversationStore:
     def append(self, conversation_id: str, *, event_id: str, kind: str,
                payload: Mapping[str, Any], created_at: str | None = None,
                expected_revision: int | None = None,
-               before_undo: Callable[[], Mapping[str, Any]] | None = None) -> Mapping[str, Any]:
+               before_undo: Callable[[], Mapping[str, Any]] | None = None,
+               _job_projection: bool = False) -> Mapping[str, Any] | None:
         if before_undo is not None and (kind != 'undo' or expected_revision is None):
             raise Invalid('A guarded restore requires a revision and an undo event')
         _check_id(conversation_id)
@@ -580,6 +590,29 @@ class ConversationStore:
             existing = db.execute(
                 'SELECT * FROM conversation_events WHERE conversation_id = ? AND event_id = ?',
                 (conversation_id, event_id)).fetchone()
+            if _job_projection:
+                # Dispatch identity must refer to a user turn already in this conversation.
+                origin = db.execute(
+                    "SELECT 1 FROM conversation_events WHERE conversation_id = ? "
+                    "AND event_id = ? AND kind = 'user'",
+                    (conversation_id, f"{payload['turn_id']}:user")).fetchone()
+                if origin is None:
+                    return None
+                if existing is not None:
+                    previous = json.loads(existing['payload_json'])
+                    if (existing['kind'] != kind
+                            or previous['turn_id'] != payload['turn_id']
+                            or previous['session_id'] != payload['session_id']
+                            or previous['state'] in TERMINAL_STATES
+                            or previous['revision'] >= payload['revision']):
+                        return None
+                    db.execute('UPDATE conversation_events SET payload_json = ? '
+                               'WHERE conversation_id = ? AND event_id = ?',
+                               (original, conversation_id, event_id))
+                    db.execute('UPDATE conversations SET updated_at = ?, revision = revision + 1 '
+                               'WHERE id = ?',
+                               (max(conversation['updated_at'], created_at), conversation_id))
+                    return _event({**dict(existing), 'payload_json': original})
             if existing is not None and before_undo is not None:
                 raise Conflict('This breakpoint has already been undone')
             final_payload = payload
@@ -619,6 +652,12 @@ class ConversationStore:
                            'payload_json': encoded, 'created_at': created_at})
 
         return self._write('append', work)
+
+    def project_background_result(self, conversation_id: str, payload: Mapping[str, Any],
+                                  *, created_at: str | None = None) -> Mapping[str, Any] | None:
+        return self.append(conversation_id, event_id=f"background:{payload['job_id']}",
+                           kind='background_result', payload=payload, created_at=created_at,
+                           _job_projection=True)
 
     def _fts_available(self, db: sqlite3.Connection) -> bool:
         if self._fts is None:

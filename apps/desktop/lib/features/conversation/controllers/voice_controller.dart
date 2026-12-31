@@ -32,6 +32,7 @@ class VoiceTranscript {
 class VoiceController extends ChangeNotifier {
   VoiceController(this.session) {
     session.addListener(_changed);
+    _liveEvents = session.liveEvents.listen(_onLiveEvent);
     _changed();
   }
   final DesktopSession session;
@@ -50,6 +51,97 @@ class VoiceController extends ChangeNotifier {
 
   Future<VoiceSnapshot>? _starting, _enablingWake;
   Future<void>? _releasing;
+  late final StreamSubscription<SessionEvent> _liveEvents;
+  final _pendingBackgroundSpeech = <String>{};
+  final _seenBackgroundJobs = <String>{};
+  bool _chatVisible = false;
+  bool _announcing = false;
+  bool _speechScheduled = false;
+  int _speechVersion = 0;
+
+  void setChatVisible(bool visible) {
+    _chatVisible = visible;
+    if (!visible) _pendingBackgroundSpeech.clear();
+  }
+
+  void _onLiveEvent(SessionEvent event) {
+    if (!_chatVisible || !session.connected || _releasing != null) return;
+    final data = event.data, current = session.session;
+    final origin = data['origin'];
+    final job = data['job_id'];
+    if (event.type == 'cursor_gap') _pendingBackgroundSpeech.clear();
+    if (event.type == 'job' &&
+        current?.conversationId != null &&
+        data['type'] == 'collaboration.job' &&
+        data['background'] == true &&
+        data['state'] == 'completed' &&
+        data['remote_state_unknown'] != true &&
+        origin is Map &&
+        origin['session_id'] == current!.id &&
+        origin['conversation_id'] == current.conversationId &&
+        job is String &&
+        RegExp(r'^[0-9a-f]{32}$').hasMatch(job) &&
+        _seenBackgroundJobs.add(job)) {
+      if (_seenBackgroundJobs.length > 256) {
+        _seenBackgroundJobs.remove(_seenBackgroundJobs.first);
+      }
+      if (snapshot?.outputActive == false) return;
+      if (_pendingBackgroundSpeech.length >= 64) {
+        _pendingBackgroundSpeech.remove(_pendingBackgroundSpeech.first);
+      }
+      _pendingBackgroundSpeech.add(job);
+    }
+    _scheduleBackgroundSpeech();
+  }
+
+  void _scheduleBackgroundSpeech() {
+    _speechVersion++;
+    if (_speechScheduled || _announcing || _pendingBackgroundSpeech.isEmpty) {
+      return;
+    }
+    _speechScheduled = true;
+    scheduleMicrotask(() {
+      _speechScheduled = false;
+      unawaited(_announceBackgroundSpeech());
+    });
+  }
+
+  Future<void> _announceBackgroundSpeech() async {
+    final api = _api, sid = _sid, epoch = _epoch;
+    if (_disposed ||
+        !_chatVisible ||
+        !session.connected ||
+        sid == null ||
+        api is! BackgroundResultVoiceApi ||
+        _pendingBackgroundSpeech.isEmpty ||
+        busy ||
+        _releasing != null ||
+        snapshot?.outputActive != true ||
+        !const {'idle', 'listening'}.contains(snapshot?.state)) {
+      return;
+    }
+    final job = _pendingBackgroundSpeech.first;
+    final version = _speechVersion;
+    _announcing = true;
+    try {
+      final status = await (api as BackgroundResultVoiceApi)
+          .announceBackgroundResult(sid, job);
+      if (_epoch == epoch && status != BackgroundSpeechDisposition.busy) {
+        _pendingBackgroundSpeech.remove(job);
+      }
+    } catch (_) {
+      // The request may have reached the player; never replay uncertain speech.
+      if (_epoch == epoch) _pendingBackgroundSpeech.remove(job);
+    } finally {
+      _announcing = false;
+      if (version != _speechVersion ||
+          (_pendingBackgroundSpeech.isNotEmpty &&
+              _pendingBackgroundSpeech.first != job)) {
+        _scheduleBackgroundSpeech();
+      }
+    }
+  }
+
   VoiceSnapshot? snapshot;
   VoiceTranscript? transcript;
   String error = '';
@@ -186,6 +278,7 @@ class VoiceController extends ChangeNotifier {
   bool get canTestOutput => supported && !busy && !transcribing;
 
   void _changed() {
+    if (!session.connected) _pendingBackgroundSpeech.clear();
     final sid = session.session?.id;
     if (!identical(_api, session.api) || _sid != sid) {
       final previousApi = _api, previousSid = _sid, previous = snapshot;
@@ -202,6 +295,8 @@ class VoiceController extends ChangeNotifier {
           ),
         );
       }
+      _pendingBackgroundSpeech.clear();
+      _seenBackgroundJobs.clear();
       _api = session.api;
       _sid = sid;
       _epoch++;
@@ -260,6 +355,8 @@ class VoiceController extends ChangeNotifier {
       }
     }
     _observeApprovals();
+    if (snapshot?.outputActive == false) _pendingBackgroundSpeech.clear();
+    _scheduleBackgroundSpeech();
   }
 
   Future<void> refresh() async {
@@ -286,6 +383,8 @@ class VoiceController extends ChangeNotifier {
       final value = await api.voiceState(sid);
       if (!_disposed && epoch == _epoch && readVersion == _readVersion) {
         snapshot = value;
+        if (!value.outputActive) _pendingBackgroundSpeech.clear();
+        _scheduleBackgroundSpeech();
         notifyListeners();
       }
     } catch (_) {
@@ -425,6 +524,7 @@ class VoiceController extends ChangeNotifier {
   }
 
   void _forgetLocal() {
+    _pendingBackgroundSpeech.clear();
     _epoch++;
     approvalId = null;
     approvalHeard = '';
@@ -474,6 +574,7 @@ class VoiceController extends ChangeNotifier {
 
   @override
   void dispose() {
+    unawaited(_liveEvents.cancel());
     if (_disposed) return;
     final api = _api, sid = _sid, value = snapshot;
     _disposed = true;

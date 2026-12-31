@@ -22,6 +22,13 @@ abstract interface class DesktopVoiceApi {
   });
 }
 
+enum BackgroundSpeechDisposition { busy, skipped, attempted }
+
+abstract interface class BackgroundResultVoiceApi {
+  Future<BackgroundSpeechDisposition> announceBackgroundResult(
+      String session, String job);
+}
+
 class VoiceSnapshot {
   VoiceSnapshot.fromJson(Json data) {
     if (data['supported'] is! bool || data['state'] is! String)

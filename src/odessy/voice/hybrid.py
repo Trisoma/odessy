@@ -175,6 +175,13 @@ class HybridAudioAdapter:
         )
 
     @property
+    def background_speech_idle(self) -> bool:
+        session = self._session
+        return (self.input_available and self.output_available and not self._typed_turn
+                and session is not None and session.state == 'LISTENING'
+                and not session._turn_active and session._interaction is None)
+
+    @property
     def typed_turn(self) -> bool:
         """Whether a typed turn currently owns the foreground."""
 

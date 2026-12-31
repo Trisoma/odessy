@@ -3,9 +3,9 @@
 ``prepare`` decides what participates and how much of it fits: a frozen summary of
 older completed turns, explicit user memory facts, retrieved document excerpts, then
 recent role-separated exchanges. Everything counts against one character budget,
-including the labels the shared wrapper adds. Only completed user/assistant exchanges
-and their extractive summary participate — never tool payloads, approvals, grants,
-process handles or capture state. Where those pieces *sit* in the request is
+including the labels the shared wrapper adds. Background references include recorded
+findings and bounded job identifiers for the live owner, never tool payloads,
+approvals, grants, process handles or capture state. Where those pieces *sit* in the request is
 ``render``'s decision, so this module never has to know about cache layout.
 
 The summary boundary only moves in steps of ``RECENT_TURNS`` (see ``_split_turns``).
@@ -29,7 +29,8 @@ from ..agent_basics import PreparedContext
 from ..conversations.store import (Conflict, ConversationStore, Invalid, NotFound,
                                    _check_id, _check_int, utc_now)
 from ..conversations.undo_filter import filter_undone_events
-from .render import CITATION_LABEL, FACT_LABEL, HEADER, SUMMARY_LABEL
+from .render import (BACKGROUND_RESULT_LABEL, CITATION_LABEL, FACT_LABEL, HEADER,
+                     SUMMARY_LABEL, citations_text)
 from ...runtime.types import ConversationTurn
 
 SUMMARY_CHARS = 2000
@@ -428,6 +429,48 @@ class ContextService:
                 summary_row = None
         else:
             summary_row = None
+        # Keep these scoped to this transcript, out of summaries and user memory.
+        filtered = filter_undone_events(events)
+        origins = {event['event_id'] for event in filtered if event['kind'] == 'user'}
+        jobs = [event['payload'] for event in filtered if event['kind'] == 'background_result'
+                and f"{event['payload']['turn_id']}:user" in origins]
+        active = [job for job in jobs if job['state'] in {'queued', 'running', 'cancelling'}]
+        background_references = []
+        if active and self.resolve_owner is not None:
+            try:
+                sid = self.resolve_owner(conversation_id).id
+            except (Conflict, NotFound):
+                sid = None  # Saved history can still be read without a live owner.
+            owned = [job for job in active if job['session_id'] == sid]
+            # Keep dispatch order and never present a partial list as an ordinal map.
+            if owned:
+                available = optional_limit - used[0] - len(HEADER) - 16
+                lines = [f"Active background job {index} (dispatch order): {job['job_id']} ({job['state']})"
+                         for index, job in enumerate(owned[:8], 1)]
+                size = sum(len(line) + 1 for line in lines)
+                if len(owned) > 8 or size > available:
+                    lines = ['Active background jobs not listed; ask for an explicit job ID.']
+                    size = len(lines[0]) + 1
+                if size <= available:
+                    background_references.extend(lines)
+                    used[0] += len(HEADER) + size
+        findings = []
+        if optional_limit - used[0] > len(BACKGROUND_RESULT_LABEL) + 64:
+            for result in reversed(jobs):
+                if result['state'] != 'completed' or not result['text']:
+                    continue
+                extra = len(HEADER) if not (background_references or findings) else 0
+                available = min(2600, optional_limit - used[0] - extra - len(BACKGROUND_RESULT_LABEL) - 17)
+                if available < 48 or len(findings) >= 4:
+                    break
+                text = result['text'][:available - 2]
+                quoted = json.dumps(text, ensure_ascii=False)
+                while len(quoted) > available:
+                    text = text[:len(text) - (len(quoted) - available)]
+                    quoted = json.dumps(text, ensure_ascii=False)
+                findings.append(BACKGROUND_RESULT_LABEL + quoted)
+                used[0] += extra + len(BACKGROUND_RESULT_LABEL) + len(quoted) + 1
+        background_references.extend(reversed(findings))
         facts = []
         for fact in self.memory.select_for_query(row['project_id'], query):
             piece = FACT_LABEL + fact['text']
@@ -450,7 +493,7 @@ class ContextService:
             piece = CITATION_LABEL + citation['text']
             # The excerpts block carries its own untrusted header, charged to the
             # first citation, so the whole block stays inside the same ceiling.
-            extra = block_header if not citations else 0
+            extra = block_header if not (citations or background_references) else 0
             if used[0] + len(piece) + 1 + extra > optional_limit - 512:
                 break
             citations.append(citation)
@@ -472,7 +515,8 @@ class ContextService:
             summary=summary_text,
             memory_ids=tuple(fact['id'] for fact in facts),
             facts=tuple(facts),
-            citations=tuple(citations))
+            citations=tuple(citations),
+            background_references=tuple(background_references))
         self._record_usage(conversation_id, prepared, summary_row, max_chars)
         from odessy.context_budget import current_context_budget
         budget = current_context_budget()
@@ -530,9 +574,8 @@ class ContextService:
         """
         stable = [SUMMARY_LABEL + prepared.summary] if prepared.summary else []
         stable.extend(FACT_LABEL + fact['text'] for fact in prepared.facts)
-        excerpts = [CITATION_LABEL + citation['text'] for citation in prepared.citations]
         blocks = (len(HEADER) + len('\n'.join(stable)) if stable else 0)
-        blocks += (len(HEADER) + len('\n'.join(excerpts)) if excerpts else 0)
+        blocks += len(citations_text(prepared))
         return blocks + sum(len(turn.user) + len(turn.assistant) for turn in prepared.turns)
 
     def _record_usage(self, conversation_id, prepared, summary_row, max_chars):
