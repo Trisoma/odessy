@@ -330,3 +330,49 @@ def test_stop_during_conversation_preparation_blocks_generation(monkeypatch):
             await asyncio.wait_for(asyncio.gather(turn, return_exceptions=True), 5)
 
     asyncio.run(run())
+
+
+def test_wake_interruption_reports_stop_failure(monkeypatch):
+    async def run():
+        started, release, reported = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        failure = RuntimeError('fixture stop failure')
+        diagnostics = []
+        loop = asyncio.get_running_loop()
+        previous_handler = loop.get_exception_handler()
+
+        def report(_loop, context):
+            diagnostics.append(context)
+            reported.set()
+
+        class HeldAgent:
+            async def run_turn(self, text, **kwargs):
+                started.set()
+                await release.wait()
+                return AgentTurnResult('late answer', [])
+
+        c = controller()
+        c.agent_factory = lambda *args, **kwargs: HeldAgent()
+        stop = asyncio.Event()
+
+        async def fail_stop():
+            raise failure
+
+        monkeypatch.setattr(c, 'stop', fail_stop)
+        loop.set_exception_handler(report)
+        turn = asyncio.create_task(c.run_turn('interrupt me', stop_event=stop))
+        try:
+            await asyncio.wait_for(started.wait(), 5)
+            stop.set()
+            await asyncio.wait_for(reported.wait(), 5)
+            assert len(diagnostics) == 1
+            assert diagnostics[0]['exception'] is failure
+            assert diagnostics[0]['message'] == 'Foreground interruption failed'
+            assert not turn.done()
+        finally:
+            release.set()
+            await asyncio.wait_for(turn, 5)
+            loop.set_exception_handler(previous_handler)
+        assert not c.memory.turns
+        assert not c.running
+
+    asyncio.run(run())

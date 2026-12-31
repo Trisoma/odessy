@@ -1048,10 +1048,15 @@ class SessionController:
             if self._task is owner and self._stop_epoch == epoch:
                 await self.stop()
 
+        def interruption_finished(task):
+            if not task.cancelled() and (error := task.exception()) is not None:
+                task.get_loop().call_exception_handler({
+                    'message': 'Foreground interruption failed', 'exception': error, 'task': task})
+
         watcher = asyncio.create_task(watch_interrupt()) if stop_event is not None else None
         if watcher is not None:
             # The watcher can itself be awaiting the owner in stop(); never join it here.
-            watcher.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
+            watcher.add_done_callback(interruption_finished)
         try:
             return await self._run_recorded_turn(text, participant, attachments, turn_id=turn_id, **kwargs)
         except asyncio.CancelledError:
@@ -1096,8 +1101,6 @@ class SessionController:
                                                         query=self._public(text), max_chars=24000,
                                                         allow_semantic=self.context_compaction_enabled)
                 prepared = composition.prepare_context(self, self._public(text), prepared=prepared_data)
-                if prepared.conversation_id != self._conversation_id:
-                    raise RuntimeError('Prepared context belongs to another conversation')
                 turns, prefix_end = history(prepared)
                 kwargs['context'] = ConversationContext(turns, cache_prefix_end=prefix_end)
             result = await self._run_turn_impl(text, participant=participant, **kwargs)
