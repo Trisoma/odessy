@@ -24,6 +24,7 @@ from odessy.runtime.types import (
 from .common import (
     add_diagnostic_ms as _add_diagnostic_ms,
     add_tokens as _add_tokens,
+    background_task_instructions,
     elapsed_ms as _elapsed_ms,
     fallback_observation_response as _fallback_observation_response,
     looks_like_generic_final_response as _looks_like_generic_final_response,
@@ -458,7 +459,7 @@ def _observation_messages(user_text: str, observations: list[ToolObservation]) -
             message['images'] = [b64encode(photo.image).decode('ascii')]
             break
     from odessy.voice.language import language_instruction
-    return [{"role": "system", "content": system + language_instruction()}, message]
+    return [{"role": "system", "content": system + background_task_instructions() + language_instruction()}, message]
 
 
 def _corrected_tool_request(response: dict[str, Any], user_text: str) -> ToolRequest | None:
@@ -518,7 +519,8 @@ def _environment_line() -> str:
     from odessy.voice.language import language_instruction
     from odessy.collaboration.context import coordinator_instructions
     from odessy.interaction.context import interaction_instructions
-    return (f"{line}\n" if line else "") + coordinator_instructions() + interaction_instructions() + language_instruction()
+    return ((f"{line}\n" if line else "") + coordinator_instructions() + background_task_instructions()
+            + interaction_instructions() + language_instruction())
 
 
 def _read_error_body(error: urllib.error.HTTPError) -> str:
