@@ -1,4 +1,5 @@
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from time import perf_counter
@@ -398,3 +399,50 @@ async def test_desktop_custom_records_background_origin_and_rejects_other_sessio
                 closed = await client.delete(f'/v1/sessions/{controller.id}')
                 assert closed.status_code == 204
             app.state.conversations.store.close()
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('route', ['local', 'remote', 'refresh', 'cancel'])
+@pytest.mark.parametrize(('output', 'expected'), [
+    ('First finding.\n\nSecond finding.', 'First finding.\n\nSecond finding.'),
+    (json.dumps({'type': 'result', 'result': 'First finding.\nSecond finding.'}), 'First finding.\nSecond finding.'),
+    ('{"type":"item.started","item":{"type":"agent_message","text":"draft"}}\n' +
+     json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'First finding.\nSecond finding.'}}),
+     'First finding.\nSecond finding.'),
+    ('{"type":"turn.completed","usage":{"input_tokens":10}}', ''),
+    ('{"type":"item.started","item":{"type":"agent_message","text":"draft"}}', ''),
+    (json.dumps({'type': 'result', 'result': 'worker"credential\nSecond finding.'}), '[REDACTED]\nSecond finding.'),
+    ('{"summary":"a JSON answer"}\nSecond finding.', '{"summary":"a JSON answer"}\nSecond finding.'),
+])
+async def test_background_answer_contract(tmp_path, monkeypatch, route, output, expected):
+    monkeypatch.setenv('TEST_JOB_KEY', 'worker"credential')
+
+    async def remote(action, payload):
+        if action == 'start' and route in ('refresh', 'cancel'):
+            return {'job_id': 'worker', 'state': 'running'}
+        if action == 'status' and route in ('refresh', 'cancel'):
+            raise ConnectionError('connection interrupted')
+        return {'job_id': 'worker', 'state': 'completed', 'result': output}
+
+    async def runner(*args, **kwargs):
+        return {'output': output}
+
+    reader = participant('reader', tmp_path)
+    if route != 'local':
+        reader = replace(reader, host='remote', workspace=f'/answer-{tmp_path.name}')
+    jobs = JobManager({'reader': reader}, runner=runner, remote_targets={'remote': remote})
+    try:
+        job = await jobs.submit('reader', 'check', approved=True, background=True,
+                                origin=dict(session_id='s', conversation_id='c', turn_id='t'))
+        job_id = job['job_id']
+        await bounded(jobs.wait(job_id))
+        if route == 'refresh':
+            route = 'completed'
+            await bounded(jobs.refresh(job_id))
+        elif route == 'cancel':
+            await bounded(jobs.cancel(job_id))
+        result = jobs.get(job_id)
+        assert result['state'] == 'completed'
+        assert result['result'] == expected
+        assert not result['remote_state_unknown']
+    finally:
+        await bounded(jobs.close())

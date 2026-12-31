@@ -88,6 +88,7 @@ def _cli_usage(output='', reported=None):
 def _result_text(output):
     """Extract documented Claude result and Codex agent-message JSON output."""
     messages = []
+    structured = False
     for line in output.splitlines():
         try:
             event = json.loads(line)
@@ -95,12 +96,17 @@ def _result_text(output):
             continue
         if not isinstance(event, dict):
             continue
-        if event.get('type') == 'result' and isinstance(event.get('result'), str):
+        kind = event.get('type')
+        structured |= kind in {'result', 'thread.started', 'turn.started', 'turn.completed',
+                              'turn.failed', 'item.started', 'item.updated', 'item.completed',
+                              'system', 'assistant', 'user'}
+        if kind == 'result' and isinstance(event.get('result'), str):
             messages.append(event['result'])
         item = event.get('item', {})
-        if isinstance(item, dict) and item.get('type') == 'agent_message' and isinstance(item.get('text'), str):
+        if (kind == 'item.completed' and isinstance(item, dict)
+                and item.get('type') == 'agent_message' and isinstance(item.get('text'), str)):
             messages.append(item['text'])
-    return '\n'.join(messages) if messages else output
+    return '\n'.join(messages) if messages else '' if structured else output
 
 
 def consult_agent(profile, question, context=''):
@@ -566,8 +572,8 @@ class JobManager:
         )
 
     def _apply_execution_result(self, job, result):
-        output = self._redact(job['job_id'], result.get('output') or result.get('result') or '')
-        job['result'] = redact_text(_result_text(output)) if job.get('background') else output
+        output = result.get('output') or result.get('result') or ''
+        job['result'] = self._redact(job['job_id'], _result_text(output) if job.get('background') else output)
         job['usage'] = _cli_usage(result.get('output') or '', result.get('usage'))
         if result.get('error'):
             job['error'] = self._redact(job['job_id'], result['error'])
@@ -693,13 +699,16 @@ class JobManager:
                 self._remote_inflight.discard(job_id)
                 job['remote_state_unknown'] = False
                 job['state'] = result['state']
-                for field in ('diff', 'changed_files', 'worktree', 'validation', 'result', 'permissions', 'error'):
+                fields = ('diff', 'changed_files', 'worktree', 'permissions')
+                if job.get('background'):
+                    self._apply_execution_result(job, result)
+                else:
+                    fields += ('validation', 'result', 'error')
+                    if isinstance(result.get('usage'), dict):
+                        job['usage'] = _cli_usage(reported=result['usage'])
+                for field in fields:
                     if field in result:
                         job[field] = self._safe_remote_value(job_id, result[field])
-                if job.get('background') and isinstance(job['result'], str):
-                    job['result'] = redact_text(_result_text(job['result']))
-                if isinstance(result.get('usage'), dict):
-                    job['usage'] = _cli_usage(reported=result['usage'])
                 self._release(job_id)
         except Exception as exc:
             if job['state'] != 'needs_attention' or job_id not in self._remote_inflight:
