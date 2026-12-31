@@ -487,7 +487,9 @@ class DesktopVoice:
             self.state = 'speaking'
             self._emit(c)
             try:
-                await wake.speak_background_result(text)
+                # No await since the native idle check; use the existing wake
+                # player directly so wake interruption keeps its normal behavior.
+                await wake.speak(text)
             finally:
                 self._speaking = False
                 if self.wake is wake and self.state == 'speaking':

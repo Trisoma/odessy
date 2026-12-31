@@ -260,6 +260,13 @@ def test_wake_waits_through_capture_and_followup_using_same_player(recording):
     async def exercise():
         heard = []
         class Wake(HybridAudioAdapter):
+            idle_checks = 0
+
+            @property
+            def background_speech_idle(self):
+                self.idle_checks += 1
+                return super().background_speech_idle
+
             async def speak(self, text):
                 heard.append(text)
 
@@ -273,8 +280,11 @@ def test_wake_waits_through_capture_and_followup_using_same_player(recording):
         voice = DesktopVoice(lambda: pytest.fail('Do not open another audio player'), host='fixture')
         voice.wake, voice.owner = wake, c.id
         async def announce():
-            return (await voice.announce_background_result(
-                c, event['job_id'], foreground_idle=lambda: True))['status']
+            before = wake.idle_checks
+            result = await voice.announce_background_result(
+                c, event['job_id'], foreground_idle=lambda: True)
+            assert wake.idle_checks == before + 1
+            return result['status']
         assert await announce() == 'busy'
         wake._session.state = 'FOLLOWUP'
         assert await announce() == 'busy'
